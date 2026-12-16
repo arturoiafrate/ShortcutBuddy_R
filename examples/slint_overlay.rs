@@ -6,28 +6,29 @@
 //! (3) keyboard navigation reaches the UI; (4) vk/scan codes on IT/US layouts;
 //! (5) DPI of overlay vs foreground window (mixed scaling); (6) idle CPU/RAM (Task Mgr).
 //!
-//! Behaviour: hold Ctrl anywhere -> overlay appears. Arrows move the selection,
-//! Enter "delivers", Esc hides, Ctrl+Alt+Q quits. Nothing is ever swallowed:
-//! Ctrl+C must keep working in every other app.
+//! Behaviour: start hidden; hold Ctrl anywhere -> overlay appears with focus.
+//! Arrows move the selection, Enter "delivers", Esc hides, Ctrl+Alt+Q quits.
+//! Nothing is ever swallowed: Ctrl+C must keep working in every other app.
 
 use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel, Weak};
 use std::cell::RefCell;
 use std::rc::Rc;
-use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_LCONTROL, VK_MENU, VK_Q, VK_RCONTROL,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, HC_ACTION,
-    HHOOK, KBDLLHOOKSTRUCT, KBDLLHOOKSTRUCT_FLAGS, SetWindowLongPtrW, SetWindowsHookExW,
-    UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
-    WS_EX_TOOLWINDOW,
+    HHOOK, HWND_TOPMOST, KBDLLHOOKSTRUCT, KBDLLHOOKSTRUCT_FLAGS, SWP_NOMOVE, SWP_NOSIZE,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, UnhookWindowsHookEx,
+    WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 thread_local! {
     static UI: RefCell<Option<Weak<Overlay>>> = const { RefCell::new(None) };
     static HOOK: RefCell<Option<HHOOK>> = const { RefCell::new(None) };
+    static CTRL_DOWN: RefCell<bool> = const { RefCell::new(false) };
 }
 
 fn overlay() -> Option<Overlay> {
@@ -84,37 +85,29 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
             let msg = wparam.0 as u32;
             let pressed = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-            let released = msg == WM_KEYUP || msg == WM_SYSKEYUP;
             let is_ctrl = kb.vkCode == VK_LCONTROL.0 as u32 || kb.vkCode == VK_RCONTROL.0 as u32;
 
-            // Checks (1) + (4): log every Ctrl edge with vk/scan to compare IT vs US
-            // and left vs right; show the overlay through the event loop, never
-            // directly inside the hook callback.
+            // Checks (1) + (4): log Ctrl edges with vk/scan (IT vs US, left vs right).
+            // Ignore auto-repeat: show only on the press *edge*.
             if is_ctrl {
-                println!(
-                    "[hook] ctrl {} vk={} scan={} extended={}",
-                    if pressed {
-                        "down"
-                    } else if released {
-                        "up"
-                    } else {
-                        "other"
-                    },
-                    kb.vkCode,
-                    kb.scanCode,
-                    kb.flags.contains(KBDLLHOOKSTRUCT_FLAGS(1)) // LLKHF_EXTENDED
-                );
-                if pressed {
+                let first = CTRL_DOWN.with(|c| {
+                    let was = *c.borrow();
+                    *c.borrow_mut() = pressed;
+                    pressed && !was
+                });
+                if !pressed || first {
+                    println!(
+                        "[hook] ctrl {} vk={} scan={} extended={}",
+                        if pressed { "down" } else { "up" },
+                        kb.vkCode,
+                        kb.scanCode,
+                        kb.flags.contains(KBDLLHOOKSTRUCT_FLAGS(1)) // LLKHF_EXTENDED
+                    );
+                }
+                if first {
                     let _ = slint::invoke_from_event_loop(|| {
-                        if let Some(ui) = overlay()
-                            && !ui.window().is_visible()
-                        {
-                            let _ = ui.window().show();
-                            ui.set_status("overlay shown by global hook".into());
-                            println!(
-                                "[spike] overlay shown; foreground = {:?}",
-                                GetForegroundWindow()
-                            );
+                        if let Some(ui) = overlay() {
+                            show_overlay(&ui);
                         }
                     });
                 }
@@ -129,6 +122,42 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             }
         }
         CallNextHookEx(None, code, wparam, lparam)
+    }
+}
+
+/// Reposition near the cursor, force topmost + tool-window, show, take focus.
+fn show_overlay(ui: &Overlay) {
+    unsafe {
+        let mut pt = POINT::default();
+        if GetCursorPos(&mut pt).is_ok() {
+            let sf = ui.window().scale_factor();
+            ui.window()
+                .set_position(LogicalPosition::new(pt.x as f32 / sf, pt.y as f32 / sf));
+        }
+        ui.set_status("overlay shown by global hook".into());
+        let _ = ui.window().show();
+        if let Some(hwnd) = overlay_hwnd() {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(
+                hwnd,
+                GWL_EXSTYLE,
+                ex | (WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0) as isize,
+            );
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE,
+            );
+            println!(
+                "[spike] shown; SetForegroundWindow={} (foreground now =? ours: {})",
+                SetForegroundWindow(hwnd).as_bool(),
+                GetForegroundWindow() == hwnd
+            );
+        }
     }
 }
 
@@ -163,11 +192,13 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_dismissed(move || {
         if let Some(ui) = w.upgrade() {
             let _ = ui.window().hide();
-            println!("[spike] Esc -> overlay hidden; focus returns to the previous app");
+            println!(
+                "[spike] Esc -> overlay hidden; loop stays alive (until_quit); focus left the app"
+            );
         }
     });
 
-    // The loop needs one visible window to run; the hook shows it again on Ctrl.
+    // The native window only exists after the first show: create it hidden.
     ui.window().show()?;
 
     let boot = slint::Timer::default();
@@ -188,32 +219,25 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             }
             if let Some(hwnd) = overlay_hwnd() {
-                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW.0 as isize);
                 let fg = GetForegroundWindow();
-                let scale = overlay().map(|u| u.window().scale_factor()).unwrap_or(1.0);
                 println!(
-                    "[spike] hwnd={hwnd:?} dpi_overlay={} dpi_foreground={} scale={scale}",
+                    "[spike] hwnd={hwnd:?} dpi_overlay={} dpi_foreground={} scale={}",
                     GetDpiForWindow(hwnd),
-                    GetDpiForWindow(fg)
+                    GetDpiForWindow(fg),
+                    overlay().map(|u| u.window().scale_factor()).unwrap_or(1.0)
                 );
-                let mut pt = POINT::default();
-                if GetCursorPos(&mut pt).is_ok()
-                    && let Some(ui) = overlay()
-                {
-                    ui.window().set_position(LogicalPosition::new(
-                        pt.x as f32 / scale,
-                        pt.y as f32 / scale,
-                    ));
-                }
             } else {
                 println!("[spike] WARNING: could not resolve HWND");
             }
-            println!("[spike] ready — hold Ctrl in ANY app; Ctrl+C elsewhere must still work");
+            let _ = overlay().unwrap().window().hide();
+            println!(
+                "[spike] ready hidden — hold Ctrl in ANY app; Ctrl+C elsewhere must still work"
+            );
         },
     );
 
-    slint::run_event_loop()?;
+    // until_quit: hiding the overlay must NOT end the loop (background app with tray).
+    slint::run_event_loop_until_quit()?;
     unsafe {
         HOOK.with(|s| {
             if let Some(h) = *s.borrow() {
@@ -225,16 +249,16 @@ fn main() -> Result<(), slint::PlatformError> {
     Ok(())
 }
 
-fn overlay_hwnd() -> Option<windows::Win32::Foundation::HWND> {
+fn overlay_hwnd() -> Option<HWND> {
     use raw_window_handle::HasWindowHandle;
     UI.with(|u| {
         u.borrow().as_ref().and_then(|weak| {
             weak.upgrade().and_then(|ui| {
                 let handle = ui.window().window_handle();
                 match handle.window_handle().ok()?.as_raw() {
-                    raw_window_handle::RawWindowHandle::Win32(w) => Some(
-                        windows::Win32::Foundation::HWND(w.hwnd.get() as *mut core::ffi::c_void),
-                    ),
+                    raw_window_handle::RawWindowHandle::Win32(w) => {
+                        Some(HWND(w.hwnd.get() as *mut core::ffi::c_void))
+                    }
                     _ => None,
                 }
             })
