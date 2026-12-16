@@ -4,3 +4,15 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
+
+# spike: UI evaluation for M1 (spike/slint-overlay branch), see docs/m1-ui-evaluation.md
+[dev-dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "renderer-software", "backend-winit", "raw-window-handle-06", "compat-1-18"] }
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_HiDpi",
+    "Win32_System_LibraryLoader",
+] }
+raw-window-handle = "0.6"
