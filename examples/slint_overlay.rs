@@ -1,38 +1,105 @@
 //! M1 spike: is Slint fit for the ShortcutBuddy overlay on Windows?
 //! Run: `cargo run --example slint_overlay`. Results go into docs/m1-ui-evaluation.md.
 //!
-//! Checks (see AGENTS.md M1): (1) WH_KEYBOARD_LL hook coexists with the Slint event
-//! loop; (2) borderless always-on-top overlay, near the cursor, hidden from Alt+Tab;
-//! (3) keyboard navigation reaches the UI; (4) vk/scan codes on IT/US layouts;
-//! (5) DPI of overlay vs foreground window (mixed scaling); (6) idle CPU/RAM (Task Mgr).
+//! Architecture (mirrors real launchers, and the AGENTS.md rule that the original
+//! destination keeps focus): the overlay is a WS_EX_NOACTIVATE + WS_EX_TOOLWINDOW
+//! topmost window that NEVER takes foreground. Slint only paints; all interaction
+//! (Ctrl hold, arrows, Enter, Esc) comes from the WH_KEYBOARD_LL hook. The hook
+//! swallows navigation keys ONLY while the overlay is visible; Ctrl itself is
+//! never swallowed, so Ctrl+C/V keep working everywhere.
 //!
-//! Behaviour: start hidden; hold Ctrl anywhere -> overlay appears with focus.
-//! Arrows move the selection, Enter "delivers", Esc hides, Ctrl+Alt+Q quits.
-//! Nothing is ever swallowed: Ctrl+C must keep working in every other app.
+//! Behaviour: Ctrl held >= 300ms -> overlay appears near the cursor. Quick tap:
+//! nothing. Release without arrows -> hides. Arrows pin it open (engaged).
+//! Enter "delivers" (F3 will SendInput into the still-focused original window),
+//! Esc hides, Ctrl+Alt+Q quits.
+//!
+//! Checks (AGENTS.md M1): (1) hook + Slint loop coexist; (2) borderless topmost,
+//! near cursor, absent from Alt+Tab; (3) navigation works; (4) vk/scan on IT/US;
+//! (5) DPI overlay vs foreground; (6) idle CPU/RAM.
 
-use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel, Weak};
-use std::cell::RefCell;
+use slint::{ComponentHandle, LogicalPosition, ModelRc, Timer, VecModel, Weak};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_CONTROL, VK_LCONTROL, VK_MENU, VK_Q, VK_RCONTROL,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC,
+    MapVirtualKeyW, SendInput, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LCONTROL, VK_MENU, VK_Q,
+    VK_RCONTROL, VK_RETURN, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, HC_ACTION,
-    HHOOK, HWND_TOPMOST, KBDLLHOOKSTRUCT, KBDLLHOOKSTRUCT_FLAGS, SWP_NOMOVE, SWP_NOSIZE,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, UnhookWindowsHookEx,
-    WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    HHOOK, HWND_TOPMOST, KBDLLHOOKSTRUCT, KBDLLHOOKSTRUCT_FLAGS, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
+    UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
+
+/// How long Ctrl must be held before the overlay interrupts the user.
+const PREVIEW_DELAY_MS: u64 = 300;
+const ENTRY_COUNT: i32 = 5;
+/// One vk sequence per catalog entry: modifiers then final key.
+/// (demo of F3 delivery; the real catalog data comes in M3)
+const COMBOS: [[u16; 3]; 5] = [
+    [0x11, 0, 0x43],    // Ctrl+C
+    [0x11, 0x10, 0x1B], // Ctrl+Shift+Esc
+    [0x5B, 0, 0x56],    // Win+V
+    [0x11, 0x12, 0x54], // Ctrl+Alt+T
+    [0x7A, 0, 0],       // F11
+];
 
 thread_local! {
     static UI: RefCell<Option<Weak<Overlay>>> = const { RefCell::new(None) };
     static HOOK: RefCell<Option<HHOOK>> = const { RefCell::new(None) };
-    static CTRL_DOWN: RefCell<bool> = const { RefCell::new(false) };
+    static PENDING: RefCell<Timer> = RefCell::new(Timer::default());
+    static CTRL_DOWN: Cell<bool> = const { Cell::new(false) };
+    static VISIBLE: Cell<bool> = const { Cell::new(false) };
+    static ENGAGED: Cell<bool> = const { Cell::new(false) };
+    static HWND_REF: Cell<Option<HWND>> = const { Cell::new(None) };
 }
 
 fn overlay() -> Option<Overlay> {
     UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade()))
+}
+
+/// F3 demo: synthesize the combo into the foreground window via SendInput.
+/// Scancodes filled through MapVirtualKeyW for apps that read scans, not vks.
+unsafe fn send_combo(vks: &[u16]) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{KEYBD_EVENT_FLAGS, VIRTUAL_KEY};
+    let keys: Vec<u32> = vks
+        .iter()
+        .copied()
+        .filter(|v| *v != 0)
+        .map(|v| v as u32)
+        .collect();
+    let mut inputs: Vec<INPUT> = Vec::new();
+    for &vk in &keys {
+        inputs.push(kb_input(vk, false));
+    }
+    for &vk in keys.iter().rev() {
+        inputs.push(kb_input(vk, true));
+    }
+    let n = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    println!("[spike] SendInput injected {n}/{} events", inputs.len());
+
+    fn kb_input(vk: u32, up: bool) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk as u16),
+                    wScan: unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) } as u16,
+                    dwFlags: if up {
+                        KEYEVENTF_KEYUP
+                    } else {
+                        KEYBD_EVENT_FLAGS::default()
+                    },
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
 }
 
 slint::slint! {
@@ -44,13 +111,10 @@ slint::slint! {
         preferred-width: 460px;
         preferred-height: 260px;
         background: #202026;
-        forward-focus: nav;
 
         in-out property<int> current;
         in-out property<string> status;
         in property<[string]> entries;
-        callback activated();
-        callback dismissed();
 
         VerticalLayout {
             padding: 12px;
@@ -66,16 +130,6 @@ slint::slint! {
             Text { text: "↑/↓ select · Enter deliver · Esc hide · Ctrl+Alt+Q quit";
                    color: #777; font-size: 10px; }
         }
-
-        nav := FocusScope {
-            key-pressed(event) => {
-                if (event.text == Key.UpArrow) { root.current = Math.max(0, root.current - 1); return accept; }
-                if (event.text == Key.DownArrow) { root.current = Math.min(root.entries.length - 1, root.current + 1); return accept; }
-                if (event.text == Key.Return) { root.activated(); return accept; }
-                if (event.text == Key.Escape) { root.dismissed(); return accept; }
-                reject
-            }
-        }
     }
 }
 
@@ -86,16 +140,17 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             let msg = wparam.0 as u32;
             let pressed = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
             let is_ctrl = kb.vkCode == VK_LCONTROL.0 as u32 || kb.vkCode == VK_RCONTROL.0 as u32;
+            // our own SendInput deliveries come back through this hook: never let
+            // an injected Ctrl re-arm the preview
+            let injected = kb.flags.contains(KBDLLHOOKSTRUCT_FLAGS(0x10)); // LLMHF_INJECTED
 
-            // Checks (1) + (4): log Ctrl edges with vk/scan (IT vs US, left vs right).
-            // Ignore auto-repeat: show only on the press *edge*.
-            if is_ctrl {
-                let first = CTRL_DOWN.with(|c| {
-                    let was = *c.borrow();
-                    *c.borrow_mut() = pressed;
-                    pressed && !was
+            if is_ctrl && !injected {
+                let edge = CTRL_DOWN.with(|c| {
+                    let was = c.get();
+                    c.set(pressed);
+                    pressed != was
                 });
-                if !pressed || first {
+                if edge {
                     println!(
                         "[hook] ctrl {} vk={} scan={} extended={}",
                         if pressed { "down" } else { "up" },
@@ -104,14 +159,53 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                         kb.flags.contains(KBDLLHOOKSTRUCT_FLAGS(1)) // LLKHF_EXTENDED
                     );
                 }
-                if first {
-                    let _ = slint::invoke_from_event_loop(|| {
-                        if let Some(ui) = overlay() {
-                            show_overlay(&ui);
-                        }
-                    });
+                if edge && pressed {
+                    let _ = slint::invoke_from_event_loop(on_ctrl_press);
+                } else if edge && !pressed {
+                    let _ = slint::invoke_from_event_loop(on_ctrl_release);
                 }
             }
+
+            // Navigation is consumed ONLY while the overlay is up; the app behind
+            // must not react to the arrows/Enter/Esc we are handling here.
+            if VISIBLE.get() && pressed {
+                match kb.vkCode {
+                    c if c == VK_UP.0 as u32 || c == VK_DOWN.0 as u32 => {
+                        let delta = if c == VK_UP.0 as u32 { -1 } else { 1 };
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = overlay() {
+                                let n = (ui.get_current() + delta).clamp(0, ENTRY_COUNT - 1);
+                                ui.set_current(n);
+                            }
+                            if !ENGAGED.get() {
+                                ENGAGED.set(true);
+                                println!("[spike] engaged: arrows pin the overlay open");
+                            }
+                        });
+                        return LRESULT(1); // swallowed
+                    }
+                    c if c == VK_RETURN.0 as u32 => {
+                        let _ = slint::invoke_from_event_loop(|| {
+                            if let Some(ui) = overlay() {
+                                let idx = ui.get_current().clamp(0, ENTRY_COUNT - 1) as usize;
+                                println!(
+                                    "[spike] ENTER -> delivering combo {:?} to the foreground window (which never lost focus)",
+                                    COMBOS[idx]
+                                );
+                                hide_overlay("Enter delivered");
+                                send_combo(&COMBOS[idx]);
+                            }
+                        });
+                        return LRESULT(1);
+                    }
+                    c if c == VK_ESCAPE.0 as u32 => {
+                        let _ = slint::invoke_from_event_loop(|| hide_overlay("Esc"));
+                        return LRESULT(1);
+                    }
+                    _ => {}
+                }
+            }
+
             if pressed
                 && kb.vkCode == VK_Q.0 as u32
                 && GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0
@@ -125,8 +219,29 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     }
 }
 
-/// Reposition near the cursor, force topmost + tool-window, show, take focus.
-fn show_overlay(ui: &Overlay) {
+/// Ctrl went down: arm the preview timer. Quick taps release before it fires.
+fn on_ctrl_press() {
+    PENDING.with(|p| {
+        let t = p.borrow();
+        t.stop();
+        t.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(PREVIEW_DELAY_MS),
+            show_overlay,
+        );
+    });
+}
+
+/// Ctrl released: cancel an unshown preview, or hide unless arrows pinned it.
+fn on_ctrl_release() {
+    PENDING.with(|p| p.borrow().stop());
+    if VISIBLE.get() && !ENGAGED.get() {
+        hide_overlay("ctrl released without navigation");
+    }
+}
+
+fn show_overlay() {
+    let Some(ui) = overlay() else { return };
     unsafe {
         let mut pt = POINT::default();
         if GetCursorPos(&mut pt).is_ok() {
@@ -134,31 +249,42 @@ fn show_overlay(ui: &Overlay) {
             ui.window()
                 .set_position(LogicalPosition::new(pt.x as f32 / sf, pt.y as f32 / sf));
         }
-        ui.set_status("overlay shown by global hook".into());
-        let _ = ui.window().show();
-        if let Some(hwnd) = overlay_hwnd() {
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(
-                hwnd,
-                GWL_EXSTYLE,
-                ex | (WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0) as isize,
-            );
-            let _ = SetWindowPos(
-                hwnd,
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE,
-            );
-            println!(
-                "[spike] shown; SetForegroundWindow={} (foreground now =? ours: {})",
-                SetForegroundWindow(hwnd).as_bool(),
-                GetForegroundWindow() == hwnd
-            );
+        ui.set_status("preview — release Ctrl to drop, arrows to keep".into());
+        if VISIBLE.get() {
+            return;
         }
+        let hwnd = HWND_REF.get().expect("hwnd set at boot");
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE,
+        );
+        VISIBLE.set(true);
+        let fg = GetForegroundWindow();
+        println!(
+            "[spike] shown (no-activate) hwnd={hwnd:?} foreground_is_ours={} dpi={}",
+            fg == hwnd,
+            GetDpiForWindow(hwnd)
+        );
     }
+}
+
+fn hide_overlay(reason: &str) {
+    VISIBLE.set(false);
+    ENGAGED.set(false);
+    if let Some(hwnd) = HWND_REF.get() {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        };
+    } else if let Some(ui) = overlay() {
+        let _ = ui.window().hide();
+    }
+    println!("[spike] hidden ({reason})");
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -179,30 +305,10 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_status("waiting for Ctrl…".into());
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
 
-    let w = ui.as_weak();
-    ui.on_activated(move || {
-        if let Some(ui) = w.upgrade() {
-            println!(
-                "[spike] ENTER -> deliver item {} (F3 injects it into the original window)",
-                ui.get_current()
-            );
-        }
-    });
-    let w = ui.as_weak();
-    ui.on_dismissed(move || {
-        if let Some(ui) = w.upgrade() {
-            let _ = ui.window().hide();
-            println!(
-                "[spike] Esc -> overlay hidden; loop stays alive (until_quit); focus left the app"
-            );
-        }
-    });
-
-    // The native window only exists after the first show: create it hidden.
+    // Create the native window once, set the overlay styles, hide again. until_quit
+    // keeps the loop alive with no visible window (background app + tray pattern).
     ui.window().show()?;
-
     let boot = slint::Timer::default();
-    // delay so the winit backend has created the native window before we read its HWND/DPI
     boot.start(
         slint::TimerMode::SingleShot,
         std::time::Duration::from_millis(300),
@@ -219,24 +325,28 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             }
             if let Some(hwnd) = overlay_hwnd() {
-                let fg = GetForegroundWindow();
+                HWND_REF.set(Some(hwnd));
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                // winit sets WS_EX_APPWINDOW -> Alt+Tab/taskbar entry: must clear it
+                let new_ex = (ex
+                    & !(windows::Win32::UI::WindowsAndMessaging::WS_EX_APPWINDOW.0 as isize))
+                    | (WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0) as isize;
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
                 println!(
-                    "[spike] hwnd={hwnd:?} dpi_overlay={} dpi_foreground={} scale={}",
+                    "[spike] hwnd={hwnd:?} ex_old={ex:#x} ex_new={new_ex:#x} dpi_overlay={} dpi_foreground={}",
                     GetDpiForWindow(hwnd),
-                    GetDpiForWindow(fg),
-                    overlay().map(|u| u.window().scale_factor()).unwrap_or(1.0)
+                    GetDpiForWindow(GetForegroundWindow())
                 );
             } else {
-                println!("[spike] WARNING: could not resolve HWND");
+                println!("[spike] FATAL: no HWND after boot show");
+                let _ = slint::quit_event_loop();
+                return;
             }
-            let _ = overlay().unwrap().window().hide();
-            println!(
-                "[spike] ready hidden — hold Ctrl in ANY app; Ctrl+C elsewhere must still work"
-            );
+            hide_overlay("boot: ready hidden");
+            println!("[spike] ready hidden — hold Ctrl >=300ms; quick taps show nothing; Ctrl+C/V must still work");
         },
     );
 
-    // until_quit: hiding the overlay must NOT end the loop (background app with tray).
     slint::run_event_loop_until_quit()?;
     unsafe {
         HOOK.with(|s| {

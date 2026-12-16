@@ -8,58 +8,70 @@ milestone M1. Spike lives in `examples/slint_overlay.rs` on branch
 cargo run --example slint_overlay
 ```
 
-While it runs, a low-level keyboard hook is installed: **hold Ctrl anywhere**
-to bring up the overlay, **↑/↓** to move, **Enter** to "deliver", **Esc** to hide,
-**Ctrl+Alt+Q** to quit. The hook never swallows a key, so Ctrl+C must keep
-working in every other app.
-
 ## Environment
-
-Record the machine used for the checks:
 
 | Field | Value |
 | --- | --- |
-| OS build | _fill in_ |
-| Monitors / scaling | _fill in (mixed DPI is the point)_ |
-| Keyboard layout(s) tested | _IT, US_ |
-| Slint version | 1.19.1 (software renderer, winit backend) |
-| Rust toolchain | _fill in_ |
+| OS build | Windows 11, 10.0.26300 |
+| Monitors / scaling | 1 monitor @ 100% (96 dpi) — mixed DPI NOT yet retested |
+| Keyboard layout(s) tested | IT (US not retested) |
+| Slint version | 1.19.1 (software renderer, winit backend, `compat-1-18`) |
+| windows crate | 0.101 |
+| Rust toolchain | 1.100.1, edition 2024 |
+
+## Architecture finding (the important one)
+
+The overlay works best as a **no-focus window driven entirely by the
+`WH_KEYBOARD_LL` hook**:
+
+- Window styles after the first native show: `WS_EX_TOOLWINDOW | WS_EX_TOPMOST |
+  WS_EX_NOACTIVATE`, with **`WS_EX_APPWINDOW` cleared** (winit sets it, which is
+  what made the window appear in Alt+Tab and the taskbar).
+- The overlay never takes foreground. The destination app keeps focus, which is
+  exactly the AGENTS.md rule ("capture the destination before showing the
+  overlay") and makes delivery via `SendInput` land in the right window.
+- All keys (Ctrl hold, arrows, Enter, Esc) are handled in the hook and routed
+  into Slint through `slint::invoke_from_event_loop`; Slint is only the painter.
+  Navigation keys are swallowed **only while the overlay is visible**; Ctrl is
+  never swallowed.
+- The hook sees its own `SendInput` injections (`LLMHF_INJECTED`) — filter them,
+  or a delivered Ctrl+C re-arms the preview timer.
+
+The earlier approach (activate the window + Slint `FocusScope` key handlers)
+failed on Windows: `SetForegroundWindow` is blocked by the foreground lock
+(`SFW=false`), keys never reached the UI, and Alt+Tab listed the overlay.
 
 ## Checks and results
 
-Fill `esito` with GO / NO-GO / NOTE and paste the console output.
-
-| # | Check | Pass condition | Esito | Note / console output |
-| --- | --- | --- | --- | --- |
-| 1 | Global Ctrl hook coexists with the Slint event loop | Overlay shows from the hook via `invoke_from_event_loop`; no deadlock or stall; `[spike] hook installed` and `[hook] ctrl down/up` appear | | |
-| 2 | Ordinary Ctrl+C still works | Copy/paste in Notepad while the hook is up is unaffected | | |
-| 3 | Borderless always-on-top overlay | Window has no title bar (`no-frame`), stays above others, positioned near the cursor | | |
-| 4 | Keyboard navigation reaches the UI | ↑/↓ change the highlight, Enter logs the item, Esc hides | | |
-| 5 | IT/US layout | `vk`/`scan` for left and right Ctrl are logged correctly on both layouts; special keys match `Key.*` | | |
-| 6 | Mixed DPI | `dpi_overlay` vs `dpi_foreground` and `scale` are sane on a 100%+150% setup; overlay is not blurry/clipped | | |
-| 7 | Idle CPU / resident RAM | Compare with the Java baseline; no busy-loop while hidden | | |
-
-## Auto-captured output
-
-Startup smoke run (hook install, HWND, DPI, scale) — paste here:
-
-```
-(pending — run cargo run --example slint_overlay)
-```
+| # | Check | Esito | Evidence |
+| --- | --- | --- | --- |
+| 1 | Ctrl hook coexists with the Slint event loop | GO | `[spike] hook installed`, continuous `[hook] ctrl down/up` while loop ran; `run_event_loop_until_quit` keeps the background app alive |
+| 2 | Ordinary Ctrl+C/Ctrl+V still works | GO | user confirmed; hook always calls `CallNextHookEx`, never swallows Ctrl |
+| 3 | Borderless always-on-top overlay, hidden from Alt+Tab | GO | user confirmed after `APPWINDOW` clear; `foreground_is_ours=false` in log |
+| 4 | Keyboard navigation | GO | `[spike] engaged: arrows pin the overlay open`, `[spike] ENTER -> delivering combo [17, 0, 67]`, `[spike] SendInput injected 4/4 events` |
+| 5 | IT/US layout | PARTIAL | IT verified (`ctrl down vk=162 scan=29`); US layout not retested — rerun before F2 relies on it |
+| 6 | Mixed DPI | OPEN | single 96-dpi monitor tested; two-monitor (100%+150%) check still to do |
+| 7 | Idle CPU / RAM | GO | ~0.3 s total CPU, 25 MB resident while hidden (Java/Swing baseline: typically 80–150 MB) |
 
 ## Decision
 
-- [ ] **GO** — adopt Slint for M1 editors/overlay.
-- [ ] **NO-GO** — use a native Win32 overlay instead; record which check failed.
+**GO — adopt Slint for the M1 overlay**, with two residual manual checks that
+move into F1/F2 acceptance (they do not change the decision): US-layout key
+logging and the mixed-DPI positioning. Slint 1.19 + LL hook + no-activate window
+reproduces every M1 overlay behaviour the Java app has, at ~4× lower RAM.
 
-Rationale:
+## Slint API constraints recorded by the spike
 
-_free text_
-
-## Known spike limitations (not shipped code)
-
-- Global `WH_KEYBOARD_LL` hook is intentionally permissive: it only reacts to the
-  Ctrl edge and Ctrl+Alt+Q, never returns non-`CallNextHookEx`. Real delivery and
-  suppression are M1 work, not this spike.
-- `Overlay` is held in a thread-local `Weak` because Slint 1.19 component handles
-  are neither `Send` nor `Clone`; that constraint carries into M1 design.
+- Generated components are **not `Clone`**: pass `Weak<Overlay>` + `upgrade()`.
+- No `Window::on_key_input` / `set_always_on_top` / `set_decorations` in 1.19:
+  window flags are `.slint` properties (`no-frame`, `always-on-top`) and native
+  ex-styles are touched through `raw-window-handle 0.6` -> HWND.
+- Key handling in `.slint` exists (`FocusScope` + `key-pressed`, `Key.*` names)
+  but is unusable for a no-focus overlay; keep it for F2's search text field
+  only if the window ever takes input properly.
+- `default-features = false` requires an explicit `compat-1-18` feature.
+- The native window exists only after the first `show()`; create-hidden is not
+  possible — the spike shows once at boot, styles the HWND, then hides.
+- `cargo audit`: no vulnerabilities; 7 *unmaintained* warnings (zbus/zvariant,
+  bincode, chrono, pin-utils, ttf-parser) — all transitive via slint, most in
+  the Linux/accessibility path, not present in the Windows binary.
