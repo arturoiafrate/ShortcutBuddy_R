@@ -17,7 +17,10 @@ pub(crate) enum Key {
 pub(crate) enum Action {
     Show(WindowId),
     Hide,
-    Confirm(WindowId),
+    Confirm {
+        destination: WindowId,
+        selected: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -30,6 +33,7 @@ struct Pending {
 struct Preview {
     destination: WindowId,
     engaged: bool,
+    selected: usize,
 }
 
 #[derive(Debug, Default)]
@@ -110,6 +114,7 @@ impl Session {
         self.preview = Some(Preview {
             destination: pending.destination,
             engaged: false,
+            selected: 0,
         });
         Some(Action::Show(pending.destination))
     }
@@ -131,10 +136,17 @@ impl Session {
         None
     }
 
-    pub(crate) fn navigate(&mut self) {
-        if let Some(preview) = &mut self.preview {
-            preview.engaged = true;
+    pub(crate) fn navigate(&mut self, delta: isize, item_count: usize) -> Option<usize> {
+        let preview = self.preview.as_mut()?;
+        if item_count == 0 {
+            return None;
         }
+        preview.engaged = true;
+        preview.selected = preview
+            .selected
+            .saturating_add_signed(delta)
+            .min(item_count - 1);
+        Some(preview.selected)
     }
 
     pub(crate) fn destination(&self) -> Option<WindowId> {
@@ -158,7 +170,10 @@ impl Session {
     ) -> Option<Action> {
         let preview = self.preview.take()?;
         if foreground == Some(preview.destination) && destination_exists {
-            Some(Action::Confirm(preview.destination))
+            Some(Action::Confirm {
+                destination: preview.destination,
+                selected: preview.selected,
+            })
         } else {
             Some(Action::Hide)
         }
@@ -241,9 +256,15 @@ mod tests {
 
         let _ = session.key_down(Key::LeftControl, T0, Some(A));
         assert_eq!(session.timer(T300, Some(A), true), Some(Action::Show(A)));
-        session.navigate();
+        assert_eq!(session.navigate(1, 5), Some(1));
         assert_eq!(session.key_up(Key::LeftControl), None);
-        assert_eq!(session.confirm(Some(A), true), Some(Action::Confirm(A)));
+        assert_eq!(
+            session.confirm(Some(A), true),
+            Some(Action::Confirm {
+                destination: A,
+                selected: 1
+            })
+        );
         assert_eq!(session.confirm(Some(A), true), None);
     }
 
@@ -264,6 +285,26 @@ mod tests {
             Some(Action::Hide)
         );
         assert_eq!(session.confirm(Some(A), true), None);
+    }
+
+    #[test]
+    fn navigation_clamps_and_confirmation_returns_the_selected_item() {
+        let mut session = Session::default();
+        let _ = session.key_down(Key::LeftControl, T0, Some(A));
+        assert_eq!(session.timer(T300, Some(A), true), Some(Action::Show(A)));
+        assert_eq!(session.navigate(-1, 5), Some(0));
+        assert_eq!(session.navigate(1, 5), Some(1));
+        assert_eq!(session.navigate(1, 5), Some(2));
+        assert_eq!(session.navigate(1, 5), Some(3));
+        assert_eq!(session.navigate(1, 5), Some(4));
+        assert_eq!(session.navigate(1, 5), Some(4));
+        assert_eq!(
+            session.confirm(Some(A), true),
+            Some(Action::Confirm {
+                destination: A,
+                selected: 4
+            })
+        );
     }
 
     #[test]

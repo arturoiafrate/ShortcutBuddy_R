@@ -1,17 +1,28 @@
-use crate::app::{Action, Key, Session, WindowId};
-use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use crate::{
+    app::{Action, Key, Session, WindowId},
+    ui::{self, Overlay},
+};
+use std::{
+    cell::RefCell,
+    sync::{Mutex, OnceLock},
+    time::Instant,
+};
+use windows::Win32::Foundation::{
+    GetLastError, HWND, LPARAM, LRESULT, POINT, SetLastError, WIN32_ERROR, WPARAM,
+};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F12, VK_LCONTROL, VK_RCONTROL, VK_RETURN,
     VK_RMENU, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow,
-    GetMessageW, HC_ACTION, IsWindow, KBDLLHOOKSTRUCT, KillTimer, MSG, OBJID_WINDOW, SetTimer,
-    SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
+    CallNextHookEx, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GetCursorPos,
+    GetForegroundWindow, GetWindowLongPtrW, HC_ACTION, HHOOK, HWND_TOPMOST, IsWindow,
+    KBDLLHOOKSTRUCT, OBJID_WINDOW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
+    UnhookWindowsHookEx, WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 const PREVIEW_DELAY_MS: u32 = 300;
@@ -19,21 +30,95 @@ const PREVIEW_DELAY_MS: u32 = 300;
 struct Runtime {
     session: Session,
     started: Instant,
-    timer_id: usize,
+    timer_active: bool,
+    overlay_hwnd: isize,
 }
 
 static RUNTIME: OnceLock<Mutex<Runtime>> = OnceLock::new();
 
-pub(crate) fn run() -> windows::core::Result<()> {
+struct Hooks {
+    keyboard: HHOOK,
+    foreground: HWINEVENTHOOK,
+    destroyed: HWINEVENTHOOK,
+}
+
+thread_local! {
+    static PREVIEW_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
+    static BOOT_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
+    static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
+    static BOOT_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let overlay = Overlay::new()?;
+    overlay
+        .show_to_create_hwnd()
+        .map_err(|error| format!("showing Slint window failed: {error:?}"))?;
     RUNTIME.get_or_init(|| {
         Mutex::new(Runtime {
             session: Session::default(),
             started: Instant::now(),
-            timer_id: 0,
+            timer_active: false,
+            overlay_hwnd: 0,
         })
     });
 
-    let keyboard = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), None, 0)? };
+    BOOT_TIMER.with(|timer| {
+        timer.borrow_mut().start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(1),
+            initialize,
+        );
+    });
+    let event_loop = slint::run_event_loop_until_quit();
+    PREVIEW_TIMER.with(|timer| timer.borrow().stop());
+    BOOT_TIMER.with(|timer| timer.borrow().stop());
+    unhook();
+    eprintln!("ShortcutBuddy input monitor stopped.");
+    if let Some(error) = BOOT_ERROR.with(|error| error.borrow_mut().take()) {
+        return Err(error.into());
+    }
+    event_loop.map_err(Into::into)
+}
+
+fn initialize() {
+    if let Err(error) = initialize_native_and_hooks() {
+        eprintln!("[startup] {error}");
+        BOOT_ERROR.with(|slot| *slot.borrow_mut() = Some(error));
+        let _ = slint::quit_event_loop();
+    }
+}
+
+fn initialize_native_and_hooks() -> Result<(), String> {
+    let hwnd = ui::hwnd().ok_or("Slint did not expose a Win32 window handle")?;
+    let native = HWND(hwnd as *mut _);
+    unsafe {
+        let ex = GetWindowLongPtrW(native, GWL_EXSTYLE);
+        let new_ex = (ex & !(WS_EX_APPWINDOW.0 as isize))
+            | (WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0) as isize;
+        SetLastError(WIN32_ERROR(0));
+        let previous = SetWindowLongPtrW(native, GWL_EXSTYLE, new_ex);
+        if previous == 0 && GetLastError() != WIN32_ERROR(0) {
+            return Err(windows::core::Error::from_thread().to_string());
+        }
+        SetWindowPos(
+            native,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        )
+        .map_err(|error| error.to_string())?;
+        let _ = ShowWindow(native, SW_HIDE);
+    }
+    with_runtime(|runtime| runtime.overlay_hwnd = hwnd);
+
+    let keyboard = unsafe {
+        SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), None, 0)
+            .map_err(|error| error.to_string())?
+    };
     let foreground = unsafe {
         SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
@@ -56,7 +141,6 @@ pub(crate) fn run() -> windows::core::Result<()> {
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
         )
     };
-
     if foreground.is_invalid() || destroyed.is_invalid() {
         unsafe {
             let _ = UnhookWindowsHookEx(keyboard);
@@ -67,47 +151,30 @@ pub(crate) fn run() -> windows::core::Result<()> {
                 let _ = UnhookWinEvent(destroyed);
             }
         }
-        return Err(windows::core::Error::from_thread());
+        return Err(windows::core::Error::from_thread().to_string());
     }
-
+    HOOKS.with(|hooks| {
+        *hooks.borrow_mut() = Some(Hooks {
+            keyboard,
+            foreground,
+            destroyed,
+        });
+    });
     eprintln!("ShortcutBuddy input monitor ready; Ctrl+Shift+F12 exits.");
-    eprintln!("Hold Ctrl for 300 ms to preview; Ctrl+C/V and AltGr pass through.");
-    let mut message = MSG::default();
-    loop {
-        let received = unsafe { GetMessageW(&mut message, None, 0, 0) };
-        if received.0 == -1 {
-            unsafe {
-                let _ = UnhookWindowsHookEx(keyboard);
-                let _ = UnhookWinEvent(foreground);
-                let _ = UnhookWinEvent(destroyed);
-                let timer_id = with_runtime(|runtime| runtime.timer_id);
-                if timer_id != 0 {
-                    let _ = KillTimer(None, timer_id);
-                }
-            }
-            return Err(windows::core::Error::from_thread());
-        }
-        if received.0 == 0 || message.message == WM_QUIT {
-            break;
-        }
-        if message.message == WM_TIMER
-            && message.wParam.0 != 0
-            && with_runtime(|runtime| runtime.timer_id == message.wParam.0)
-        {
-            timer_fired();
-        }
-    }
-    unsafe {
-        let _ = UnhookWindowsHookEx(keyboard);
-        let _ = UnhookWinEvent(foreground);
-        let _ = UnhookWinEvent(destroyed);
-        let timer_id = with_runtime(|runtime| runtime.timer_id);
-        if timer_id != 0 {
-            let _ = KillTimer(None, timer_id);
-        }
-    }
-    eprintln!("ShortcutBuddy input monitor stopped.");
+    eprintln!("Hold Ctrl for 300 ms; arrows select, Enter selects, Esc cancels.");
     Ok(())
+}
+
+fn unhook() {
+    HOOKS.with(|hooks| {
+        if let Some(hooks) = hooks.borrow_mut().take() {
+            unsafe {
+                let _ = UnhookWindowsHookEx(hooks.keyboard);
+                let _ = UnhookWinEvent(hooks.foreground);
+                let _ = UnhookWinEvent(hooks.destroyed);
+            }
+        }
+    });
 }
 
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -134,50 +201,52 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                 && GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0
                 && GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000 != 0
             {
-                windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0);
+                let _ = slint::quit_event_loop();
                 return CallNextHookEx(None, code, wparam, lparam);
             }
 
             if down {
-                let handled = match vk {
-                    v if v == VK_UP.0 as u32 || v == VK_DOWN.0 as u32 => with_runtime(|runtime| {
-                        if runtime.session.is_visible() {
-                            runtime.session.navigate();
-                            eprintln!("[input] navigation engaged");
-                            true
-                        } else {
-                            false
+                let handled = if vk == VK_UP.0 as u32 || vk == VK_DOWN.0 as u32 {
+                    with_runtime(|runtime| {
+                        if !runtime.session.is_visible() {
+                            return false;
                         }
-                    }),
-                    v if v == VK_RETURN.0 as u32 => with_runtime(|runtime| {
-                        if runtime.session.is_visible() {
-                            let target_exists =
-                                runtime.session.destination().is_some_and(|target| {
-                                    IsWindow(Some(HWND(target.0 as *mut _))).as_bool()
-                                });
-                            if let Some(action) = runtime
+                        let delta = if vk == VK_UP.0 as u32 { -1 } else { 1 };
+                        if let Some(index) = runtime.session.navigate(delta, ui::ENTRY_COUNT) {
+                            ui::set_current(index);
+                            eprintln!("[input] selected catalog entry {index}");
+                        }
+                        true
+                    })
+                } else if vk == VK_RETURN.0 as u32 {
+                    let (action, hwnd) = with_runtime(|runtime| {
+                        if !runtime.session.is_visible() {
+                            return (None, runtime.overlay_hwnd);
+                        }
+                        let target_exists = runtime.session.destination().is_some_and(|target| {
+                            IsWindow(Some(HWND(target.0 as *mut _))).as_bool()
+                        });
+                        (
+                            runtime
                                 .session
-                                .confirm(window_id(GetForegroundWindow()), target_exists)
-                            {
-                                report(action);
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    }),
-                    v if v == VK_ESCAPE.0 as u32 => with_runtime(|runtime| {
+                                .confirm(window_id(GetForegroundWindow()), target_exists),
+                            runtime.overlay_hwnd,
+                        )
+                    });
+                    dispatch(action, hwnd);
+                    action.is_some()
+                } else if vk == VK_ESCAPE.0 as u32 {
+                    let (action, hwnd) = with_runtime(|runtime| {
                         if runtime.session.is_visible() {
-                            let action = runtime.session.cancel();
-                            if let Some(action) = action {
-                                report(action);
-                            }
-                            true
+                            (runtime.session.cancel(), runtime.overlay_hwnd)
                         } else {
-                            false
+                            (None, runtime.overlay_hwnd)
                         }
-                    }),
-                    _ => false,
+                    });
+                    dispatch(action, hwnd);
+                    action.is_some()
+                } else {
+                    false
                 };
                 if handled {
                     return LRESULT(1);
@@ -211,42 +280,42 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                                 .map_or_else(|| "none".to_owned(), |id| format!("{:#x}", id.0))
                         );
                     }
-                    with_runtime(|runtime| {
-                        if let Some(action) =
+                    let (action, start_timer, stop_timer, hwnd) = with_runtime(|runtime| {
+                        let action =
                             runtime
                                 .session
-                                .key_down(mapped, runtime.started.elapsed(), foreground)
-                        {
-                            report(action);
+                                .key_down(mapped, runtime.started.elapsed(), foreground);
+                        let start_timer = runtime.session.has_pending() && !runtime.timer_active;
+                        let stop_timer = !runtime.session.has_pending() && runtime.timer_active;
+                        if start_timer {
+                            runtime.timer_active = true;
+                        } else if stop_timer {
+                            runtime.timer_active = false;
                         }
-                        if runtime.session.has_pending() && runtime.timer_id == 0 {
-                            runtime.timer_id = SetTimer(None, 0, PREVIEW_DELAY_MS, None);
-                            if runtime.timer_id != 0 {
-                                eprintln!("[timer] scheduled for {PREVIEW_DELAY_MS} ms");
-                            } else {
-                                runtime.session.cancel();
-                                eprintln!(
-                                    "[input] could not start preview timer; session cancelled"
-                                );
-                            }
-                        } else if !runtime.session.has_pending() && runtime.timer_id != 0 {
-                            let _ = KillTimer(None, runtime.timer_id);
-                            runtime.timer_id = 0;
-                        }
+                        (action, start_timer, stop_timer, runtime.overlay_hwnd)
                     });
+                    if start_timer {
+                        start_preview_timer();
+                    } else if stop_timer {
+                        stop_preview_timer();
+                    }
+                    dispatch(action, hwnd);
                 } else {
                     if matches!(mapped, Key::LeftControl | Key::RightControl) {
                         eprintln!("[input] Ctrl up");
                     }
-                    with_runtime(|runtime| {
-                        if let Some(action) = runtime.session.key_up(mapped) {
-                            report(action);
+                    let (action, stop_timer, hwnd) = with_runtime(|runtime| {
+                        let action = runtime.session.key_up(mapped);
+                        let stop_timer = !runtime.session.has_pending() && runtime.timer_active;
+                        if stop_timer {
+                            runtime.timer_active = false;
                         }
-                        if !runtime.session.has_pending() && runtime.timer_id != 0 {
-                            let _ = KillTimer(None, runtime.timer_id);
-                            runtime.timer_id = 0;
-                        }
+                        (action, stop_timer, runtime.overlay_hwnd)
                     });
+                    if stop_timer {
+                        stop_preview_timer();
+                    }
+                    dispatch(action, hwnd);
                 }
             }
             // Ctrl itself is never swallowed; navigation keys are swallowed only
@@ -273,60 +342,119 @@ unsafe extern "system" fn win_event(
     } else {
         window_id(unsafe { GetForegroundWindow() })
     };
-    with_runtime(|runtime| {
+    let (action, stop_timer, overlay_hwnd) = with_runtime(|runtime| {
         let target = runtime.session.destination();
         if let Some(target) = target {
             let exists = unsafe { IsWindow(Some(HWND(target.0 as *mut _))).as_bool() };
-            if let Some(action) = runtime.session.foreground_changed(foreground, exists) {
-                report(action);
+            let action = runtime.session.foreground_changed(foreground, exists);
+            let stop_timer = !runtime.session.has_pending() && runtime.timer_active;
+            if stop_timer {
+                runtime.timer_active = false;
             }
-            if !runtime.session.has_pending() && runtime.timer_id != 0 {
-                let _ = unsafe { KillTimer(None, runtime.timer_id) };
-                runtime.timer_id = 0;
-            }
+            (action, stop_timer, runtime.overlay_hwnd)
+        } else {
+            (None, false, runtime.overlay_hwnd)
         }
     });
+    if stop_timer {
+        stop_preview_timer();
+    }
+    dispatch(action, overlay_hwnd);
 }
 
 fn timer_fired() {
-    with_runtime(|runtime| {
-        eprintln!("[timer] fired");
-        if runtime.timer_id != 0 {
-            unsafe {
-                let _ = KillTimer(None, runtime.timer_id);
-            }
-        }
-        runtime.timer_id = 0;
+    let (action, hwnd) = with_runtime(|runtime| {
+        runtime.timer_active = false;
         let foreground = unsafe { GetForegroundWindow() };
         let target_exists = runtime
             .session
             .destination()
             .is_some_and(|target| unsafe { IsWindow(Some(HWND(target.0 as *mut _))).as_bool() });
-        if let Some(action) = runtime.session.timer(
-            runtime.started.elapsed(),
-            window_id(foreground),
-            target_exists,
-        ) {
-            report(action);
-        } else {
-            eprintln!(
-                "[timer] preview suppressed (Ctrl released, focus changed, or destination unavailable)"
-            );
-        }
+        (
+            runtime.session.timer(
+                runtime.started.elapsed(),
+                window_id(foreground),
+                target_exists,
+            ),
+            runtime.overlay_hwnd,
+        )
+    });
+    if action.is_none() {
+        eprintln!(
+            "[timer] preview suppressed (Ctrl released, focus changed, or destination unavailable)"
+        );
+    }
+    dispatch(action, hwnd);
+}
+
+fn start_preview_timer() {
+    PREVIEW_TIMER.with(|timer| {
+        timer.borrow_mut().start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(PREVIEW_DELAY_MS as u64),
+            timer_fired,
+        );
     });
 }
 
-fn report(action: Action) {
+fn stop_preview_timer() {
+    PREVIEW_TIMER.with(|timer| timer.borrow().stop());
+}
+
+fn dispatch(action: Option<Action>, hwnd: isize) {
+    let Some(action) = action else { return };
     match action {
-        Action::Show(destination) => eprintln!(
-            "[session] preview ready; destination HWND={:#x}; arrows engage, release Ctrl to cancel",
-            destination.0
-        ),
-        Action::Hide => eprintln!("[session] cancelled"),
-        Action::Confirm(destination) => eprintln!(
-            "[session] confirmed for destination HWND={:#x}; delivery is F3",
-            destination.0
-        ),
+        Action::Show(destination) => {
+            ui::set_current(0);
+            ui::set_status("release Ctrl to cancel · arrows to browse");
+            show_overlay(hwnd);
+            eprintln!(
+                "[session] preview ready; destination HWND={:#x}",
+                destination.0
+            );
+        }
+        Action::Hide => {
+            hide_overlay(hwnd);
+            eprintln!("[session] cancelled");
+        }
+        Action::Confirm {
+            destination,
+            selected,
+        } => {
+            hide_overlay(hwnd);
+            eprintln!(
+                "[session] selected {:?} for destination HWND={:#x}; no shortcut sent",
+                ui::selected_entry(selected),
+                destination.0
+            );
+        }
+    }
+}
+
+fn show_overlay(hwnd: isize) {
+    let mut cursor = POINT::default();
+    if unsafe { GetCursorPos(&mut cursor) }.is_ok() {
+        let scale = ui::scale_factor().unwrap_or(1.0);
+        ui::set_position(cursor.x as f32 / scale, cursor.y as f32 / scale);
+    }
+    let hwnd = HWND(hwnd as *mut _);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
+fn hide_overlay(hwnd: isize) {
+    unsafe {
+        let _ = ShowWindow(HWND(hwnd as *mut _), SW_HIDE);
     }
 }
 
