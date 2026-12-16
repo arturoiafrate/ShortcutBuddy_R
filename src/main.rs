@@ -1,3 +1,14 @@
+mod app;
+mod platform;
+
+#[cfg(windows)]
 fn main() {
-    println!("ShortcutBuddy_R: project setup. Desktop features are not available yet.");
+    if let Err(error) = platform::windows::run() {
+        eprintln!("ShortcutBuddy Windows input monitor failed: {error}");
+    }
+}
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("ShortcutBuddy's desktop input adapter is available on Windows only.");
 }

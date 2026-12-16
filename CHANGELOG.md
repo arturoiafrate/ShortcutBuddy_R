@@ -1,0 +1,8 @@
+# Changelog
+
+## Unreleased
+
+- Add a Windows global-input monitor with a 300 ms Ctrl hold threshold,
+  foreground-window capture, cancellation on focus changes, and Ctrl+Shift+F12
+  exit.
+  The visual overlay and shortcut delivery are not part of this phase.
