@@ -1,5 +1,7 @@
 mod app;
 mod platform;
+#[cfg(windows)]
+mod ui;
 
 #[cfg(windows)]
 fn main() {
