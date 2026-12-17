@@ -1,9 +1,12 @@
 use crate::{
     app::{self, Action, Key, MonitorState, Session, WindowId},
-    shortcuts::{self, Key as ShortcutKey, KeyEvent},
+    shortcuts::{self, Key as ShortcutKey, KeyEvent, NamedKey},
     ui::{self, Overlay},
 };
-use crate::{clipboard, storage::History};
+use crate::{
+    clipboard,
+    storage::{CatalogProfile, CatalogShortcut, History},
+};
 use std::{
     cell::RefCell,
     path::PathBuf,
@@ -29,9 +32,9 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
-    KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, ToUnicodeEx, VIRTUAL_KEY, VK_BACK, VK_CONTROL,
-    VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F11, VK_F12, VK_LCONTROL, VK_RCONTROL, VK_RETURN, VK_RMENU,
-    VK_SHIFT, VK_SPACE, VK_UP,
+    KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, ToUnicodeEx, VIRTUAL_KEY,
+    VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F11, VK_F12, VK_LCONTROL, VK_RCONTROL,
+    VK_RETURN, VK_RMENU, VK_SHIFT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
@@ -61,6 +64,7 @@ struct Runtime {
     timer_active: bool,
     overlay_hwnd: isize,
     pending_delivery: Option<(WindowId, shortcuts::ProfileId, usize)>,
+    pending_catalog_delivery: Option<CatalogDelivery>,
     monitor: MonitorState,
     history: History,
     capture_enabled: bool,
@@ -78,6 +82,15 @@ struct Runtime {
     pending_history_paste: Option<(WindowId, Instant)>,
     search_query: String,
     visible_indices: Vec<usize>,
+    active_catalog: Option<CatalogProfile>,
+}
+
+struct CatalogDelivery {
+    destination: WindowId,
+    app_id: i64,
+    shortcut_id: i64,
+    events: Vec<KeyEvent>,
+    label: String,
 }
 
 #[derive(Default)]
@@ -117,7 +130,6 @@ const MENU_HISTORY: usize = 4;
 const MENU_TOGGLE_CAPTURE: usize = 5;
 const MENU_CAPTURE_PAUSE: usize = 6;
 const MENU_CAPTURE_RESUME: usize = 7;
-
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let database_path = history_database_path()?;
     let history = History::open(database_path)
@@ -137,6 +149,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             timer_active: false,
             overlay_hwnd: 0,
             pending_delivery: None,
+            pending_catalog_delivery: None,
             monitor: MonitorState::default(),
             history,
             capture_enabled,
@@ -154,6 +167,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             pending_history_paste: None,
             search_query: String::new(),
             visible_indices: Vec::new(),
+            active_catalog: None,
         })
     });
 
@@ -596,6 +610,7 @@ fn pause_monitor() {
         let active = runtime.monitor.pause();
         if active {
             runtime.pending_delivery = None;
+            runtime.pending_catalog_delivery = None;
             let _ = runtime.session.cancel();
         }
         (active, runtime.overlay_hwnd)
@@ -1269,14 +1284,24 @@ fn start_search() -> bool {
         }
         runtime.search_query.clear();
         let profile = runtime.session.profile()?;
-        let indices = shortcuts::matching_indices(profile, "");
+        let indices = runtime
+            .active_catalog
+            .as_ref()
+            .map(|catalog| matching_catalog_indices(catalog, ""))
+            .unwrap_or_else(|| shortcuts::matching_indices(profile, ""));
+        let labels = runtime.active_catalog.as_ref().map(catalog_labels);
         runtime.visible_indices = indices.clone();
-        Some((profile, indices))
+        Some((profile, indices, labels))
     });
-    let Some((profile, indices)) = started else {
+    let Some((profile, indices, labels)) = started else {
         return false;
     };
-    ui::set_entries(shortcuts::profile(profile), &indices);
+    if let Some(labels) = labels {
+        let labels = visible_catalog_labels(&labels, &indices);
+        ui::set_entry_labels(&labels);
+    } else {
+        ui::set_entries(shortcuts::profile(profile), &indices);
+    }
     ui::set_search("", true);
     ui::set_current(0);
     ui::set_status(&format!(
@@ -1295,12 +1320,22 @@ fn change_search_query(change: impl FnOnce(&mut String)) {
         runtime.session.reset_selection();
         let profile = runtime.session.profile()?;
         let query = runtime.search_query.clone();
-        let indices = shortcuts::matching_indices(profile, &query);
+        let indices = runtime
+            .active_catalog
+            .as_ref()
+            .map(|catalog| matching_catalog_indices(catalog, &query))
+            .unwrap_or_else(|| shortcuts::matching_indices(profile, &query));
+        let labels = runtime.active_catalog.as_ref().map(catalog_labels);
         runtime.visible_indices = indices.clone();
-        Some((profile, query, indices))
+        Some((profile, query, indices, labels))
     });
-    if let Some((profile, query, indices)) = updated {
-        ui::set_entries(shortcuts::profile(profile), &indices);
+    if let Some((profile, query, indices, labels)) = updated {
+        if let Some(labels) = labels {
+            let labels = visible_catalog_labels(&labels, &indices);
+            ui::set_entry_labels(&labels);
+        } else {
+            ui::set_entries(shortcuts::profile(profile), &indices);
+        }
         ui::set_search(&query, true);
         ui::set_current(0);
     }
@@ -1398,6 +1433,57 @@ fn translate_search_key_for_window(window: HWND, vk: u32, scan_code: u32) -> Opt
 
 fn catalog_index(visible_indices: &[usize], selected: usize) -> Option<usize> {
     visible_indices.get(selected).copied()
+}
+
+fn catalog_labels(catalog: &CatalogProfile) -> Vec<String> {
+    catalog.shortcuts.iter().map(catalog_label).collect()
+}
+
+fn visible_catalog_labels(labels: &[String], indices: &[usize]) -> Vec<String> {
+    indices
+        .iter()
+        .filter_map(|index| labels.get(*index).cloned())
+        .collect()
+}
+
+fn catalog_label(shortcut: &CatalogShortcut) -> String {
+    let keys = serde_json::from_str::<Vec<String>>(&shortcut.keys_storage)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|key| {
+            key.chars()
+                .map(|character| {
+                    if character.is_control() {
+                        ' '
+                    } else {
+                        character
+                    }
+                })
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("+");
+    let favorite = if shortcut.starred { "★ " } else { "" };
+    if keys.is_empty() {
+        format!("{favorite}{}", shortcut.description)
+    } else {
+        format!("{favorite}{keys} — {}", shortcut.description)
+    }
+}
+
+fn matching_catalog_indices(catalog: &CatalogProfile, query: &str) -> Vec<usize> {
+    let query = query.to_lowercase();
+    catalog
+        .shortcuts
+        .iter()
+        .enumerate()
+        .filter_map(|(index, shortcut)| {
+            catalog_label(shortcut)
+                .to_lowercase()
+                .contains(&query)
+                .then_some(index)
+        })
+        .collect()
 }
 
 unsafe extern "system" fn win_event(
@@ -1498,17 +1584,44 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
             profile,
         } => {
             let selected_profile = shortcuts::profile(profile);
-            let indices: Vec<_> = (0..selected_profile.shortcuts.len()).collect();
+            let destination_hwnd = HWND(destination.0 as *mut _);
+            let catalog = executable_for_window(destination_hwnd)
+                .and_then(|path| path.rsplit(['\\', '/']).next().map(str::to_owned))
+                .and_then(|executable| {
+                    with_runtime(|runtime| runtime.history.catalog_profile(&executable))
+                        .map_err(|error| {
+                            eprintln!("[catalog] could not load app profile: {error}");
+                            error
+                        })
+                        .ok()
+                        .flatten()
+                });
+            let indices = catalog
+                .as_ref()
+                .map(|catalog| matching_catalog_indices(catalog, ""))
+                .unwrap_or_else(|| (0..selected_profile.shortcuts.len()).collect());
+            let labels = catalog.as_ref().map(catalog_labels);
+            let profile_name = catalog
+                .as_ref()
+                .map(|catalog| catalog.name.as_str())
+                .unwrap_or(selected_profile.name)
+                .to_owned();
             with_runtime(|runtime| {
                 runtime.search_query.clear();
                 runtime.visible_indices = indices.clone();
+                runtime.active_catalog = catalog;
             });
-            ui::set_entries(selected_profile, &indices);
+            if let Some(labels) = labels {
+                let labels = visible_catalog_labels(&labels, &indices);
+                ui::set_entry_labels(&labels);
+            } else {
+                ui::set_entries(selected_profile, &indices);
+            }
             ui::set_search("", false);
             ui::set_current(0);
             ui::set_status(&format!(
                 "{} · Space to search · release Ctrl to cancel",
-                selected_profile.name
+                profile_name
             ));
             show_overlay(hwnd);
             eprintln!(
@@ -1517,6 +1630,7 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
             );
         }
         Action::Hide => {
+            with_runtime(|runtime| runtime.active_catalog = None);
             hide_overlay(hwnd);
             eprintln!("[session] cancelled");
         }
@@ -1526,7 +1640,44 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
             selected,
         } => {
             hide_overlay(hwnd);
+            let catalog_choice = with_runtime(|runtime| {
+                runtime
+                    .active_catalog
+                    .as_ref()
+                    .map(|catalog| (catalog.id, catalog.shortcuts.get(selected).cloned()))
+            });
+            match catalog_choice {
+                Some((app_id, Some(shortcut))) => {
+                    match shortcuts::catalog_key_events(&shortcut.keys_storage) {
+                        Ok(events) => {
+                            with_runtime(|runtime| {
+                                runtime.pending_catalog_delivery = Some(CatalogDelivery {
+                                    destination,
+                                    app_id,
+                                    shortcut_id: shortcut.id,
+                                    events,
+                                    label: catalog_label(&shortcut),
+                                });
+                                runtime.active_catalog = None;
+                            });
+                            attempt_catalog_delivery();
+                        }
+                        Err(error) => {
+                            with_runtime(|runtime| runtime.active_catalog = None);
+                            eprintln!("[delivery] catalog shortcut is not executable: {error}");
+                        }
+                    }
+                    return;
+                }
+                Some((_, None)) => {
+                    with_runtime(|runtime| runtime.active_catalog = None);
+                    eprintln!("[delivery] catalog selection no longer exists");
+                    return;
+                }
+                None => {}
+            }
             with_runtime(|runtime| {
+                runtime.active_catalog = None;
                 runtime.pending_delivery = Some((destination, profile, selected))
             });
             attempt_delivery();
@@ -1575,6 +1726,56 @@ fn attempt_delivery() {
     }
 }
 
+fn attempt_catalog_delivery() {
+    let delivery = with_runtime(|runtime| {
+        runtime.pending_catalog_delivery.as_ref().map(|delivery| {
+            (
+                delivery.destination,
+                delivery.app_id,
+                delivery.shortcut_id,
+                delivery.events.clone(),
+                delivery.label.clone(),
+            )
+        })
+    });
+    let Some((destination, app_id, shortcut_id, events, label)) = delivery else {
+        return;
+    };
+    let foreground = window_id(unsafe { GetForegroundWindow() });
+    let target_exists = unsafe { IsWindow(Some(HWND(destination.0 as *mut _))).as_bool() };
+    if foreground != Some(destination) || !target_exists {
+        with_runtime(|runtime| runtime.pending_catalog_delivery = None);
+        eprintln!("[delivery] cancelled; original window is no longer foreground");
+        return;
+    }
+    let control_down = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0 };
+    if !app::delivery_is_ready(destination, foreground, target_exists, control_down) {
+        DELIVERY_TIMER.with(|timer| {
+            timer.borrow_mut().start(
+                slint::TimerMode::SingleShot,
+                std::time::Duration::from_millis(10),
+                attempt_catalog_delivery,
+            );
+        });
+        return;
+    }
+    with_runtime(|runtime| runtime.pending_catalog_delivery = None);
+    match send_shortcut(&events) {
+        Ok(()) => {
+            with_runtime(|runtime| {
+                if let Err(error) = runtime.history.record_catalog_usage(app_id, shortcut_id) {
+                    eprintln!("[catalog] could not record shortcut use: {error}");
+                }
+            });
+            eprintln!(
+                "[delivery] sent {label:?} to foreground HWND={:#x}",
+                destination.0
+            );
+        }
+        Err(error) => eprintln!("[delivery] failed: {error}"),
+    }
+}
+
 fn send_shortcut(events: &[KeyEvent]) -> Result<(), String> {
     let inputs: Vec<_> = events
         .iter()
@@ -1607,17 +1808,36 @@ fn send_shortcut(events: &[KeyEvent]) -> Result<(), String> {
 
 fn keyboard_input(event: KeyEvent) -> Result<INPUT, String> {
     let vk = virtual_key(event.key)?;
+    let mut flags = Default::default();
+    if !event.pressed {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    if matches!(
+        event.key,
+        ShortcutKey::Windows
+            | ShortcutKey::Named(
+                NamedKey::Delete
+                    | NamedKey::Insert
+                    | NamedKey::Home
+                    | NamedKey::End
+                    | NamedKey::PageUp
+                    | NamedKey::PageDown
+                    | NamedKey::Left
+                    | NamedKey::Up
+                    | NamedKey::Right
+                    | NamedKey::Down
+                    | NamedKey::NumpadDivide
+            )
+    ) {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
     Ok(INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(vk),
                 wScan: 0,
-                dwFlags: if event.pressed {
-                    Default::default()
-                } else {
-                    KEYEVENTF_KEYUP
-                },
+                dwFlags: flags,
                 time: 0,
                 dwExtraInfo: 0,
             },
@@ -1629,25 +1849,68 @@ fn virtual_key(key: ShortcutKey) -> Result<u16, String> {
     let vk = match key {
         ShortcutKey::Control => 0x11,
         ShortcutKey::Shift => 0x10,
+        ShortcutKey::Alt => 0x12,
+        ShortcutKey::Windows => 0x5B,
         ShortcutKey::Letter(letter @ b'A'..=b'Z') => u16::from(letter),
-        ShortcutKey::Function(number @ 1..=12) => 0x70 + u16::from(number - 1),
+        ShortcutKey::Digit(number @ 0..=9) => 0x30 + u16::from(number),
+        ShortcutKey::Function(number @ 1..=24) => 0x70 + u16::from(number - 1),
+        ShortcutKey::Named(key) => match key {
+            NamedKey::Backspace => 0x08,
+            NamedKey::Tab => 0x09,
+            NamedKey::Enter => 0x0D,
+            NamedKey::Escape => 0x1B,
+            NamedKey::Space => 0x20,
+            NamedKey::Delete => 0x2E,
+            NamedKey::Insert => 0x2D,
+            NamedKey::Home => 0x24,
+            NamedKey::End => 0x23,
+            NamedKey::PageUp => 0x21,
+            NamedKey::PageDown => 0x22,
+            NamedKey::Left => 0x25,
+            NamedKey::Up => 0x26,
+            NamedKey::Right => 0x27,
+            NamedKey::Down => 0x28,
+            NamedKey::NumpadAdd => 0x6B,
+            NamedKey::NumpadSubtract => 0x6D,
+            NamedKey::NumpadDivide => 0x6F,
+        },
+        ShortcutKey::Symbol(symbol) => match symbol {
+            '+' | '=' => 0xBB,
+            ',' => 0xBC,
+            '-' => 0xBD,
+            '.' => 0xBE,
+            '/' => 0xBF,
+            '`' => 0xC0,
+            '[' => 0xDB,
+            '\\' => 0xDC,
+            ']' => 0xDD,
+            ';' => 0xBA,
+            '\'' => 0xDE,
+            _ => return Err(format!("unsupported key in catalog: {key:?}")),
+        },
         key => return Err(format!("unsupported key in catalog: {key:?}")),
     };
     Ok(vk)
 }
 
 fn profile_for_window(hwnd: HWND) -> shortcuts::ProfileId {
+    executable_for_window(hwnd)
+        .map(|path| shortcuts::profile_for_executable(Some(&path)).id)
+        .unwrap_or(shortcuts::ProfileId::Generic)
+}
+
+fn executable_for_window(hwnd: HWND) -> Option<String> {
     let mut process_id = 0;
     unsafe {
         GetWindowThreadProcessId(hwnd, Some(&mut process_id));
     }
     if process_id == 0 {
-        return shortcuts::ProfileId::Generic;
+        return None;
     }
     let Ok(process) =
         (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) })
     else {
-        return shortcuts::ProfileId::Generic;
+        return None;
     };
 
     let mut image_path = vec![0u16; 32_768];
@@ -1662,10 +1925,9 @@ fn profile_for_window(hwnd: HWND) -> shortcuts::ProfileId {
     };
     let _ = unsafe { CloseHandle(process) };
     if result.is_err() {
-        return shortcuts::ProfileId::Generic;
+        return None;
     }
-    let image_path = String::from_utf16_lossy(&image_path[..length as usize]);
-    shortcuts::profile_for_executable(Some(&image_path)).id
+    Some(String::from_utf16_lossy(&image_path[..length as usize]))
 }
 
 fn show_overlay(hwnd: isize) {
@@ -1739,10 +2001,33 @@ mod tests {
     fn virtual_key_translation_matches_profile_keys() {
         assert_eq!(virtual_key(ShortcutKey::Control), Ok(0x11));
         assert_eq!(virtual_key(ShortcutKey::Shift), Ok(0x10));
+        assert_eq!(virtual_key(ShortcutKey::Alt), Ok(0x12));
         assert_eq!(virtual_key(ShortcutKey::Letter(b'F')), Ok(0x46));
+        assert_eq!(virtual_key(ShortcutKey::Digit(9)), Ok(0x39));
         assert_eq!(virtual_key(ShortcutKey::Function(5)), Ok(0x74));
+        assert_eq!(virtual_key(ShortcutKey::Named(NamedKey::Left)), Ok(0x25));
         assert!(virtual_key(ShortcutKey::Letter(b'f')).is_err());
         assert!(virtual_key(ShortcutKey::Function(0)).is_err());
+    }
+
+    #[test]
+    fn chrome_catalog_labels_and_search_use_persisted_shortcuts() {
+        let profile = CatalogProfile {
+            id: 1,
+            name: "Google Chrome".into(),
+            shortcuts: vec![CatalogShortcut {
+                id: 1,
+                keys_storage: r#"["Ctrl","T"]"#.into(),
+                description: "Open a new tab".into(),
+                starred: false,
+            }],
+        };
+        assert_eq!(catalog_labels(&profile), ["Ctrl+T — Open a new tab"]);
+        assert_eq!(matching_catalog_indices(&profile, "new tab"), vec![0]);
+        assert_eq!(
+            visible_catalog_labels(&["first".into(), "second".into()], &[1]),
+            ["second"]
+        );
     }
 
     #[test]

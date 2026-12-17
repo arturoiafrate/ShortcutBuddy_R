@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
@@ -14,12 +14,27 @@ pub(crate) struct Entry {
     pub(crate) text: String,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct CatalogProfile {
+    pub(crate) id: i64,
+    pub(crate) name: String,
+    pub(crate) shortcuts: Vec<CatalogShortcut>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CatalogShortcut {
+    pub(crate) id: i64,
+    pub(crate) keys_storage: String,
+    pub(crate) description: String,
+    pub(crate) starred: bool,
+}
+
 impl History {
     pub(crate) fn open(path: impl AsRef<Path>) -> rusqlite::Result<Self> {
         let connection = Connection::open(path)?;
         let schema_version: i64 =
             connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if schema_version > 1 {
+        if schema_version > 3 {
             return Err(rusqlite::Error::InvalidQuery);
         }
         connection.execute_batch(
@@ -29,14 +44,98 @@ impl History {
                  text TEXT NOT NULL UNIQUE,
                  byte_len INTEGER NOT NULL CHECK (byte_len > 0)
              );
-             CREATE TABLE IF NOT EXISTS preferences (
-                 key TEXT PRIMARY KEY,
-                 value TEXT NOT NULL
-             );
-             PRAGMA user_version = 1;
-             COMMIT;",
+              CREATE TABLE IF NOT EXISTS preferences (
+                  key TEXT PRIMARY KEY,
+                  value TEXT NOT NULL
+              );
+              CREATE TABLE IF NOT EXISTS applications (
+                  id INTEGER PRIMARY KEY,
+                  app_name TEXT NOT NULL UNIQUE,
+                  display_name TEXT NOT NULL,
+                  description TEXT,
+                  user_defined INTEGER NOT NULL DEFAULT 0,
+                  usage_count INTEGER NOT NULL DEFAULT 0,
+                  legacy_id INTEGER
+              );
+              CREATE TABLE IF NOT EXISTS shortcuts (
+                  id INTEGER PRIMARY KEY,
+                  app_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+                  keys_storage TEXT NOT NULL,
+                  description TEXT NOT NULL,
+                  category TEXT,
+                  user_defined INTEGER NOT NULL DEFAULT 0,
+                  default_keys TEXT NOT NULL,
+                  usage_count INTEGER NOT NULL DEFAULT 0,
+                  starred INTEGER NOT NULL DEFAULT 0,
+                  legacy_id INTEGER,
+                  UNIQUE (app_id, legacy_id)
+              );
+               DROP TABLE IF EXISTS legacy_imports;
+               CREATE INDEX IF NOT EXISTS idx_shortcuts_app_id ON shortcuts(app_id);
+               PRAGMA user_version = 3;
+               COMMIT;",
         )?;
+        seed_default_catalog(&connection)?;
         Ok(Self { connection })
+    }
+
+    pub(crate) fn catalog_profile(
+        &self,
+        executable: &str,
+    ) -> rusqlite::Result<Option<CatalogProfile>> {
+        let app = self
+            .connection
+            .query_row(
+                "SELECT id, display_name FROM applications WHERE app_name = ?1 COLLATE NOCASE",
+                [executable],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        let Some((id, name)) = app else {
+            return Ok(None);
+        };
+        let mut statement = self.connection.prepare(
+            "SELECT id, keys_storage, description, starred
+             FROM shortcuts WHERE app_id = ?1
+             ORDER BY starred DESC, usage_count DESC, id",
+        )?;
+        let shortcuts = statement
+            .query_map([id], |row| {
+                Ok(CatalogShortcut {
+                    id: row.get(0)?,
+                    keys_storage: row.get(1)?,
+                    description: row.get(2)?,
+                    starred: row.get::<_, i64>(3)? != 0,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(CatalogProfile {
+            id,
+            name,
+            shortcuts,
+        }))
+    }
+
+    pub(crate) fn record_catalog_usage(
+        &self,
+        app_id: i64,
+        shortcut_id: i64,
+    ) -> rusqlite::Result<bool> {
+        let transaction = self.connection.unchecked_transaction()?;
+        if transaction.execute(
+            "UPDATE shortcuts SET usage_count = usage_count + 1
+             WHERE id = ?1 AND app_id = ?2",
+            params![shortcut_id, app_id],
+        )? == 0
+        {
+            return Ok(false);
+        }
+        transaction.execute(
+            "UPDATE applications SET usage_count = usage_count + 1 WHERE id = ?1",
+            [app_id],
+        )?;
+        transaction.commit()?;
+        Ok(true)
     }
 
     pub(crate) fn capture_enabled(&self) -> rusqlite::Result<bool> {
@@ -134,6 +233,163 @@ impl History {
             .execute("DELETE FROM clipboard_history WHERE id = ?1", [id])?
             != 0)
     }
+}
+
+fn seed_default_catalog(connection: &Connection) -> rusqlite::Result<()> {
+    let application_count: i64 =
+        connection.query_row("SELECT COUNT(*) FROM applications", [], |row| row.get(0))?;
+    if application_count != 0 {
+        return Ok(());
+    }
+
+    let defaults = default_catalog_database()?;
+    let applications = read_seed_applications(&defaults)?;
+    let shortcuts = read_seed_shortcuts(&defaults)?;
+    let transaction = connection.unchecked_transaction()?;
+    for app in &applications {
+        transaction.execute(
+            "INSERT INTO applications
+                (app_name, display_name, description, user_defined, usage_count, legacy_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                app.name,
+                app.description.as_deref().unwrap_or(&app.name),
+                app.description,
+                app.user_defined,
+                app.usage_count,
+                app.id
+            ],
+        )?;
+    }
+    let mut application_ids = HashMap::new();
+    for app in &applications {
+        let id: i64 = transaction.query_row(
+            "SELECT id FROM applications WHERE app_name = ?1",
+            [&app.name],
+            |row| row.get(0),
+        )?;
+        application_ids.insert(app.id, id);
+    }
+    for shortcut in &shortcuts {
+        let app_id = application_ids
+            .get(&shortcut.app_id)
+            .ok_or(rusqlite::Error::InvalidQuery)?;
+        transaction.execute(
+            "INSERT INTO shortcuts
+                (app_id, keys_storage, description, category, user_defined,
+                 default_keys, usage_count, starred, legacy_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                app_id,
+                shortcut.keys_storage,
+                shortcut.description,
+                shortcut.category,
+                shortcut.user_defined,
+                shortcut.default_keys,
+                shortcut.usage_count,
+                shortcut.starred,
+                shortcut.id
+            ],
+        )?;
+    }
+    transaction.commit()
+}
+
+fn default_catalog_database() -> rusqlite::Result<Connection> {
+    let connection = Connection::open_in_memory()?;
+    connection.execute_batch(
+        "CREATE TABLE applications (
+             app_id INTEGER PRIMARY KEY AUTOINCREMENT,
+             app_name TEXT NOT NULL UNIQUE,
+             app_description TEXT,
+             usage_count INTEGER DEFAULT 0,
+             user_defined INTEGER DEFAULT 0
+         );
+         CREATE TABLE shortcuts (
+             shortcut_id INTEGER PRIMARY KEY AUTOINCREMENT,
+             app_id INTEGER NOT NULL REFERENCES applications(app_id) ON DELETE CASCADE,
+             keys_storage TEXT NOT NULL,
+             description TEXT NOT NULL,
+             category TEXT,
+             user_defined INTEGER DEFAULT 0,
+             default_value TEXT,
+             starred INTEGER DEFAULT 0,
+             usage_count INTEGER DEFAULT 0
+         );",
+    )?;
+    connection.execute_batch(include_str!(
+        "../resources/java-defaults/V1_1__Insert_Shortcuts.sql"
+    ))?;
+    connection.execute_batch(include_str!(
+        "../resources/java-defaults/V1_2__Add_Apps.sql"
+    ))?;
+    Ok(connection)
+}
+
+struct SeedApplication {
+    id: i64,
+    name: String,
+    description: Option<String>,
+    user_defined: bool,
+    usage_count: i64,
+}
+
+struct SeedShortcut {
+    id: i64,
+    app_id: i64,
+    keys_storage: String,
+    description: String,
+    category: Option<String>,
+    user_defined: bool,
+    default_keys: String,
+    usage_count: i64,
+    starred: bool,
+}
+
+fn read_seed_applications(connection: &Connection) -> rusqlite::Result<Vec<SeedApplication>> {
+    let mut statement = connection.prepare(
+        "SELECT app_id, app_name, app_description, COALESCE(user_defined, 0),
+                COALESCE(usage_count, 0)
+         FROM applications ORDER BY app_id",
+    )?;
+    statement
+        .query_map([], |row| {
+            Ok(SeedApplication {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                description: row.get(2)?,
+                user_defined: row.get::<_, i64>(3)? != 0,
+                usage_count: row.get(4)?,
+            })
+        })?
+        .collect()
+}
+
+fn read_seed_shortcuts(connection: &Connection) -> rusqlite::Result<Vec<SeedShortcut>> {
+    let mut statement = connection.prepare(
+        "SELECT shortcut_id, app_id, keys_storage, description, category,
+                COALESCE(user_defined, 0), default_value, COALESCE(usage_count, 0),
+                COALESCE(starred, 0)
+         FROM shortcuts ORDER BY shortcut_id",
+    )?;
+    statement
+        .query_map([], |row| {
+            let keys_storage: String = row.get(2)?;
+            Ok(SeedShortcut {
+                id: row.get(0)?,
+                app_id: row.get(1)?,
+                default_keys: row
+                    .get::<_, Option<String>>(6)?
+                    .unwrap_or(keys_storage.clone()),
+                keys_storage,
+                description: row.get(3)?,
+                category: row.get(4)?,
+                user_defined: row.get::<_, i64>(5)? != 0,
+                usage_count: row.get(7)?,
+                starred: row.get::<_, i64>(8)? != 0,
+            })
+        })?
+        .collect()
 }
 
 #[cfg(test)]
@@ -278,5 +534,111 @@ mod tests {
 
         assert!(history.save_text("keep me").is_err());
         assert_eq!(history.entries().unwrap()[0].text, "keep me");
+    }
+
+    #[test]
+    fn schema_upgrade_preserves_existing_clipboard_history_and_preferences() {
+        let db = TempDb::new();
+        Connection::open(&db.0)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE clipboard_history (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     text TEXT NOT NULL UNIQUE,
+                     byte_len INTEGER NOT NULL CHECK (byte_len > 0)
+                 );
+                 CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO clipboard_history (text, byte_len) VALUES ('keep this', 9);
+                 INSERT INTO preferences VALUES ('clipboard_capture_enabled', '1');
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+
+        let history = History::open(&db.0).unwrap();
+        assert_eq!(history.entries().unwrap()[0].text, "keep this");
+        assert!(history.capture_enabled().unwrap());
+        assert_eq!(
+            history
+                .connection
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            3
+        );
+    }
+
+    #[test]
+    fn default_catalog_is_seeded_on_first_open_and_not_reset_on_reopen() {
+        let db = TempDb::new();
+        let history = History::open(&db.0).unwrap();
+        let has_vscode: bool = history
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM applications WHERE app_name = 'code.exe')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let shortcut_count: i64 = history
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM shortcuts s
+                 JOIN applications a ON a.id = s.app_id
+                 WHERE a.app_name = 'code.exe'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let application_count: i64 = history
+            .connection
+            .query_row("SELECT COUNT(*) FROM applications", [], |row| row.get(0))
+            .unwrap();
+        let total_shortcut_count: i64 = history
+            .connection
+            .query_row("SELECT COUNT(*) FROM shortcuts", [], |row| row.get(0))
+            .unwrap();
+        assert!(has_vscode);
+        assert!(shortcut_count > 0);
+        assert_eq!(application_count, 17);
+        assert_eq!(total_shortcut_count, 526);
+
+        history
+            .connection
+            .execute(
+                "UPDATE applications SET display_name = 'My VS Code' WHERE app_name = 'code.exe'",
+                [],
+            )
+            .unwrap();
+        drop(history);
+
+        let reopened = History::open(&db.0).unwrap();
+        assert_eq!(
+            reopened
+                .connection
+                .query_row(
+                    "SELECT display_name FROM applications WHERE app_name = 'code.exe'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap(),
+            "My VS Code"
+        );
+    }
+
+    #[test]
+    fn catalog_lookup_is_case_insensitive_and_returns_seeded_chrome_shortcuts() {
+        let db = TempDb::new();
+        let history = History::open(&db.0).unwrap();
+        let profile = history.catalog_profile("CHROME.EXE").unwrap().unwrap();
+
+        assert_eq!(profile.name, "Google Chrome");
+        assert!(profile.shortcuts.iter().any(|shortcut| {
+            shortcut.description == "Open a new tab and switch to it"
+                && shortcut.keys_storage == r#"["Ctrl","T"]"#
+        }));
+        let last = profile.shortcuts.last().unwrap().id;
+        assert!(history.record_catalog_usage(profile.id, last).unwrap());
+        let ranked = history.catalog_profile("chrome.exe").unwrap().unwrap();
+        assert_eq!(ranked.shortcuts[0].id, last);
+        assert!(history.catalog_profile("missing.exe").unwrap().is_none());
     }
 }

@@ -12,12 +12,14 @@ thread_local! {
 
 slint::slint! {
     #[edition = "1.19"]
+    import { ScrollView } from "std-widgets.slint";
+
     export component ShortcutOverlay inherits Window {
         title: "ShortcutBuddy";
         no-frame: true;
         always-on-top: true;
         preferred-width: 460px;
-        preferred-height: 260px;
+        preferred-height: 320px;
         background: #202026;
 
         in-out property<int> current;
@@ -46,19 +48,27 @@ slint::slint! {
                     vertical-alignment: center;
                 }
             }
-            for entry[idx] in entries: Rectangle {
-                height: 34px;
-                Rectangle {
-                    x: 0;
-                    y: 0;
-                    width: 100%;
-                    height: 100%;
-                    background: idx == root.current ? #3d3d5c : transparent;
-                }
-                Text {
-                    text: entry;
-                    color: #e8e8ee;
-                    vertical-alignment: center;
+            ScrollView {
+                height: 170px;
+                content-height: entries.length * 34px;
+                content-y: min(0px, 136px - root.current * 34px);
+                VerticalLayout {
+                    height: entries.length * 34px;
+                    for entry[idx] in entries: Rectangle {
+                        height: 34px;
+                        Rectangle {
+                            x: 0;
+                            y: 0;
+                            width: 100%;
+                            height: 100%;
+                            background: idx == root.current ? #3d3d5c : transparent;
+                        }
+                        Text {
+                            text: entry;
+                            color: #e8e8ee;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
             }
             Text {
@@ -241,6 +251,20 @@ pub(crate) fn set_entries(profile: &crate::shortcuts::Profile, indices: &[usize]
     OVERLAY.with(|overlay| {
         if let Some(component) = overlay.borrow().as_ref().and_then(slint::Weak::upgrade) {
             set_entries_on(&component, profile, indices);
+        }
+    });
+}
+
+pub(crate) fn set_entry_labels(labels: &[String]) {
+    OVERLAY.with(|overlay| {
+        if let Some(component) = overlay.borrow().as_ref().and_then(slint::Weak::upgrade) {
+            component.set_entries(ModelRc::from(Rc::new(VecModel::from(
+                labels
+                    .iter()
+                    .map(Into::into)
+                    .collect::<Vec<slint::SharedString>>(),
+            ))));
+            component.set_has_entries(!labels.is_empty());
         }
     });
 }

@@ -2,8 +2,35 @@
 pub(crate) enum Key {
     Control,
     Shift,
+    Alt,
+    Windows,
     Letter(u8),
+    Digit(u8),
     Function(u8),
+    Named(NamedKey),
+    Symbol(char),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NamedKey {
+    Backspace,
+    Tab,
+    Enter,
+    Escape,
+    Space,
+    Delete,
+    Insert,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Left,
+    Up,
+    Right,
+    Down,
+    NumpadAdd,
+    NumpadSubtract,
+    NumpadDivide,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,19 +47,86 @@ pub(crate) struct Shortcut {
 
 impl Shortcut {
     pub(crate) fn events(self) -> Vec<KeyEvent> {
-        let mut events = Vec::with_capacity(self.keys.len() * 2);
-        events.extend(
-            self.keys
-                .iter()
-                .copied()
-                .map(|key| KeyEvent { key, pressed: true }),
-        );
-        events.extend(self.keys.iter().rev().copied().map(|key| KeyEvent {
-            key,
-            pressed: false,
-        }));
-        events
+        key_events(self.keys)
     }
+}
+
+fn key_events(keys: &[Key]) -> Vec<KeyEvent> {
+    let mut events = Vec::with_capacity(keys.len() * 2);
+    events.extend(
+        keys.iter()
+            .copied()
+            .map(|key| KeyEvent { key, pressed: true }),
+    );
+    events.extend(keys.iter().rev().copied().map(|key| KeyEvent {
+        key,
+        pressed: false,
+    }));
+    events
+}
+
+pub(crate) fn catalog_key_events(json: &str) -> Result<Vec<KeyEvent>, String> {
+    let tokens: Vec<String> =
+        serde_json::from_str(json).map_err(|error| format!("invalid shortcut keys: {error}"))?;
+    if tokens.is_empty() {
+        return Err("shortcut has no keys".into());
+    }
+    let parsed = tokens
+        .iter()
+        .map(|token| catalog_key(token))
+        .collect::<Result<Vec<_>, _>>()?;
+    let keys = parsed
+        .into_iter()
+        .flat_map(expand_catalog_key)
+        .collect::<Vec<_>>();
+    Ok(key_events(&keys))
+}
+
+fn expand_catalog_key(key: Key) -> Vec<Key> {
+    match key {
+        Key::Symbol('+') => vec![Key::Shift, Key::Symbol('=')],
+        key => vec![key],
+    }
+}
+
+fn catalog_key(token: &str) -> Result<Key, String> {
+    let key = match token {
+        "Ctrl" | "Control" => Key::Control,
+        "Shift" => Key::Shift,
+        "Alt" => Key::Alt,
+        "Win" | "Windows" => Key::Windows,
+        "Backspace" => Key::Named(NamedKey::Backspace),
+        "Tab" => Key::Named(NamedKey::Tab),
+        "Enter" => Key::Named(NamedKey::Enter),
+        "Esc" | "Escape" => Key::Named(NamedKey::Escape),
+        "Space" => Key::Named(NamedKey::Space),
+        "Del" | "Delete" => Key::Named(NamedKey::Delete),
+        "Insert" => Key::Named(NamedKey::Insert),
+        "Home" => Key::Named(NamedKey::Home),
+        "End" => Key::Named(NamedKey::End),
+        "PageUp" => Key::Named(NamedKey::PageUp),
+        "PageDown" => Key::Named(NamedKey::PageDown),
+        "Left" => Key::Named(NamedKey::Left),
+        "Up" => Key::Named(NamedKey::Up),
+        "Right" => Key::Named(NamedKey::Right),
+        "Down" => Key::Named(NamedKey::Down),
+        "NumpadAdd" => Key::Named(NamedKey::NumpadAdd),
+        "NumpadSubtract" => Key::Named(NamedKey::NumpadSubtract),
+        "NumpadDivide" => Key::Named(NamedKey::NumpadDivide),
+        value if value.len() == 1 && value.as_bytes()[0].is_ascii_uppercase() => {
+            Key::Letter(value.as_bytes()[0])
+        }
+        value if value.len() == 1 && value.as_bytes()[0].is_ascii_digit() => {
+            Key::Digit(value.as_bytes()[0] - b'0')
+        }
+        value if value.starts_with('F') => match value[1..].parse::<u8>() {
+            Ok(number @ 1..=24) => Key::Function(number),
+            _ => return Err(format!("unsupported key in catalog: {token}")),
+        },
+        value if value.chars().count() == 1 => Key::Symbol(value.chars().next().unwrap()),
+        _ => return Err(format!("unsupported key in catalog: {token}")),
+    };
+    Ok(key)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -280,6 +374,16 @@ mod tests {
             paste_events(),
             profile(ProfileId::Generic).shortcuts[2].events()
         );
+    }
+
+    #[test]
+    fn catalog_key_json_is_converted_to_key_events_and_rejects_non_keyboard_items() {
+        assert_eq!(
+            catalog_key_events(r#"["Ctrl","Shift","T"]"#).unwrap(),
+            profile(ProfileId::Chrome).shortcuts[1].events()
+        );
+        assert!(catalog_key_events(r#"["Ctrl","MouseWheel"]"#).is_err());
+        assert!(catalog_key_events("not JSON").is_err());
     }
 
     #[test]

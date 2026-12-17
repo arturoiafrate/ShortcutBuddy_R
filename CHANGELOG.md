@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Seed the Java default catalog (17 applications, 526 shortcuts) and use its
+  app-specific shortcuts in the overlay.
+- Filter catalog entries while searching, and keep long shortcut lists in a
+  bounded, keyboard-following scroll area.
 - Add opt-in Windows clipboard text history with persistent enable/disable,
   temporary pause, SQLite storage, deduplication, search, automatic paste and
   deletion.

@@ -33,6 +33,10 @@ stays in the clipboard for a manual paste.
 Press **Ctrl+Space** or **Arrow Up** from the first result to focus the search
 bar.
 
+The Java catalog is seeded automatically in ShortcutBuddy's database from the
+pinned Java project defaults (17 applications and 526 shortcuts). Personal
+Java database changes are not imported.
+
 ## Build on Windows
 
 Install [stable Rust](https://rustup.rs/) with the MSVC toolchain and the Visual Studio C++ Build Tools, including a Windows SDK. From the repository root, run:

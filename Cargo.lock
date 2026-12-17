@@ -3426,6 +3426,7 @@ version = "0.1.0"
 dependencies = [
  "raw-window-handle",
  "rusqlite",
+ "serde_json",
  "slint",
  "windows 0.101.0",
 ]
