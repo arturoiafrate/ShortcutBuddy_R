@@ -12,6 +12,9 @@
   existing entries through the database upgrade.
 - Pin clipboard history entries with F2 to protect them from expiration and
   automatic eviction while keeping the existing history limits.
+- Add a keyboard-accessible catalog editor for application profiles and
+  shortcuts, including key recording, default-key restoration and confirmed
+  deletion of custom entries.
 - Add opt-in Windows clipboard text history with persistent enable/disable,
   temporary pause, SQLite storage, deduplication, search, automatic paste and
   deletion.

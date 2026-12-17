@@ -26,7 +26,9 @@ pub(crate) struct Entry {
 #[derive(Clone, Debug)]
 pub(crate) struct CatalogProfile {
     pub(crate) id: i64,
+    pub(crate) app_name: String,
     pub(crate) name: String,
+    pub(crate) user_defined: bool,
     pub(crate) shortcuts: Vec<CatalogShortcut>,
 }
 
@@ -36,6 +38,7 @@ pub(crate) struct CatalogShortcut {
     pub(crate) keys_storage: String,
     pub(crate) description: String,
     pub(crate) starred: bool,
+    pub(crate) user_defined: bool,
 }
 
 impl History {
@@ -80,8 +83,10 @@ impl History {
                   legacy_id INTEGER,
                   UNIQUE (app_id, legacy_id)
               );
-                DROP TABLE IF EXISTS legacy_imports;
-                CREATE INDEX IF NOT EXISTS idx_shortcuts_app_id ON shortcuts(app_id);
+                 DROP TABLE IF EXISTS legacy_imports;
+                 CREATE UNIQUE INDEX IF NOT EXISTS idx_applications_name_nocase
+                     ON applications(app_name COLLATE NOCASE);
+                 CREATE INDEX IF NOT EXISTS idx_shortcuts_app_id ON shortcuts(app_id);
                 ",
         )?;
         if schema_version < TIMESTAMP_SCHEMA_VERSION {
@@ -133,19 +138,26 @@ impl History {
         &self,
         id: i64,
     ) -> rusqlite::Result<Option<CatalogProfile>> {
-        let name = self
+        let profile = self
             .connection
             .query_row(
-                "SELECT display_name FROM applications WHERE id = ?1",
+                "SELECT app_name, display_name, user_defined
+                 FROM applications WHERE id = ?1",
                 [id],
-                |row| row.get::<_, String>(0),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)? != 0,
+                    ))
+                },
             )
             .optional()?;
-        let Some(name) = name else {
+        let Some((app_name, name, user_defined)) = profile else {
             return Ok(None);
         };
         let mut statement = self.connection.prepare(
-            "SELECT id, keys_storage, description, starred
+            "SELECT id, keys_storage, description, starred, user_defined
              FROM shortcuts WHERE app_id = ?1
              ORDER BY starred DESC, usage_count DESC, id",
         )?;
@@ -156,14 +168,122 @@ impl History {
                     keys_storage: row.get(1)?,
                     description: row.get(2)?,
                     starred: row.get::<_, i64>(3)? != 0,
+                    user_defined: row.get::<_, i64>(4)? != 0,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Some(CatalogProfile {
             id,
+            app_name,
             name,
+            user_defined,
             shortcuts,
         }))
+    }
+
+    pub(crate) fn catalog_profiles(&self) -> rusqlite::Result<Vec<CatalogProfile>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT id FROM applications ORDER BY display_name COLLATE NOCASE, id")?;
+        let ids = statement
+            .query_map([], |row| row.get::<_, i64>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        ids.into_iter()
+            .map(|id| {
+                self.catalog_profile_by_id(id)?
+                    .ok_or(rusqlite::Error::QueryReturnedNoRows)
+            })
+            .collect()
+    }
+
+    pub(crate) fn create_catalog_profile(
+        &self,
+        app_name: &str,
+        display_name: &str,
+    ) -> rusqlite::Result<i64> {
+        self.connection.execute(
+            "INSERT INTO applications
+             (app_name, display_name, user_defined)
+             VALUES (?1, ?2, 1)",
+            params![app_name, display_name],
+        )?;
+        Ok(self.connection.last_insert_rowid())
+    }
+
+    pub(crate) fn update_catalog_profile(
+        &self,
+        id: i64,
+        app_name: &str,
+        display_name: &str,
+    ) -> rusqlite::Result<bool> {
+        Ok(self.connection.execute(
+            "UPDATE applications SET app_name = ?1, display_name = ?2
+             WHERE id = ?3",
+            params![app_name, display_name, id],
+        )? != 0)
+    }
+
+    pub(crate) fn remove_catalog_profile(&self, id: i64) -> rusqlite::Result<bool> {
+        let transaction = self.connection.unchecked_transaction()?;
+        let user_defined = transaction
+            .query_row(
+                "SELECT user_defined FROM applications WHERE id = ?1",
+                [id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+        if user_defined != Some(1) {
+            return Ok(false);
+        }
+        transaction.execute("DELETE FROM shortcuts WHERE app_id = ?1", [id])?;
+        let removed = transaction.execute("DELETE FROM applications WHERE id = ?1", [id])? != 0;
+        transaction.commit()?;
+        Ok(removed)
+    }
+
+    pub(crate) fn create_catalog_shortcut(
+        &self,
+        app_id: i64,
+        keys_storage: &str,
+        description: &str,
+    ) -> rusqlite::Result<i64> {
+        let inserted = self.connection.execute(
+            "INSERT INTO shortcuts
+             (app_id, keys_storage, description, user_defined, default_keys)
+             SELECT ?1, ?2, ?3, 1, ?2
+             WHERE EXISTS (SELECT 1 FROM applications WHERE id = ?1)",
+            params![app_id, keys_storage, description],
+        )?;
+        if inserted == 0 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        Ok(self.connection.last_insert_rowid())
+    }
+
+    pub(crate) fn update_catalog_shortcut(
+        &self,
+        app_id: i64,
+        shortcut_id: i64,
+        keys_storage: &str,
+        description: &str,
+    ) -> rusqlite::Result<bool> {
+        Ok(self.connection.execute(
+            "UPDATE shortcuts SET keys_storage = ?1, description = ?2
+             WHERE id = ?3 AND app_id = ?4",
+            params![keys_storage, description, shortcut_id, app_id],
+        )? != 0)
+    }
+
+    pub(crate) fn remove_catalog_shortcut(
+        &self,
+        app_id: i64,
+        shortcut_id: i64,
+    ) -> rusqlite::Result<bool> {
+        Ok(self.connection.execute(
+            "DELETE FROM shortcuts
+             WHERE id = ?1 AND app_id = ?2 AND user_defined = 1",
+            params![shortcut_id, app_id],
+        )? != 0)
     }
 
     pub(crate) fn toggle_catalog_favorite(
@@ -1270,5 +1390,98 @@ mod tests {
             .unwrap();
         assert_eq!(stored.0, stored.1);
         assert_eq!((stored.2, stored.3), (1, 7));
+    }
+
+    #[test]
+    fn catalog_editor_changes_defaults_and_custom_profiles_persist_without_resetting_seed() {
+        let db = TempDb::new();
+        let history = History::open(&db.0).unwrap();
+        let chrome = history.catalog_profile("chrome.exe").unwrap().unwrap();
+        let shortcut = &chrome.shortcuts[0];
+        assert!(!chrome.user_defined);
+        assert!(!shortcut.user_defined);
+        assert!(!history.remove_catalog_profile(chrome.id).unwrap());
+        assert!(
+            !history
+                .remove_catalog_shortcut(chrome.id, shortcut.id)
+                .unwrap()
+        );
+
+        assert!(
+            history
+                .update_catalog_profile(chrome.id, "my-chrome.exe", "My Chrome")
+                .unwrap()
+        );
+        assert!(
+            history
+                .update_catalog_shortcut(
+                    chrome.id,
+                    shortcut.id,
+                    r#"["Ctrl","Shift","T"]"#,
+                    "Open a private tab",
+                )
+                .unwrap()
+        );
+        assert!(
+            history
+                .create_catalog_profile("custom.exe", "Custom app")
+                .is_ok()
+        );
+        assert!(
+            history
+                .create_catalog_profile("FIREFOX.EXE", "Duplicate")
+                .is_err()
+        );
+        drop(history);
+
+        let reopened = History::open(&db.0).unwrap();
+        let updated = reopened.catalog_profile("my-chrome.exe").unwrap().unwrap();
+        assert_eq!(updated.name, "My Chrome");
+        assert_eq!(updated.shortcuts[0].keys_storage, r#"["Ctrl","Shift","T"]"#);
+        assert_eq!(updated.shortcuts[0].description, "Open a private tab");
+        assert_eq!(reopened.catalog_profiles().unwrap().len(), 18);
+    }
+
+    #[test]
+    fn catalog_editor_creates_edits_and_removes_custom_shortcuts_and_profiles() {
+        let db = TempDb::new();
+        let history = History::open(&db.0).unwrap();
+        let profile_id = history
+            .create_catalog_profile("custom.exe", "Custom app")
+            .unwrap();
+        let shortcut_id = history
+            .create_catalog_shortcut(profile_id, r#"["Ctrl","K"]"#, "Do a thing")
+            .unwrap();
+        let profile = history.catalog_profile("custom.exe").unwrap().unwrap();
+        assert!(profile.user_defined);
+        assert!(profile.shortcuts[0].user_defined);
+        assert_eq!(profile.shortcuts[0].id, shortcut_id);
+
+        assert!(
+            history
+                .update_catalog_shortcut(
+                    profile_id,
+                    shortcut_id,
+                    r#"["Alt","F4"]"#,
+                    "Close this app",
+                )
+                .unwrap()
+        );
+        assert_eq!(
+            history
+                .catalog_profile("custom.exe")
+                .unwrap()
+                .unwrap()
+                .shortcuts[0]
+                .description,
+            "Close this app"
+        );
+        assert!(
+            history
+                .remove_catalog_shortcut(profile_id, shortcut_id)
+                .unwrap()
+        );
+        assert!(history.remove_catalog_profile(profile_id).unwrap());
+        assert!(history.catalog_profile("custom.exe").unwrap().is_none());
     }
 }
