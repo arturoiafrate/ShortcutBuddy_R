@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use crate::shortcuts::ProfileId;
+
 const PREVIEW_DELAY: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,10 +26,14 @@ pub(crate) enum Key {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Action {
-    Show(WindowId),
+    Show {
+        destination: WindowId,
+        profile: ProfileId,
+    },
     Hide,
     Confirm {
         destination: WindowId,
+        profile: ProfileId,
         selected: usize,
     },
 }
@@ -41,6 +47,7 @@ struct Pending {
 #[derive(Clone, Copy, Debug)]
 struct Preview {
     destination: WindowId,
+    profile: ProfileId,
     engaged: bool,
     selected: usize,
 }
@@ -108,6 +115,7 @@ impl Session {
         now: Duration,
         foreground: Option<WindowId>,
         destination_exists: bool,
+        profile: ProfileId,
     ) -> Option<Action> {
         let pending = self.pending?;
         if !self.control_down()
@@ -122,10 +130,14 @@ impl Session {
         }
         self.preview = Some(Preview {
             destination: pending.destination,
+            profile,
             engaged: false,
             selected: 0,
         });
-        Some(Action::Show(pending.destination))
+        Some(Action::Show {
+            destination: pending.destination,
+            profile,
+        })
     }
 
     pub(crate) fn foreground_changed(
@@ -164,6 +176,10 @@ impl Session {
             .or_else(|| self.pending.map(|pending| pending.destination))
     }
 
+    pub(crate) fn profile(&self) -> Option<ProfileId> {
+        self.preview.map(|preview| preview.profile)
+    }
+
     pub(crate) fn has_pending(&self) -> bool {
         self.pending.is_some()
     }
@@ -181,6 +197,7 @@ impl Session {
         if foreground == Some(preview.destination) && destination_exists {
             Some(Action::Confirm {
                 destination: preview.destination,
+                profile: preview.profile,
                 selected: preview.selected,
             })
         } else {
@@ -236,7 +253,7 @@ mod tests {
         let mut session = Session::default();
         let _ = session.key_down(Key::LeftControl, T0, Some(A));
         assert_eq!(session.key_up(Key::LeftControl), None);
-        assert_eq!(session.timer(T300, Some(A), true), None);
+        assert_eq!(session.timer(T300, Some(A), true, ProfileId::Generic), None);
     }
 
     #[test]
@@ -244,7 +261,7 @@ mod tests {
         let mut session = Session::default();
         let _ = session.key_down(Key::LeftControl, T0, Some(A));
         let _ = session.key_down(Key::Other, Duration::from_millis(40), Some(A));
-        assert_eq!(session.timer(T300, Some(A), true), None);
+        assert_eq!(session.timer(T300, Some(A), true, ProfileId::Generic), None);
     }
 
     #[test]
@@ -253,7 +270,13 @@ mod tests {
         let _ = session.key_down(Key::LeftControl, T0, Some(A));
         let _ = session.key_down(Key::RightControl, Duration::from_millis(20), Some(A));
         session.key_up(Key::LeftControl);
-        assert_eq!(session.timer(T300, Some(A), true), Some(Action::Show(A)));
+        assert_eq!(
+            session.timer(T300, Some(A), true, ProfileId::Generic),
+            Some(Action::Show {
+                destination: A,
+                profile: ProfileId::Generic
+            })
+        );
         assert_eq!(session.key_up(Key::RightControl), Some(Action::Hide));
     }
 
@@ -262,24 +285,37 @@ mod tests {
         let mut session = Session::default();
         let _ = session.key_down(Key::LeftControl, T0, Some(A));
         let _ = session.key_down(Key::RightAlt, Duration::from_millis(10), Some(A));
-        assert_eq!(session.timer(T300, Some(A), true), None);
+        assert_eq!(session.timer(T300, Some(A), true, ProfileId::Generic), None);
     }
 
     #[test]
     fn ctrl_release_hides_unengaged_preview_but_navigation_pins_it() {
         let mut session = Session::default();
         let _ = session.key_down(Key::LeftControl, T0, Some(A));
-        assert_eq!(session.timer(T300, Some(A), true), Some(Action::Show(A)));
+        assert_eq!(
+            session.timer(T300, Some(A), true, ProfileId::Generic),
+            Some(Action::Show {
+                destination: A,
+                profile: ProfileId::Generic
+            })
+        );
         assert_eq!(session.key_up(Key::LeftControl), Some(Action::Hide));
 
         let _ = session.key_down(Key::LeftControl, T0, Some(A));
-        assert_eq!(session.timer(T300, Some(A), true), Some(Action::Show(A)));
+        assert_eq!(
+            session.timer(T300, Some(A), true, ProfileId::Generic),
+            Some(Action::Show {
+                destination: A,
+                profile: ProfileId::Generic
+            })
+        );
         assert_eq!(session.navigate(1, 5), Some(1));
         assert_eq!(session.key_up(Key::LeftControl), None);
         assert_eq!(
             session.confirm(Some(A), true),
             Some(Action::Confirm {
                 destination: A,
+                profile: ProfileId::Generic,
                 selected: 1
             })
         );
@@ -290,14 +326,23 @@ mod tests {
     fn destroyed_destination_before_timeout_never_shows() {
         let mut session = Session::default();
         let _ = session.key_down(Key::LeftControl, T0, Some(A));
-        assert_eq!(session.timer(T300, Some(A), false), None);
+        assert_eq!(
+            session.timer(T300, Some(A), false, ProfileId::Generic),
+            None
+        );
     }
 
     #[test]
     fn ctrl_chord_after_preview_closes_it_and_never_confirms() {
         let mut session = Session::default();
         let _ = session.key_down(Key::LeftControl, T0, Some(A));
-        assert_eq!(session.timer(T300, Some(A), true), Some(Action::Show(A)));
+        assert_eq!(
+            session.timer(T300, Some(A), true, ProfileId::Generic),
+            Some(Action::Show {
+                destination: A,
+                profile: ProfileId::Generic
+            })
+        );
         assert_eq!(
             session.key_down(Key::Other, T300, Some(A)),
             Some(Action::Hide)
@@ -309,7 +354,14 @@ mod tests {
     fn navigation_clamps_and_confirmation_returns_the_selected_item() {
         let mut session = Session::default();
         let _ = session.key_down(Key::LeftControl, T0, Some(A));
-        assert_eq!(session.timer(T300, Some(A), true), Some(Action::Show(A)));
+        assert_eq!(
+            session.timer(T300, Some(A), true, ProfileId::Chrome),
+            Some(Action::Show {
+                destination: A,
+                profile: ProfileId::Chrome
+            })
+        );
+        assert_eq!(session.profile(), Some(ProfileId::Chrome));
         assert_eq!(session.navigate(-1, 5), Some(0));
         assert_eq!(session.navigate(1, 5), Some(1));
         assert_eq!(session.navigate(1, 5), Some(2));
@@ -320,6 +372,7 @@ mod tests {
             session.confirm(Some(A), true),
             Some(Action::Confirm {
                 destination: A,
+                profile: ProfileId::Chrome,
                 selected: 4
             })
         );
@@ -330,20 +383,33 @@ mod tests {
         let mut session = Session::default();
         let _ = session.key_down(Key::LeftControl, T0, Some(A));
         assert_eq!(session.foreground_changed(Some(B), true), None);
-        assert_eq!(session.timer(T300, Some(B), true), None);
+        assert_eq!(session.timer(T300, Some(B), true, ProfileId::Generic), None);
         session.key_up(Key::LeftControl);
 
         let _ = session.key_down(Key::LeftControl, T0, Some(A));
-        assert_eq!(session.timer(T300, Some(A), true), Some(Action::Show(A)));
+        assert_eq!(
+            session.timer(T300, Some(A), true, ProfileId::Chrome),
+            Some(Action::Show {
+                destination: A,
+                profile: ProfileId::Chrome
+            })
+        );
         assert_eq!(
             session.foreground_changed(Some(B), true),
             Some(Action::Hide)
         );
+        assert_eq!(session.profile(), None);
         assert_eq!(session.confirm(Some(A), true), None);
         session.key_up(Key::LeftControl);
 
         let _ = session.key_down(Key::LeftControl, T0, Some(A));
-        assert_eq!(session.timer(T300, Some(A), true), Some(Action::Show(A)));
+        assert_eq!(
+            session.timer(T300, Some(A), true, ProfileId::Generic),
+            Some(Action::Show {
+                destination: A,
+                profile: ProfileId::Generic
+            })
+        );
         assert_eq!(session.confirm(Some(A), false), Some(Action::Hide));
     }
 }
