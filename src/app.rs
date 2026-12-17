@@ -61,6 +61,38 @@ pub(crate) struct Session {
     preview: Option<Preview>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum MonitorState {
+    Running,
+    #[default]
+    Paused,
+    Exited,
+}
+
+impl MonitorState {
+    pub(crate) fn pause(&mut self) -> bool {
+        if *self == Self::Running {
+            *self = Self::Paused;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn resume(&mut self) -> bool {
+        if *self == Self::Paused {
+            *self = Self::Running;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn exit(&mut self) {
+        *self = Self::Exited;
+    }
+}
+
 impl Session {
     pub(crate) fn key_down(
         &mut self,
@@ -240,6 +272,22 @@ mod tests {
     const B: WindowId = WindowId(2);
 
     #[test]
+    fn monitor_lifecycle_is_idempotent_and_exit_is_terminal() {
+        let mut state = MonitorState::default();
+        assert_eq!(state, MonitorState::Paused);
+        assert!(!state.pause());
+        assert!(state.resume());
+        assert_eq!(state, MonitorState::Running);
+        assert!(!state.resume());
+        assert!(state.pause());
+        assert_eq!(state, MonitorState::Paused);
+        state.exit();
+        assert_eq!(state, MonitorState::Exited);
+        assert!(!state.pause());
+        assert!(!state.resume());
+    }
+
+    #[test]
     fn delivery_requires_original_foreground_window_and_released_ctrl() {
         assert!(delivery_is_ready(A, Some(A), true, false));
         assert!(!delivery_is_ready(A, Some(B), true, false));
@@ -319,6 +367,27 @@ mod tests {
                 selected: 1
             })
         );
+        assert_eq!(session.confirm(Some(A), true), None);
+    }
+
+    #[test]
+    fn pausing_cancels_pending_and_visible_sessions() {
+        let mut session = Session::default();
+        let _ = session.key_down(Key::LeftControl, T0, Some(A));
+        assert!(session.has_pending());
+        assert_eq!(session.cancel(), None);
+        assert!(!session.has_pending());
+
+        let _ = session.key_down(Key::LeftControl, T0, Some(A));
+        assert_eq!(
+            session.timer(T300, Some(A), true, ProfileId::Generic),
+            Some(Action::Show {
+                destination: A,
+                profile: ProfileId::Generic
+            })
+        );
+        assert_eq!(session.cancel(), Some(Action::Hide));
+        assert!(!session.is_visible());
         assert_eq!(session.confirm(Some(A), true), None);
     }
 

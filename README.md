@@ -2,7 +2,7 @@
 
 ShortcutBuddy_R is a Windows-first Rust rewrite of [ShortcutBuddy](https://github.com/arturoiafrate/shortcutbuddy). Its goal is to show keyboard shortcuts for the active application and recall recent clipboard text without leaving the keyboard.
 
-**Status:** M1 in progress (F1–F4 implemented). The Windows executable shows
+**Status:** M1 in progress (F1–F5 implemented). The Windows executable shows
 a Slint overlay with shortcuts for Chrome or Notepad, detected from the
 foreground process. Other apps use a generic shortcut list. Hold Ctrl for
 300 ms, use the arrow keys to select, press Enter to send, or Esc to cancel.
@@ -10,8 +10,10 @@ Enter closes the overlay, waits for Ctrl to be released, then sends the selected
 shortcut only if the original window is still in the foreground. Releasing Ctrl
 without using an arrow key closes the overlay.
 
-M1 still needs tray integration, overlay search, and Windows verification with
-the US keyboard layout and mixed-DPI displays. M2 has not started.
+Ctrl+Shift+F12 pauses the monitor without closing the app. Use the tray menu to
+resume, pause, or exit. M1 still needs overlay search and Windows verification
+with the US keyboard layout and mixed-DPI displays. Verify the tray lifecycle
+on a Windows desktop before closing M1. M2 has not started.
 
 ## Build on Windows
 
@@ -21,8 +23,8 @@ Install [stable Rust](https://rustup.rs/) with the MSVC toolchain and the Visual
 cargo run --locked
 ```
 
-The input monitor stays active until you press **Ctrl+Shift+F12**. Ctrl itself
-is not swallowed, and clipboard contents are not inspected.
+The input monitor starts active. Ctrl itself is not swallowed, and clipboard
+contents are not inspected.
 
 For the same checks as CI, see [Development checks in AGENTS.md](AGENTS.md#development-checks).
 
