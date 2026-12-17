@@ -57,10 +57,10 @@ Keep the shortcut and clipboard rules independent of Slint, SQLite and Win32. Ad
 | M4 — Stable Windows release | Existing snippet folders, settings, Italian and English UI, configurable hotkeys, notifications, update checks and Windows distribution. | On a clean machine without Rust, install the app, import a profile and complete the main flows by keyboard. Compare overlay latency, idle CPU and resident memory with Java. |
 | M5 — Second platform | Implement one macOS or Linux desktop adapter on available test hardware. | Document tested clipboard, hotkey, foreground detection and input capabilities. Allow manual profile selection or read-only shortcut lookup when native capabilities are unavailable. |
 
-**Current status:** M1 and M2 are complete. M3 catalog presets, favorites,
-usage ranking and default-key restoration are implemented; the profile and
-shortcut editor is in progress. Verify US keyboard layout and mixed-DPI
-behavior on Windows before adopting Slint for the editors.
+**Current status:** M2 and M3 are complete. M3 includes the Java catalog,
+favorites, usage ranking, default-key restoration, and profile and shortcut
+editors. The remaining M1 desktop checks are US keyboard layout and mixed-DPI
+behavior on Windows.
 
 Clipboard pins and expiration are complete. Profile export/import is deferred.
 Images, sync and plugins are outside the first Windows release.
