@@ -2,12 +2,12 @@
 
 ShortcutBuddy_R is a Windows-first Rust rewrite of [ShortcutBuddy](https://github.com/arturoiafrate/shortcutbuddy). Its goal is to show keyboard shortcuts for the active application and recall recent clipboard text without leaving the keyboard.
 
-**Status:** early development (M1 F2). The Windows executable shows a small
+**Status:** early development (M1 F3). The Windows executable shows a small
 Slint overlay when Ctrl is held for 300 ms. The overlay has a synthetic shortcut
 list: use the arrow keys to select, Enter to confirm the selection, and Esc to
-cancel. Releasing Ctrl without using an arrow key closes the overlay. It does
-not send shortcut combinations yet; use the Java application for the complete
-catalog and shortcut delivery.
+cancel. Enter closes the overlay, waits for Ctrl to be released, then sends the
+selected shortcut only if the original window is still in the foreground.
+Releasing Ctrl without using an arrow key closes the overlay.
 
 ## Build on Windows
 

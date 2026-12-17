@@ -1,5 +1,6 @@
 mod app;
 mod platform;
+mod shortcuts;
 #[cfg(windows)]
 mod ui;
 

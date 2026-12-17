@@ -5,6 +5,15 @@ const PREVIEW_DELAY: Duration = Duration::from_millis(300);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct WindowId(pub(crate) isize);
 
+pub(crate) fn delivery_is_ready(
+    destination: WindowId,
+    foreground: Option<WindowId>,
+    destination_exists: bool,
+    control_down: bool,
+) -> bool {
+    foreground == Some(destination) && destination_exists && !control_down
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Key {
     LeftControl,
@@ -212,6 +221,15 @@ mod tests {
     const T300: Duration = Duration::from_millis(300);
     const A: WindowId = WindowId(1);
     const B: WindowId = WindowId(2);
+
+    #[test]
+    fn delivery_requires_original_foreground_window_and_released_ctrl() {
+        assert!(delivery_is_ready(A, Some(A), true, false));
+        assert!(!delivery_is_ready(A, Some(B), true, false));
+        assert!(!delivery_is_ready(A, Some(A), false, false));
+        assert!(!delivery_is_ready(A, Some(A), true, true));
+        assert!(!delivery_is_ready(A, None, true, false));
+    }
 
     #[test]
     fn quick_ctrl_tap_never_shows_even_if_timer_arrives_late() {

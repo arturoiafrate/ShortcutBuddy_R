@@ -1,5 +1,6 @@
 use crate::{
-    app::{Action, Key, Session, WindowId},
+    app::{self, Action, Key, Session, WindowId},
+    shortcuts::{self, Key as ShortcutKey, KeyEvent},
     ui::{self, Overlay},
 };
 use std::{
@@ -12,7 +13,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F12, VK_LCONTROL, VK_RCONTROL, VK_RETURN,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
+    VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F12, VK_LCONTROL, VK_RCONTROL, VK_RETURN,
     VK_RMENU, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -32,6 +34,7 @@ struct Runtime {
     started: Instant,
     timer_active: bool,
     overlay_hwnd: isize,
+    pending_delivery: Option<(WindowId, usize)>,
 }
 
 static RUNTIME: OnceLock<Mutex<Runtime>> = OnceLock::new();
@@ -45,6 +48,7 @@ struct Hooks {
 thread_local! {
     static PREVIEW_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static BOOT_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
+    static DELIVERY_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
     static BOOT_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
 }
@@ -60,6 +64,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             started: Instant::now(),
             timer_active: false,
             overlay_hwnd: 0,
+            pending_delivery: None,
         })
     });
 
@@ -73,6 +78,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let event_loop = slint::run_event_loop_until_quit();
     PREVIEW_TIMER.with(|timer| timer.borrow().stop());
     BOOT_TIMER.with(|timer| timer.borrow().stop());
+    DELIVERY_TIMER.with(|timer| timer.borrow().stop());
     unhook();
     eprintln!("ShortcutBuddy input monitor stopped.");
     if let Some(error) = BOOT_ERROR.with(|error| error.borrow_mut().take()) {
@@ -422,12 +428,102 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
             selected,
         } => {
             hide_overlay(hwnd);
-            eprintln!(
-                "[session] selected {:?} for destination HWND={:#x}; no shortcut sent",
-                ui::selected_entry(selected),
-                destination.0
-            );
+            with_runtime(|runtime| runtime.pending_delivery = Some((destination, selected)));
+            attempt_delivery();
         }
+    }
+}
+
+fn attempt_delivery() {
+    let delivery = with_runtime(|runtime| runtime.pending_delivery);
+    let Some((destination, selected)) = delivery else {
+        return;
+    };
+    let control_down = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0 };
+    if window_id(unsafe { GetForegroundWindow() }) != Some(destination)
+        || !unsafe { IsWindow(Some(HWND(destination.0 as *mut _))).as_bool() }
+    {
+        with_runtime(|runtime| runtime.pending_delivery = None);
+        eprintln!("[delivery] cancelled; original window is no longer foreground");
+        return;
+    }
+    if !app::delivery_is_ready(
+        destination,
+        window_id(unsafe { GetForegroundWindow() }),
+        unsafe { IsWindow(Some(HWND(destination.0 as *mut _))).as_bool() },
+        control_down,
+    ) {
+        DELIVERY_TIMER.with(|timer| {
+            timer.borrow_mut().start(
+                slint::TimerMode::SingleShot,
+                std::time::Duration::from_millis(10),
+                attempt_delivery,
+            );
+        });
+        return;
+    }
+
+    with_runtime(|runtime| runtime.pending_delivery = None);
+    let events = shortcuts::SHORTCUTS[selected].events();
+    match send_shortcut(&events) {
+        Ok(()) => eprintln!(
+            "[delivery] sent {:?} to foreground HWND={:#x}",
+            ui::selected_entry(selected),
+            destination.0
+        ),
+        Err(error) => eprintln!("[delivery] failed: {error}"),
+    }
+}
+
+fn send_shortcut(events: &[KeyEvent]) -> Result<(), String> {
+    let inputs: Vec<_> = events.iter().copied().map(keyboard_input).collect();
+    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) } as usize;
+    if sent == inputs.len() {
+        return Ok(());
+    }
+
+    let releases = shortcuts::release_unbalanced(events, sent);
+    if !releases.is_empty() {
+        let cleanup: Vec<_> = releases.iter().copied().map(keyboard_input).collect();
+        let released = unsafe { SendInput(&cleanup, std::mem::size_of::<INPUT>() as i32) } as usize;
+        if released != cleanup.len() {
+            return Err(format!(
+                "SendInput accepted {sent}/{} events; cleanup accepted {released}/{}",
+                inputs.len(),
+                cleanup.len()
+            ));
+        }
+    }
+    Err(format!("SendInput accepted {sent}/{} events", inputs.len()))
+}
+
+fn keyboard_input(event: KeyEvent) -> INPUT {
+    let vk = match event.key {
+        ShortcutKey::Control => 0x11,
+        ShortcutKey::Shift => 0x10,
+        ShortcutKey::Alt => 0x12,
+        ShortcutKey::Windows => 0x5B,
+        ShortcutKey::C => 0x43,
+        ShortcutKey::Escape => 0x1B,
+        ShortcutKey::V => 0x56,
+        ShortcutKey::T => 0x54,
+        ShortcutKey::F11 => 0x7A,
+    };
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: 0,
+                dwFlags: if event.pressed {
+                    Default::default()
+                } else {
+                    KEYEVENTF_KEYUP
+                },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
     }
 }
 

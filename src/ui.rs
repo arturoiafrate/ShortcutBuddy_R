@@ -3,15 +3,7 @@ use std::{cell::RefCell, rc::Rc};
 use raw_window_handle::HasWindowHandle;
 use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
 
-pub(crate) const ENTRY_COUNT: usize = 5;
-
-const ENTRIES: [&str; ENTRY_COUNT] = [
-    "Ctrl+C — Copy",
-    "Ctrl+Shift+Esc — Task Manager",
-    "Win+V — Clipboard history",
-    "Ctrl+Alt+T — Terminal",
-    "F11 — Fullscreen",
-];
+pub(crate) const ENTRY_COUNT: usize = crate::shortcuts::SHORTCUTS.len();
 
 thread_local! {
     static OVERLAY: RefCell<Option<slint::Weak<ShortcutOverlay>>> =
@@ -71,9 +63,9 @@ impl Overlay {
     pub(crate) fn new() -> Result<Self, slint::PlatformError> {
         let component = ShortcutOverlay::new()?;
         component.set_entries(ModelRc::from(Rc::new(VecModel::from(
-            ENTRIES
+            crate::shortcuts::SHORTCUTS
                 .iter()
-                .map(|entry| (*entry).into())
+                .map(|shortcut| shortcut.label.into())
                 .collect::<Vec<_>>(),
         ))));
         component.set_current(0);
@@ -140,5 +132,5 @@ pub(crate) fn scale_factor() -> Option<f32> {
 }
 
 pub(crate) fn selected_entry(index: usize) -> &'static str {
-    ENTRIES[index.min(ENTRY_COUNT - 1)]
+    crate::shortcuts::SHORTCUTS[index.min(ENTRY_COUNT - 1)].label
 }
