@@ -137,7 +137,7 @@ slint::slint! {
             }
             Rectangle { height: 100%; }
             Text {
-                text: "↑/↓ select · Enter restore · Del remove · Esc close";
+                text: "F2 pin/unpin · ↑/↓ select · Enter restore · Del remove · Esc close";
                 color: #777;
                 font-size: 10px;
             }

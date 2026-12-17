@@ -8,7 +8,9 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::clipboard::{MAX_ENTRIES, MAX_HISTORY_BYTES, expiration_cutoff, should_capture};
 
-const SCHEMA_VERSION: i64 = 4;
+const TIMESTAMP_SCHEMA_VERSION: i64 = 4;
+const PINNED_SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = PINNED_SCHEMA_VERSION;
 
 pub(crate) struct History {
     connection: Connection,
@@ -18,6 +20,7 @@ pub(crate) struct History {
 pub(crate) struct Entry {
     pub(crate) id: i64,
     pub(crate) text: String,
+    pub(crate) pinned: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -81,7 +84,7 @@ impl History {
                 CREATE INDEX IF NOT EXISTS idx_shortcuts_app_id ON shortcuts(app_id);
                 ",
         )?;
-        if schema_version < SCHEMA_VERSION {
+        if schema_version < TIMESTAMP_SCHEMA_VERSION {
             connection.execute(
                 "ALTER TABLE clipboard_history
                  ADD COLUMN captured_at INTEGER NOT NULL DEFAULT 0",
@@ -90,6 +93,13 @@ impl History {
             connection.execute(
                 "UPDATE clipboard_history SET captured_at = ?1 WHERE captured_at = 0",
                 [now],
+            )?;
+        }
+        if schema_version < PINNED_SCHEMA_VERSION {
+            connection.execute(
+                "ALTER TABLE clipboard_history
+                 ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0",
+                [],
             )?;
         }
         connection.execute_batch(&format!(
@@ -264,26 +274,64 @@ impl History {
             return Ok(false);
         }
 
+        Self::prune_expired_at(&self.connection, now)?;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute(
-            "DELETE FROM clipboard_history WHERE captured_at <= ?1",
-            [expiration_cutoff(now)],
+        let pinned = transaction
+            .query_row(
+                "SELECT is_pinned FROM clipboard_history WHERE text = ?1",
+                [text],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?
+            .unwrap_or_default()
+            != 0;
+        let pinned_count: i64 = transaction.query_row(
+            "SELECT COUNT(*) FROM clipboard_history
+             WHERE is_pinned = 1 AND text != ?1",
+            [text],
+            |row| row.get(0),
         )?;
+        let pinned_bytes: i64 = transaction.query_row(
+            "SELECT COALESCE(SUM(byte_len), 0) FROM clipboard_history
+             WHERE is_pinned = 1 AND text != ?1",
+            [text],
+            |row| row.get(0),
+        )?;
+        if pinned_count + 1 > MAX_ENTRIES as i64
+            || pinned_bytes + text.len() as i64 > MAX_HISTORY_BYTES as i64
+        {
+            return Ok(false);
+        }
         transaction.execute("DELETE FROM clipboard_history WHERE text = ?1", [text])?;
         transaction.execute(
-            "INSERT INTO clipboard_history (text, byte_len, captured_at)
-             VALUES (?1, ?2, ?3)",
-            params![text, text.len() as i64, now],
+            "INSERT INTO clipboard_history (text, byte_len, captured_at, is_pinned)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![text, text.len() as i64, now, pinned],
         )?;
-        transaction.execute(
-            "DELETE FROM clipboard_history
-             WHERE id NOT IN (
-                 SELECT id FROM clipboard_history ORDER BY id DESC LIMIT ?1
-             )",
-            [MAX_ENTRIES as i64],
-        )?;
+
+        loop {
+            let count: i64 =
+                transaction.query_row("SELECT COUNT(*) FROM clipboard_history", [], |row| {
+                    row.get(0)
+                })?;
+            if count <= MAX_ENTRIES as i64 {
+                break;
+            }
+            if transaction.execute(
+                "DELETE FROM clipboard_history
+                 WHERE id = (
+                     SELECT id FROM clipboard_history WHERE is_pinned = 0
+                     ORDER BY id ASC LIMIT 1
+                 )",
+                [],
+            )? == 0
+            {
+                return Ok(false);
+            }
+        }
+
         loop {
             let total_bytes: i64 = transaction.query_row(
                 "SELECT COALESCE(SUM(byte_len), 0) FROM clipboard_history",
@@ -293,14 +341,25 @@ impl History {
             if total_bytes <= MAX_HISTORY_BYTES as i64 {
                 break;
             }
-            transaction.execute(
+            if transaction.execute(
                 "DELETE FROM clipboard_history
-                 WHERE id = (SELECT id FROM clipboard_history ORDER BY id ASC LIMIT 1)",
+                 WHERE id = (
+                     SELECT id FROM clipboard_history WHERE is_pinned = 0
+                     ORDER BY id ASC LIMIT 1
+                 )",
                 [],
-            )?;
+            )? == 0
+            {
+                return Ok(false);
+            }
         }
+        let saved: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM clipboard_history WHERE id = ?1)",
+            [transaction.last_insert_rowid()],
+            |row| row.get(0),
+        )?;
         transaction.commit()?;
-        Ok(true)
+        Ok(saved)
     }
 
     pub(crate) fn entries(&self) -> rusqlite::Result<Vec<Entry>> {
@@ -309,14 +368,16 @@ impl History {
 
     fn entries_at(&self, now: i64) -> rusqlite::Result<Vec<Entry>> {
         Self::prune_expired_at(&self.connection, now)?;
-        let mut statement = self
-            .connection
-            .prepare("SELECT id, text FROM clipboard_history ORDER BY id DESC")?;
+        let mut statement = self.connection.prepare(
+            "SELECT id, text, is_pinned FROM clipboard_history
+                 ORDER BY is_pinned DESC, id DESC",
+        )?;
         statement
             .query_map([], |row| {
                 Ok(Entry {
                     id: row.get(0)?,
                     text: row.get(1)?,
+                    pinned: row.get::<_, i64>(2)? != 0,
                 })
             })?
             .collect()
@@ -330,21 +391,48 @@ impl History {
         Self::prune_expired_at(&self.connection, now)?;
         self.connection
             .query_row(
-                "SELECT id, text FROM clipboard_history WHERE id = ?1",
+                "SELECT id, text, is_pinned FROM clipboard_history WHERE id = ?1",
                 [id],
                 |row| {
                     Ok(Entry {
                         id: row.get(0)?,
                         text: row.get(1)?,
+                        pinned: row.get::<_, i64>(2)? != 0,
                     })
                 },
             )
             .optional()
     }
 
+    pub(crate) fn toggle_pin(&self, id: i64) -> rusqlite::Result<Option<bool>> {
+        self.toggle_pin_at(id, unix_time_seconds()?)
+    }
+
+    fn toggle_pin_at(&self, id: i64, now: i64) -> rusqlite::Result<Option<bool>> {
+        Self::prune_expired_at(&self.connection, now)?;
+        let transaction = self.connection.unchecked_transaction()?;
+        let pinned = transaction
+            .query_row(
+                "SELECT is_pinned FROM clipboard_history WHERE id = ?1",
+                [id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+        let Some(pinned) = pinned else {
+            return Ok(None);
+        };
+        let pinned = pinned == 0;
+        transaction.execute(
+            "UPDATE clipboard_history SET is_pinned = ?1 WHERE id = ?2",
+            params![pinned, id],
+        )?;
+        transaction.commit()?;
+        Ok(Some(pinned))
+    }
+
     fn prune_expired_at(connection: &Connection, now: i64) -> rusqlite::Result<()> {
         connection.execute(
-            "DELETE FROM clipboard_history WHERE captured_at <= ?1",
+            "DELETE FROM clipboard_history WHERE captured_at <= ?1 AND is_pinned = 0",
             [expiration_cutoff(now)],
         )?;
         Ok(())
@@ -592,6 +680,147 @@ mod tests {
     }
 
     #[test]
+    fn pinning_persists_orders_first_and_protects_expiration_until_unpinned() {
+        let db = TempDb::new();
+        let now = unix_time_seconds().unwrap();
+        let mut history = History::open(&db.0).unwrap();
+        history.save_text_at("first", now).unwrap();
+        let first = history.entries_at(now).unwrap()[0].clone();
+        history.save_text_at("second", now + 1).unwrap();
+
+        assert_eq!(
+            history.toggle_pin_at(first.id, now + 1).unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            history
+                .entries_at(now + HISTORY_RETENTION_SECONDS + 1)
+                .unwrap()
+                .iter()
+                .map(|entry| entry.text.as_str())
+                .collect::<Vec<_>>(),
+            ["first"]
+        );
+        drop(history);
+
+        let history = History::open(&db.0).unwrap();
+        let pinned = history
+            .entries_at(now + HISTORY_RETENTION_SECONDS + 1)
+            .unwrap();
+        assert_eq!(pinned[0].text, "first");
+        assert!(pinned[0].pinned);
+        assert_eq!(
+            history
+                .toggle_pin_at(first.id, now + HISTORY_RETENTION_SECONDS + 1)
+                .unwrap(),
+            Some(false)
+        );
+        assert!(
+            history
+                .entries_at(now + HISTORY_RETENTION_SECONDS + 1)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn recopying_a_pinned_duplicate_keeps_pin_and_renews_retention() {
+        const COPIED_AT: i64 = 2_000_000_000;
+        let db = TempDb::new();
+        let mut history = History::open(&db.0).unwrap();
+        history.save_text_at("repeat", COPIED_AT).unwrap();
+        let id = history.entries_at(COPIED_AT).unwrap()[0].id;
+        assert_eq!(history.toggle_pin_at(id, COPIED_AT).unwrap(), Some(true));
+        history.save_text_at("repeat", COPIED_AT + 1).unwrap();
+
+        let entry = history
+            .entries_at(COPIED_AT + HISTORY_RETENTION_SECONDS + 1)
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(entry.text, "repeat");
+        assert!(entry.pinned);
+        let captured_at: i64 = history
+            .connection
+            .query_row(
+                "SELECT captured_at FROM clipboard_history WHERE id = ?1",
+                [entry.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(captured_at, COPIED_AT + 1);
+    }
+
+    #[test]
+    fn expired_unpinned_entries_cannot_be_pinned_from_a_stale_history_view() {
+        const NOW: i64 = 2_000_000_000;
+        let db = TempDb::new();
+        let history = History::open(&db.0).unwrap();
+        history
+            .connection
+            .execute(
+                "INSERT INTO clipboard_history
+                 (text, byte_len, captured_at, is_pinned)
+                 VALUES ('expired', 7, ?1, 0)",
+                [NOW - HISTORY_RETENTION_SECONDS - 1],
+            )
+            .unwrap();
+        let id = history.connection.last_insert_rowid();
+
+        assert_eq!(history.toggle_pin_at(id, NOW).unwrap(), None);
+        assert!(history.entries_at(NOW).unwrap().is_empty());
+    }
+
+    #[test]
+    fn pinned_entries_are_never_evicted_and_new_captures_respect_both_caps() {
+        const NOW: i64 = 2_000_000_000;
+        let count_db = TempDb::new();
+        let count_history = History::open(&count_db.0).unwrap();
+        for index in 0..MAX_ENTRIES {
+            let text = format!("pinned-{index}");
+            count_history
+                .connection
+                .execute(
+                    "INSERT INTO clipboard_history
+                     (text, byte_len, captured_at, is_pinned)
+                     VALUES (?1, ?2, ?3, 1)",
+                    params![text, text.len() as i64, NOW],
+                )
+                .unwrap();
+        }
+        let mut count_history = count_history;
+        assert!(!count_history.save_text_at("new", NOW + 1).unwrap());
+        let entries = count_history.entries_at(NOW + 1).unwrap();
+        assert_eq!(entries.len(), MAX_ENTRIES);
+        assert!(entries.iter().all(|entry| entry.pinned));
+        assert!(!entries.iter().any(|entry| entry.text == "new"));
+
+        let byte_db = TempDb::new();
+        let byte_history = History::open(&byte_db.0).unwrap();
+        for index in 0..10 {
+            let prefix = format!("{index}:");
+            let text = format!("{prefix}{}", "x".repeat(MAX_ENTRY_BYTES - prefix.len()));
+            byte_history
+                .connection
+                .execute(
+                    "INSERT INTO clipboard_history
+                     (text, byte_len, captured_at, is_pinned)
+                     VALUES (?1, ?2, ?3, 1)",
+                    params![text, text.len() as i64, NOW],
+                )
+                .unwrap();
+        }
+        let mut byte_history = byte_history;
+        assert!(!byte_history.save_text_at("new", NOW + 1).unwrap());
+        let entries = byte_history.entries_at(NOW + 1).unwrap();
+        assert_eq!(entries.len(), 10);
+        assert!(entries.iter().all(|entry| entry.pinned));
+        assert!(!entries.iter().any(|entry| entry.text == "new"));
+        let total_bytes: usize = entries.iter().map(|entry| entry.text.len()).sum();
+        assert_eq!(total_bytes, MAX_HISTORY_BYTES);
+    }
+
+    #[test]
     fn expiration_removes_entries_at_boundary_and_blocks_restore() {
         const NOW: i64 = 2_000_000_000;
         let db = TempDb::new();
@@ -680,6 +909,7 @@ mod tests {
             .find(|entry| entry.text == "first")
             .unwrap();
 
+        assert_eq!(history.toggle_pin(first.id).unwrap(), Some(true));
         assert!(history.remove(first.id).unwrap());
         assert!(!history.remove(first.id).unwrap());
         assert_eq!(history.entries().unwrap().len(), 1);
@@ -701,14 +931,32 @@ mod tests {
     fn enforces_entry_count_and_total_byte_limits() {
         let db = TempDb::new();
         let mut history = History::open(&db.0).unwrap();
+        history.save_text("pinned-entry").unwrap();
+        let pinned_id = history.entries().unwrap()[0].id;
+        assert_eq!(history.toggle_pin(pinned_id).unwrap(), Some(true));
         for index in 0..=MAX_ENTRIES {
             history.save_text(&format!("entry-{index}")).unwrap();
         }
-        assert_eq!(history.entries().unwrap().len(), MAX_ENTRIES);
+        let entries = history.entries().unwrap();
+        assert_eq!(entries.len(), MAX_ENTRIES);
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.id == pinned_id && entry.pinned)
+        );
+        assert!(entries.iter().any(|entry| entry.text == "entry-500"));
 
         let large_db = TempDb::new();
         let mut large_history = History::open(&large_db.0).unwrap();
-        for index in 0..11 {
+        let first_prefix = "0:";
+        let first_text = format!(
+            "{first_prefix}{}",
+            "x".repeat(MAX_ENTRY_BYTES - first_prefix.len())
+        );
+        assert!(large_history.save_text(&first_text).unwrap());
+        let first_id = large_history.entries().unwrap()[0].id;
+        assert_eq!(large_history.toggle_pin(first_id).unwrap(), Some(true));
+        for index in 1..11 {
             let prefix = format!("{index}:");
             let text = format!("{prefix}{}", "x".repeat(MAX_ENTRY_BYTES - prefix.len()));
             assert!(large_history.save_text(&text).unwrap());
@@ -717,7 +965,12 @@ mod tests {
         assert_eq!(entries.len(), 10);
         let bytes: usize = entries.iter().map(|entry| entry.text.len()).sum();
         assert!(bytes <= MAX_HISTORY_BYTES);
-        assert!(entries.iter().all(|entry| !entry.text.starts_with("0:")));
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.id == first_id && entry.pinned)
+        );
+        assert!(!entries.iter().any(|entry| entry.text.starts_with("1:")));
         assert!(entries.iter().any(|entry| entry.text.starts_with("10:")));
         assert!(
             !large_history
@@ -731,6 +984,8 @@ mod tests {
         let db = TempDb::new();
         let mut history = History::open(&db.0).unwrap();
         history.save_text("keep me").unwrap();
+        let id = history.entries().unwrap()[0].id;
+        assert_eq!(history.toggle_pin(id).unwrap(), Some(true));
         history
             .connection
             .execute_batch(
@@ -740,7 +995,9 @@ mod tests {
             .unwrap();
 
         assert!(history.save_text("keep me").is_err());
-        assert_eq!(history.entries().unwrap()[0].text, "keep me");
+        let entry = history.entries().unwrap().remove(0);
+        assert_eq!(entry.text, "keep me");
+        assert!(entry.pinned);
     }
 
     #[test]
@@ -782,6 +1039,54 @@ mod tests {
         let now = unix_time_seconds().unwrap();
         assert!(captured_at <= now);
         assert!(now - captured_at < HISTORY_RETENTION_SECONDS);
+        let pinned: i64 = history
+            .connection
+            .query_row(
+                "SELECT is_pinned FROM clipboard_history WHERE text = 'keep this'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(pinned, 0);
+    }
+
+    #[test]
+    fn schema_v4_upgrade_adds_unpinned_flag_without_resetting_timestamps() {
+        let db = TempDb::new();
+        Connection::open(&db.0)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE clipboard_history (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     text TEXT NOT NULL UNIQUE,
+                     byte_len INTEGER NOT NULL CHECK (byte_len > 0),
+                     captured_at INTEGER NOT NULL DEFAULT 0
+                 );
+                 INSERT INTO clipboard_history (text, byte_len, captured_at)
+                 VALUES ('keep timestamp', 14, 2000000000);
+                 PRAGMA user_version = 4;",
+            )
+            .unwrap();
+
+        let history = History::open(&db.0).unwrap();
+        let (captured_at, pinned): (i64, i64) = history
+            .connection
+            .query_row(
+                "SELECT captured_at, is_pinned FROM clipboard_history
+                 WHERE text = 'keep timestamp'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(captured_at, 2_000_000_000);
+        assert_eq!(pinned, 0);
+        assert_eq!(
+            history
+                .connection
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            SCHEMA_VERSION
+        );
     }
 
     #[test]

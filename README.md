@@ -29,10 +29,13 @@ The database is local and unencrypted. ShortcutBuddy captures text only.
 
 Open history from the tray or with **Ctrl+Shift+V**. This global shortcut is
 reserved by ShortcutBuddy instead of being passed through as “paste as plain
-text.” In the history window, type to search, use the arrows to select, Enter
-to paste into the app that opened the history, Delete to remove an entry, and
-Esc to close. If ShortcutBuddy cannot safely restore that app's focus, the text
-stays in the clipboard for a manual paste.
+text.” In the history window, type to search, use the arrows to select, **F2**
+to pin or unpin an entry, Enter to paste into the app that opened the history,
+Delete to remove an entry, and Esc to close. Pinned entries do not expire and
+are protected from automatic eviction, but still count toward the history
+limits. If pinned entries leave no room, new captures are ignored. If
+ShortcutBuddy cannot safely restore that app's focus, the text stays in the
+clipboard for a manual paste.
 Press **Ctrl+Space** or **Arrow Up** from the first result to focus the search
 bar.
 

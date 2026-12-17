@@ -10,6 +10,8 @@
   F3 prompt that requires Enter confirmation and supports Esc cancellation.
 - Expire clipboard history entries 30 days after their last copy while keeping
   existing entries through the database upgrade.
+- Pin clipboard history entries with F2 to protect them from expiration and
+  automatic eviction while keeping the existing history limits.
 - Add opt-in Windows clipboard text history with persistent enable/disable,
   temporary pause, SQLite storage, deduplication, search, automatic paste and
   deletion.

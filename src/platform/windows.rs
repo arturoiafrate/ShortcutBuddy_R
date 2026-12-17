@@ -974,7 +974,7 @@ fn update_history_view() {
             .get(range)
             .unwrap_or_default()
             .iter()
-            .map(|entry| history_preview(&entry.text))
+            .map(|entry| history_preview(&entry.text, entry.pinned))
             .collect::<Vec<_>>();
         (
             runtime.history_query.clone(),
@@ -1020,7 +1020,7 @@ fn navigate_history(
     }
 }
 
-fn history_preview(text: &str) -> String {
+fn history_preview(text: &str, pinned: bool) -> String {
     let mut characters = text.chars();
     let preview = characters
         .by_ref()
@@ -1033,8 +1033,13 @@ fn history_preview(text: &str) -> String {
             }
         })
         .collect::<String>();
-    if characters.next().is_some() {
+    let preview = if characters.next().is_some() {
         format!("{preview}…")
+    } else {
+        preview
+    };
+    if pinned {
+        format!("[PIN] {preview}")
     } else {
         preview
     }
@@ -1079,6 +1084,7 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
             with_runtime(|runtime| runtime.history_key_up_to_swallow = Some(value));
             close_history();
         }
+        value if value == VK_F2.0 as u32 => toggle_history_pin(),
         value if value == VK_DELETE.0 as u32 => delete_history_selection(),
         value if value == VK_BACK.0 as u32 => {
             with_runtime(|runtime| {
@@ -1117,6 +1123,48 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
         }
     }
     true
+}
+
+fn history_selection_after_reorder(
+    entries: &[crate::storage::Entry],
+    query: &str,
+    selected_id: Option<i64>,
+    previous_selection: usize,
+) -> usize {
+    let visible = entries
+        .iter()
+        .filter(|entry| clipboard::matches_query(&entry.text, query))
+        .collect::<Vec<_>>();
+    selected_id
+        .and_then(|id| visible.iter().position(|entry| entry.id == id))
+        .unwrap_or_else(|| previous_selection.min(visible.len().saturating_sub(1)))
+}
+
+fn toggle_history_pin() {
+    let result = with_runtime(|runtime| {
+        let selected_id = runtime
+            .history_entries
+            .iter()
+            .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
+            .nth(runtime.history_selected)
+            .map(|entry| entry.id);
+        let Some(id) = selected_id else {
+            return Ok(None);
+        };
+        let pinned = runtime.history.toggle_pin(id)?;
+        runtime.history_entries = runtime.history.entries()?;
+        runtime.history_selected = history_selection_after_reorder(
+            &runtime.history_entries,
+            &runtime.history_query,
+            Some(id),
+            runtime.history_selected,
+        );
+        Ok::<_, rusqlite::Error>(pinned)
+    });
+    match result {
+        Ok(_) => update_history_view(),
+        Err(_) => eprintln!("[clipboard] could not toggle history pin"),
+    }
 }
 
 fn delete_history_selection() {
@@ -2342,6 +2390,28 @@ mod tests {
     }
 
     #[test]
+    fn pin_reordering_keeps_the_same_filtered_history_item_selected() {
+        let entries = [
+            crate::storage::Entry {
+                id: 1,
+                text: "pinned".into(),
+                pinned: true,
+            },
+            crate::storage::Entry {
+                id: 2,
+                text: "selected".into(),
+                pinned: false,
+            },
+        ];
+
+        assert_eq!(history_selection_after_reorder(&entries, "", Some(2), 0), 1);
+        assert_eq!(
+            history_selection_after_reorder(&entries, "pinned", Some(2), 0),
+            0
+        );
+    }
+
+    #[test]
     fn up_from_first_result_focuses_search_and_down_returns_to_results() {
         let mut selected = 0;
         let mut search_focused = false;
@@ -2362,9 +2432,13 @@ mod tests {
 
     #[test]
     fn history_preview_replaces_controls_and_limits_display_length() {
-        assert_eq!(history_preview("one\ntwo"), "one two");
+        assert_eq!(history_preview("one\ntwo", false), "one two");
+        assert_eq!(history_preview("one\ntwo", true), "[PIN] one two");
         let long = "x".repeat(120);
-        assert_eq!(history_preview(&long), format!("{}…", "x".repeat(100)));
+        assert_eq!(
+            history_preview(&long, false),
+            format!("{}…", "x".repeat(100))
+        );
     }
 
     #[test]
