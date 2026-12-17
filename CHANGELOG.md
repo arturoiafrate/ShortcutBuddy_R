@@ -6,6 +6,8 @@
   app-specific shortcuts in the overlay.
 - Filter catalog entries while searching, and keep long shortcut lists in a
   bounded, keyboard-following scroll area.
+- Toggle catalog favorites with F2 and restore default shortcut keys with an
+  F3 prompt that requires Enter confirmation and supports Esc cancellation.
 - Add opt-in Windows clipboard text history with persistent enable/disable,
   temporary pause, SQLite storage, deduplication, search, automatic paste and
   deletion.

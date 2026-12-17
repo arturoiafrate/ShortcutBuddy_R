@@ -2,7 +2,7 @@
 
 ShortcutBuddy_R is a Windows-first Rust rewrite of [ShortcutBuddy](https://github.com/arturoiafrate/shortcutbuddy). Its goal is to show keyboard shortcuts for the active application and recall recent clipboard text without leaving the keyboard.
 
-**Status:** M1 and M2 complete.
+**Status:** M1 and M2 complete; M3 catalog work in progress.
 The Windows executable
 shows a Slint overlay with shortcuts for Chrome or Notepad, detected from the
 foreground process. Other apps use a generic shortcut list. Hold Ctrl for
@@ -16,6 +16,8 @@ Ctrl and type to filter its shortcuts. Ctrl+Shift+F12 pauses the shortcut
 reminder monitor without closing the app. Clipboard controls remain independent.
 Use the tray menu to resume, pause, or exit. US keyboard-layout and mixed-DPI
 verification remain deferred until before adopting Slint for the editors.
+In a catalog overlay, F2 toggles the selected shortcut's favorite and F3 starts
+a default-key restore; press Enter to confirm or Esc to cancel.
 
 Clipboard capture is off on first launch. Press **Ctrl+Shift+F11** or use the
 tray menu to enable or disable it; that choice persists across restarts. The

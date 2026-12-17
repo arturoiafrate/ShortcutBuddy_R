@@ -204,6 +204,21 @@ impl Session {
         Some(preview.selected)
     }
 
+    pub(crate) fn selected(&self) -> Option<usize> {
+        self.preview.map(|preview| preview.selected)
+    }
+
+    pub(crate) fn set_selected(&mut self, selected: usize, item_count: usize) -> Option<usize> {
+        let preview = self.preview.as_mut()?;
+        preview.engaged = true;
+        preview.selected = if item_count == 0 {
+            0
+        } else {
+            selected.min(item_count - 1)
+        };
+        (item_count != 0).then_some(preview.selected)
+    }
+
     pub(crate) fn start_search(&mut self) -> bool {
         let Some(preview) = self.preview.as_mut() else {
             return false;
@@ -496,6 +511,23 @@ mod tests {
                 selected: 4
             })
         );
+    }
+
+    #[test]
+    fn selecting_after_catalog_reorder_keeps_the_session_pinned_and_clamps() {
+        let mut session = Session::default();
+        let _ = session.key_down(Key::LeftControl, T0, Some(A));
+        let _ = session.timer(T300, Some(A), true, ProfileId::Chrome);
+
+        assert_eq!(session.selected(), Some(0));
+        assert_eq!(session.set_selected(3, 5), Some(3));
+        assert_eq!(session.selected(), Some(3));
+        assert_eq!(session.key_up(Key::LeftControl), None);
+        assert!(session.is_visible());
+
+        assert_eq!(session.set_selected(8, 2), Some(1));
+        assert_eq!(session.set_selected(0, 0), None);
+        assert_eq!(session.selected(), Some(0));
     }
 
     #[test]
