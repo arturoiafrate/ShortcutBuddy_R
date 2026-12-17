@@ -86,12 +86,30 @@ impl History {
         let app = self
             .connection
             .query_row(
-                "SELECT id, display_name FROM applications WHERE app_name = ?1 COLLATE NOCASE",
+                "SELECT id FROM applications WHERE app_name = ?1 COLLATE NOCASE",
                 [executable],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                |row| row.get::<_, i64>(0),
             )
             .optional()?;
-        let Some((id, name)) = app else {
+        let Some(id) = app else {
+            return Ok(None);
+        };
+        self.catalog_profile_by_id(id)
+    }
+
+    pub(crate) fn catalog_profile_by_id(
+        &self,
+        id: i64,
+    ) -> rusqlite::Result<Option<CatalogProfile>> {
+        let name = self
+            .connection
+            .query_row(
+                "SELECT display_name FROM applications WHERE id = ?1",
+                [id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        let Some(name) = name else {
             return Ok(None);
         };
         let mut statement = self.connection.prepare(
@@ -114,6 +132,59 @@ impl History {
             name,
             shortcuts,
         }))
+    }
+
+    pub(crate) fn toggle_catalog_favorite(
+        &self,
+        app_id: i64,
+        shortcut_id: i64,
+    ) -> rusqlite::Result<Option<bool>> {
+        let transaction = self.connection.unchecked_transaction()?;
+        let starred = transaction
+            .query_row(
+                "SELECT starred FROM shortcuts WHERE id = ?1 AND app_id = ?2",
+                params![shortcut_id, app_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()?;
+        let Some(starred) = starred else {
+            return Ok(None);
+        };
+        let starred = starred == 0;
+        transaction.execute(
+            "UPDATE shortcuts SET starred = ?1 WHERE id = ?2 AND app_id = ?3",
+            params![starred, shortcut_id, app_id],
+        )?;
+        transaction.commit()?;
+        Ok(Some(starred))
+    }
+
+    pub(crate) fn restore_catalog_default_keys(
+        &self,
+        app_id: i64,
+        shortcut_id: i64,
+    ) -> rusqlite::Result<Option<bool>> {
+        let transaction = self.connection.unchecked_transaction()?;
+        let keys = transaction
+            .query_row(
+                "SELECT keys_storage, default_keys FROM shortcuts
+                 WHERE id = ?1 AND app_id = ?2",
+                params![shortcut_id, app_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        let Some((current, default)) = keys else {
+            return Ok(None);
+        };
+        let changed = current != default;
+        if changed {
+            transaction.execute(
+                "UPDATE shortcuts SET keys_storage = ?1 WHERE id = ?2 AND app_id = ?3",
+                params![default, shortcut_id, app_id],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(Some(changed))
     }
 
     pub(crate) fn record_catalog_usage(
@@ -640,5 +711,112 @@ mod tests {
         let ranked = history.catalog_profile("chrome.exe").unwrap().unwrap();
         assert_eq!(ranked.shortcuts[0].id, last);
         assert!(history.catalog_profile("missing.exe").unwrap().is_none());
+    }
+
+    #[test]
+    fn toggling_catalog_favorite_persists_and_preserves_shortcut_data() {
+        let db = TempDb::new();
+        let history = History::open(&db.0).unwrap();
+        let profile = history.catalog_profile("chrome.exe").unwrap().unwrap();
+        let shortcut_id = profile.shortcuts[0].id;
+        history
+            .connection
+            .execute(
+                "UPDATE shortcuts SET usage_count = 9 WHERE id = ?1",
+                [shortcut_id],
+            )
+            .unwrap();
+
+        assert_eq!(
+            history
+                .toggle_catalog_favorite(profile.id, shortcut_id)
+                .unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            history
+                .toggle_catalog_favorite(profile.id, shortcut_id)
+                .unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            history
+                .toggle_catalog_favorite(profile.id, shortcut_id)
+                .unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            history
+                .toggle_catalog_favorite(profile.id + 100, shortcut_id)
+                .unwrap(),
+            None
+        );
+        drop(history);
+
+        let reopened = History::open(&db.0).unwrap();
+        let stored: (i64, i64) = reopened
+            .connection
+            .query_row(
+                "SELECT starred, usage_count FROM shortcuts WHERE id = ?1",
+                [shortcut_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(stored, (1, 9));
+        assert_eq!(
+            reopened
+                .catalog_profile("chrome.exe")
+                .unwrap()
+                .unwrap()
+                .shortcuts[0]
+                .id,
+            shortcut_id
+        );
+    }
+
+    #[test]
+    fn restoring_catalog_defaults_changes_only_keys_and_is_idempotent() {
+        let db = TempDb::new();
+        let history = History::open(&db.0).unwrap();
+        let profile = history.catalog_profile("chrome.exe").unwrap().unwrap();
+        let shortcut_id = profile.shortcuts[0].id;
+        history
+            .connection
+            .execute(
+                "UPDATE shortcuts SET keys_storage = '[\"Alt\",\"Q\"]',
+                     starred = 1, usage_count = 7 WHERE id = ?1",
+                [shortcut_id],
+            )
+            .unwrap();
+
+        assert_eq!(
+            history
+                .restore_catalog_default_keys(profile.id, shortcut_id)
+                .unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            history
+                .restore_catalog_default_keys(profile.id, shortcut_id)
+                .unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            history
+                .restore_catalog_default_keys(profile.id + 100, shortcut_id)
+                .unwrap(),
+            None
+        );
+        let stored: (String, String, i64, i64) = history
+            .connection
+            .query_row(
+                "SELECT keys_storage, default_keys, starred, usage_count
+                 FROM shortcuts WHERE id = ?1",
+                [shortcut_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(stored.0, stored.1);
+        assert_eq!((stored.2, stored.3), (1, 7));
     }
 }

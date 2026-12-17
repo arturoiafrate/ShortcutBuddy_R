@@ -9,6 +9,7 @@ use crate::{
 };
 use std::{
     cell::RefCell,
+    collections::HashSet,
     path::PathBuf,
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
@@ -33,8 +34,8 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWi
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
     KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, ToUnicodeEx, VIRTUAL_KEY,
-    VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F11, VK_F12, VK_LCONTROL, VK_RCONTROL,
-    VK_RETURN, VK_RMENU, VK_SHIFT, VK_SPACE, VK_UP,
+    VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F2, VK_F3, VK_F11, VK_F12, VK_LCONTROL,
+    VK_RCONTROL, VK_RETURN, VK_RMENU, VK_SHIFT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
@@ -83,6 +84,24 @@ struct Runtime {
     search_query: String,
     visible_indices: Vec<usize>,
     active_catalog: Option<CatalogProfile>,
+    pending_catalog_restore: Option<PendingCatalogRestore>,
+    catalog_consumed_keys: HashSet<u32>,
+}
+
+#[derive(Clone, Copy)]
+struct PendingCatalogRestore {
+    app_id: i64,
+    shortcut_id: i64,
+}
+
+type RefreshedCatalogView = Option<(Vec<String>, usize, String, bool)>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CatalogKeyAction {
+    ToggleFavorite,
+    RequestRestore,
+    ConfirmRestore,
+    CancelRestore,
 }
 
 struct CatalogDelivery {
@@ -168,6 +187,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             search_query: String::new(),
             visible_indices: Vec::new(),
             active_catalog: None,
+            pending_catalog_restore: None,
+            catalog_consumed_keys: HashSet::new(),
         })
     });
 
@@ -611,6 +632,8 @@ fn pause_monitor() {
         if active {
             runtime.pending_delivery = None;
             runtime.pending_catalog_delivery = None;
+            runtime.pending_catalog_restore = None;
+            runtime.active_catalog = None;
             let _ = runtime.session.cancel();
         }
         (active, runtime.overlay_hwnd)
@@ -646,7 +669,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             return CallNextHookEx(None, code, wparam, lparam);
         }
         let key = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-        // Do not react to our own injected input (F3 will use SendInput).
+        // Do not react to our own injected shortcut events.
         if key
             .flags
             .contains(windows::Win32::UI::WindowsAndMessaging::KBDLLHOOKSTRUCT_FLAGS(0x10))
@@ -705,6 +728,13 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             }
             if handle_history_key(vk, key.scanCode, down) {
                 return LRESULT(1);
+            }
+            if let Some(swallow) = handle_catalog_key(vk, down) {
+                return if swallow {
+                    LRESULT(1)
+                } else {
+                    CallNextHookEx(None, code, wparam, lparam)
+                };
             }
             if with_runtime(|runtime| runtime.monitor != MonitorState::Running) {
                 return CallNextHookEx(None, code, wparam, lparam);
@@ -1236,6 +1266,217 @@ fn set_clipboard_text(text: &str) -> Result<(), ()> {
     }
 }
 
+fn handle_catalog_key(vk: u32, down: bool) -> Option<bool> {
+    let (swallow, action) = with_runtime(|runtime| {
+        let catalog_active = runtime.monitor == MonitorState::Running
+            && runtime.session.is_visible()
+            && runtime.active_catalog.is_some();
+        let (swallow, action) = catalog_key_decision(
+            &mut runtime.catalog_consumed_keys,
+            vk,
+            down,
+            catalog_active,
+            runtime.pending_catalog_restore.is_some(),
+        );
+        if action == Some(CatalogKeyAction::RequestRestore)
+            && let Some((app_id, shortcut, selected)) = selected_catalog_shortcut(runtime)
+        {
+            runtime.pending_catalog_restore = Some(PendingCatalogRestore {
+                app_id,
+                shortcut_id: shortcut.id,
+            });
+            runtime
+                .session
+                .set_selected(selected, runtime.visible_indices.len());
+        }
+        (swallow, action)
+    });
+    if !swallow {
+        return None;
+    }
+
+    match action {
+        Some(CatalogKeyAction::ToggleFavorite) => toggle_catalog_favorite(),
+        Some(CatalogKeyAction::RequestRestore) => {
+            if with_runtime(|runtime| runtime.pending_catalog_restore.is_some()) {
+                ui::set_status("Restore default keys? Enter confirms · Esc cancels");
+            }
+        }
+        Some(CatalogKeyAction::ConfirmRestore) => restore_catalog_default_keys(),
+        Some(CatalogKeyAction::CancelRestore) => cancel_catalog_restore(),
+        None => {}
+    }
+    Some(true)
+}
+
+fn catalog_key_decision(
+    consumed_keys: &mut HashSet<u32>,
+    vk: u32,
+    down: bool,
+    catalog_active: bool,
+    confirming_restore: bool,
+) -> (bool, Option<CatalogKeyAction>) {
+    if !down {
+        return (consumed_keys.remove(&vk), None);
+    }
+    if consumed_keys.contains(&vk) {
+        return (true, None);
+    }
+    if !catalog_active {
+        return (false, None);
+    }
+    if confirming_restore {
+        if is_modifier_key(vk) {
+            return (false, None);
+        }
+        consumed_keys.insert(vk);
+        return (
+            true,
+            match vk {
+                value if value == VK_RETURN.0 as u32 => Some(CatalogKeyAction::ConfirmRestore),
+                value if value == VK_ESCAPE.0 as u32 => Some(CatalogKeyAction::CancelRestore),
+                _ => None,
+            },
+        );
+    }
+    let action = match vk {
+        value if value == VK_F2.0 as u32 => Some(CatalogKeyAction::ToggleFavorite),
+        value if value == VK_F3.0 as u32 => Some(CatalogKeyAction::RequestRestore),
+        _ => None,
+    };
+    if action.is_some() {
+        consumed_keys.insert(vk);
+    }
+    (action.is_some(), action)
+}
+
+fn is_modifier_key(vk: u32) -> bool {
+    matches!(
+        vk,
+        0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0xA0 | 0xA1 | 0xA2 | 0xA3 | 0xA4 | 0xA5
+    )
+}
+
+fn selected_catalog_shortcut(runtime: &Runtime) -> Option<(i64, CatalogShortcut, usize)> {
+    let catalog = runtime.active_catalog.as_ref()?;
+    let selected = runtime.session.selected()?;
+    let catalog_index = *runtime.visible_indices.get(selected)?;
+    Some((
+        catalog.id,
+        catalog.shortcuts.get(catalog_index)?.clone(),
+        selected,
+    ))
+}
+
+fn toggle_catalog_favorite() {
+    let selected = with_runtime(|runtime| selected_catalog_shortcut(runtime));
+    let Some((app_id, shortcut, _)) = selected else {
+        return;
+    };
+    let changed =
+        with_runtime(|runtime| runtime.history.toggle_catalog_favorite(app_id, shortcut.id));
+    match changed {
+        Ok(Some(starred)) => {
+            refresh_catalog_view(shortcut.id);
+            ui::set_status(if starred {
+                "Favorite added · F2 toggles · F3 restores defaults"
+            } else {
+                "Favorite removed · F2 toggles · F3 restores defaults"
+            });
+        }
+        Ok(None) => eprintln!("[catalog] selected shortcut no longer exists"),
+        Err(error) => {
+            eprintln!("[catalog] could not toggle favorite: {error}");
+            ui::set_status("Could not update favorite");
+        }
+    }
+}
+
+fn restore_catalog_default_keys() {
+    let pending = with_runtime(|runtime| runtime.pending_catalog_restore.take());
+    let Some(pending) = pending else {
+        return;
+    };
+    let restored = with_runtime(|runtime| {
+        runtime
+            .history
+            .restore_catalog_default_keys(pending.app_id, pending.shortcut_id)
+    });
+    match restored {
+        Ok(Some(changed)) => {
+            refresh_catalog_view(pending.shortcut_id);
+            ui::set_status(if changed {
+                "Default keys restored · F2 favorite · F3 restore"
+            } else {
+                "Shortcut already uses default keys · F2 favorite · F3 restore"
+            });
+        }
+        Ok(None) => {
+            eprintln!("[catalog] selected shortcut no longer exists");
+            ui::set_status("Shortcut no longer exists");
+        }
+        Err(error) => {
+            eprintln!("[catalog] could not restore default keys: {error}");
+            ui::set_status("Could not restore default keys");
+        }
+    }
+}
+
+fn cancel_catalog_restore() {
+    let name = with_runtime(|runtime| {
+        runtime.pending_catalog_restore = None;
+        runtime
+            .active_catalog
+            .as_ref()
+            .map(|catalog| catalog.name.clone())
+    });
+    if let Some(name) = name {
+        ui::set_status(&catalog_action_status(&name));
+    }
+}
+
+fn refresh_catalog_view(selected_shortcut_id: i64) {
+    let refreshed: rusqlite::Result<RefreshedCatalogView> = with_runtime(|runtime| {
+        let Some(app_id) = runtime.active_catalog.as_ref().map(|catalog| catalog.id) else {
+            return Ok(None);
+        };
+        let Some(profile) = runtime.history.catalog_profile_by_id(app_id)? else {
+            runtime.active_catalog = None;
+            runtime.visible_indices.clear();
+            return Ok(None);
+        };
+        let query = runtime.search_query.clone();
+        let indices = matching_catalog_indices(&profile, &query);
+        let selected = catalog_selection_for_id(&profile, &indices, selected_shortcut_id);
+        let selected = runtime
+            .session
+            .set_selected(selected, indices.len())
+            .unwrap_or(0);
+        let labels = visible_catalog_labels(&catalog_labels(&profile), &indices);
+        runtime.visible_indices = indices;
+        runtime.active_catalog = Some(profile);
+        Ok(Some((
+            labels,
+            selected,
+            query,
+            runtime.session.is_searching(),
+        )))
+    });
+    match refreshed {
+        Ok(Some((labels, selected, query, searching))) => {
+            ui::set_entry_labels(&labels);
+            ui::set_search(&query, searching);
+            ui::set_current(selected);
+        }
+        Ok(None) => ui::set_entry_labels(&[]),
+        Err(error) => eprintln!("[catalog] could not refresh shortcuts: {error}"),
+    }
+}
+
+fn catalog_action_status(name: &str) -> String {
+    format!("{name} · F2 favorite · F3 restore defaults")
+}
+
 fn handle_search_key(vk: u32, scan_code: u32, down: bool) -> Option<bool> {
     if !with_runtime(|runtime| runtime.session.is_searching()) {
         return None;
@@ -1304,10 +1545,19 @@ fn start_search() -> bool {
     }
     ui::set_search("", true);
     ui::set_current(0);
-    ui::set_status(&format!(
-        "{} · search · Enter selects · Esc clears/cancels",
-        shortcuts::profile(profile).name
-    ));
+    let status = with_runtime(|runtime| {
+        runtime
+            .active_catalog
+            .as_ref()
+            .map(|catalog| catalog_action_status(&catalog.name))
+            .unwrap_or_else(|| {
+                format!(
+                    "{} · search · Enter selects · Esc clears/cancels",
+                    shortcuts::profile(profile).name
+                )
+            })
+    });
+    ui::set_status(&status);
     true
 }
 
@@ -1486,6 +1736,17 @@ fn matching_catalog_indices(catalog: &CatalogProfile, query: &str) -> Vec<usize>
         .collect()
 }
 
+fn catalog_selection_for_id(
+    catalog: &CatalogProfile,
+    visible_indices: &[usize],
+    shortcut_id: i64,
+) -> usize {
+    visible_indices
+        .iter()
+        .position(|index| catalog.shortcuts[*index].id == shortcut_id)
+        .unwrap_or(0)
+}
+
 unsafe extern "system" fn win_event(
     _hook: HWINEVENTHOOK,
     event: u32,
@@ -1606,10 +1867,12 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
                 .map(|catalog| catalog.name.as_str())
                 .unwrap_or(selected_profile.name)
                 .to_owned();
+            let is_catalog = catalog.is_some();
             with_runtime(|runtime| {
                 runtime.search_query.clear();
                 runtime.visible_indices = indices.clone();
                 runtime.active_catalog = catalog;
+                runtime.pending_catalog_restore = None;
             });
             if let Some(labels) = labels {
                 let labels = visible_catalog_labels(&labels, &indices);
@@ -1619,10 +1882,14 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
             }
             ui::set_search("", false);
             ui::set_current(0);
-            ui::set_status(&format!(
-                "{} · Space to search · release Ctrl to cancel",
-                profile_name
-            ));
+            ui::set_status(&if is_catalog {
+                catalog_action_status(&profile_name)
+            } else {
+                format!(
+                    "{} · Space to search · release Ctrl to cancel",
+                    profile_name
+                )
+            });
             show_overlay(hwnd);
             eprintln!(
                 "[session] preview ready; destination HWND={:#x}",
@@ -1630,7 +1897,10 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
             );
         }
         Action::Hide => {
-            with_runtime(|runtime| runtime.active_catalog = None);
+            with_runtime(|runtime| {
+                runtime.active_catalog = None;
+                runtime.pending_catalog_restore = None;
+            });
             hide_overlay(hwnd);
             eprintln!("[session] cancelled");
         }
@@ -1640,6 +1910,7 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
             selected,
         } => {
             hide_overlay(hwnd);
+            with_runtime(|runtime| runtime.pending_catalog_restore = None);
             let catalog_choice = with_runtime(|runtime| {
                 runtime
                     .active_catalog
@@ -2031,6 +2302,31 @@ mod tests {
     }
 
     #[test]
+    fn favorite_reordering_keeps_the_same_catalog_shortcut_selected() {
+        let profile = CatalogProfile {
+            id: 1,
+            name: "Google Chrome".into(),
+            shortcuts: vec![
+                CatalogShortcut {
+                    id: 22,
+                    keys_storage: r#"["Ctrl","N"]"#.into(),
+                    description: "New window".into(),
+                    starred: true,
+                },
+                CatalogShortcut {
+                    id: 11,
+                    keys_storage: r#"["Ctrl","T"]"#.into(),
+                    description: "New tab".into(),
+                    starred: false,
+                },
+            ],
+        };
+        assert_eq!(catalog_selection_for_id(&profile, &[0, 1], 11), 1);
+        assert_eq!(catalog_selection_for_id(&profile, &[1, 0], 11), 0);
+        assert_eq!(catalog_selection_for_id(&profile, &[0], 11), 0);
+    }
+
+    #[test]
     fn filtered_selection_maps_back_to_its_profile_index() {
         assert_eq!(catalog_index(&[0, 3, 4], 1), Some(3));
         assert_eq!(catalog_index(&[0, 3, 4], 3), None);
@@ -2081,5 +2377,55 @@ mod tests {
         assert_eq!(hotkey_edge(&mut state, true, false), (false, false));
         assert_eq!(hotkey_edge(&mut state, true, true), (false, false));
         assert_eq!(hotkey_edge(&mut state, false, false), (false, false));
+    }
+
+    #[test]
+    fn catalog_commands_are_scoped_consumed_and_confirmed_before_reset() {
+        let mut consumed = HashSet::new();
+        assert_eq!(
+            catalog_key_decision(&mut consumed, VK_F2.0 as u32, true, false, false),
+            (false, None)
+        );
+        assert_eq!(
+            catalog_key_decision(&mut consumed, VK_F2.0 as u32, true, true, false),
+            (true, Some(CatalogKeyAction::ToggleFavorite))
+        );
+        assert_eq!(
+            catalog_key_decision(&mut consumed, VK_F2.0 as u32, true, true, false),
+            (true, None)
+        );
+        assert_eq!(
+            catalog_key_decision(&mut consumed, VK_F2.0 as u32, false, false, false),
+            (true, None)
+        );
+
+        assert_eq!(
+            catalog_key_decision(&mut consumed, VK_F3.0 as u32, true, true, false),
+            (true, Some(CatalogKeyAction::RequestRestore))
+        );
+        assert_eq!(
+            catalog_key_decision(&mut consumed, VK_RETURN.0 as u32, true, true, true),
+            (true, Some(CatalogKeyAction::ConfirmRestore))
+        );
+        assert_eq!(
+            catalog_key_decision(&mut consumed, VK_RETURN.0 as u32, false, true, false),
+            (true, None)
+        );
+        assert_eq!(
+            catalog_key_decision(&mut consumed, VK_ESCAPE.0 as u32, true, true, true),
+            (true, Some(CatalogKeyAction::CancelRestore))
+        );
+        assert_eq!(
+            catalog_key_decision(&mut consumed, 0x41, true, true, true),
+            (true, None)
+        );
+        assert_eq!(
+            catalog_key_decision(&mut consumed, 0x41, false, false, false),
+            (true, None)
+        );
+        assert_eq!(
+            catalog_key_decision(&mut consumed, VK_CONTROL.0 as u32, true, true, true),
+            (false, None)
+        );
     }
 }
