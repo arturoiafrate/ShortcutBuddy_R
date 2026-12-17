@@ -6,5 +6,6 @@
   foreground-window capture, cancellation on focus changes, and Ctrl+Shift+F12
   exit.
 - Add a Windows Slint overlay with a synthetic shortcut list, arrow-key
-  navigation, Enter selection, and Esc cancellation. Shortcut delivery is not
-  included.
+  navigation, Enter selection, and Esc cancellation.
+- Send the selected shortcut after the overlay closes and Ctrl is released,
+  only while the original window remains foreground.
