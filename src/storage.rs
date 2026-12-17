@@ -1,8 +1,14 @@
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::HashMap,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-use crate::clipboard::{MAX_ENTRIES, MAX_HISTORY_BYTES, should_capture};
+use crate::clipboard::{MAX_ENTRIES, MAX_HISTORY_BYTES, expiration_cutoff, should_capture};
+
+const SCHEMA_VERSION: i64 = 4;
 
 pub(crate) struct History {
     connection: Connection,
@@ -32,9 +38,10 @@ pub(crate) struct CatalogShortcut {
 impl History {
     pub(crate) fn open(path: impl AsRef<Path>) -> rusqlite::Result<Self> {
         let connection = Connection::open(path)?;
+        let now = unix_time_seconds()?;
         let schema_version: i64 =
             connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if schema_version > 3 {
+        if schema_version > SCHEMA_VERSION {
             return Err(rusqlite::Error::InvalidQuery);
         }
         connection.execute_batch(
@@ -70,12 +77,27 @@ impl History {
                   legacy_id INTEGER,
                   UNIQUE (app_id, legacy_id)
               );
-               DROP TABLE IF EXISTS legacy_imports;
-               CREATE INDEX IF NOT EXISTS idx_shortcuts_app_id ON shortcuts(app_id);
-               PRAGMA user_version = 3;
-               COMMIT;",
+                DROP TABLE IF EXISTS legacy_imports;
+                CREATE INDEX IF NOT EXISTS idx_shortcuts_app_id ON shortcuts(app_id);
+                ",
         )?;
+        if schema_version < SCHEMA_VERSION {
+            connection.execute(
+                "ALTER TABLE clipboard_history
+                 ADD COLUMN captured_at INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+            connection.execute(
+                "UPDATE clipboard_history SET captured_at = ?1 WHERE captured_at = 0",
+                [now],
+            )?;
+        }
+        connection.execute_batch(&format!(
+            "PRAGMA user_version = {SCHEMA_VERSION};
+             COMMIT;"
+        ))?;
         seed_default_catalog(&connection)?;
+        Self::prune_expired_at(&connection, now)?;
         Ok(Self { connection })
     }
 
@@ -234,14 +256,26 @@ impl History {
         if !should_capture(true, false, text) {
             return Ok(false);
         }
+        self.save_text_at(text, unix_time_seconds()?)
+    }
+
+    fn save_text_at(&mut self, text: &str, now: i64) -> rusqlite::Result<bool> {
+        if !should_capture(true, false, text) {
+            return Ok(false);
+        }
 
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute(
+            "DELETE FROM clipboard_history WHERE captured_at <= ?1",
+            [expiration_cutoff(now)],
+        )?;
         transaction.execute("DELETE FROM clipboard_history WHERE text = ?1", [text])?;
         transaction.execute(
-            "INSERT INTO clipboard_history (text, byte_len) VALUES (?1, ?2)",
-            params![text, text.len() as i64],
+            "INSERT INTO clipboard_history (text, byte_len, captured_at)
+             VALUES (?1, ?2, ?3)",
+            params![text, text.len() as i64, now],
         )?;
         transaction.execute(
             "DELETE FROM clipboard_history
@@ -270,6 +304,11 @@ impl History {
     }
 
     pub(crate) fn entries(&self) -> rusqlite::Result<Vec<Entry>> {
+        self.entries_at(unix_time_seconds()?)
+    }
+
+    fn entries_at(&self, now: i64) -> rusqlite::Result<Vec<Entry>> {
+        Self::prune_expired_at(&self.connection, now)?;
         let mut statement = self
             .connection
             .prepare("SELECT id, text FROM clipboard_history ORDER BY id DESC")?;
@@ -284,6 +323,11 @@ impl History {
     }
 
     pub(crate) fn get(&self, id: i64) -> rusqlite::Result<Option<Entry>> {
+        self.get_at(id, unix_time_seconds()?)
+    }
+
+    fn get_at(&self, id: i64, now: i64) -> rusqlite::Result<Option<Entry>> {
+        Self::prune_expired_at(&self.connection, now)?;
         self.connection
             .query_row(
                 "SELECT id, text FROM clipboard_history WHERE id = ?1",
@@ -298,12 +342,28 @@ impl History {
             .optional()
     }
 
+    fn prune_expired_at(connection: &Connection, now: i64) -> rusqlite::Result<()> {
+        connection.execute(
+            "DELETE FROM clipboard_history WHERE captured_at <= ?1",
+            [expiration_cutoff(now)],
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn remove(&self, id: i64) -> rusqlite::Result<bool> {
         Ok(self
             .connection
             .execute("DELETE FROM clipboard_history WHERE id = ?1", [id])?
             != 0)
     }
+}
+
+fn unix_time_seconds() -> rusqlite::Result<i64> {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?
+        .as_secs();
+    i64::try_from(seconds).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
 }
 
 fn seed_default_catalog(connection: &Connection) -> rusqlite::Result<()> {
@@ -471,7 +531,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::clipboard::{MAX_ENTRY_BYTES, matches_query};
+    use crate::clipboard::{HISTORY_RETENTION_SECONDS, MAX_ENTRY_BYTES, matches_query};
 
     struct TempDb(PathBuf);
 
@@ -529,6 +589,82 @@ mod tests {
             ["first", "second"]
         );
         assert_eq!(entries.len(), 2);
+    }
+
+    #[test]
+    fn expiration_removes_entries_at_boundary_and_blocks_restore() {
+        const NOW: i64 = 2_000_000_000;
+        let db = TempDb::new();
+        let history = History::open(&db.0).unwrap();
+        let cutoff = expiration_cutoff(NOW);
+        let insert = |text: &str, captured_at: i64| {
+            history
+                .connection
+                .execute(
+                    "INSERT INTO clipboard_history (text, byte_len, captured_at)
+                     VALUES (?1, ?2, ?3)",
+                    params![text, text.len() as i64, captured_at],
+                )
+                .unwrap();
+            history.connection.last_insert_rowid()
+        };
+        insert("old", cutoff - 1);
+        let boundary_id = insert("boundary", cutoff);
+        insert("fresh", cutoff + 1);
+        insert("future", NOW + 1);
+
+        let entries = history.entries_at(NOW).unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.text.as_str())
+                .collect::<Vec<_>>(),
+            ["future", "fresh"]
+        );
+        assert!(history.get_at(boundary_id, NOW).unwrap().is_none());
+    }
+
+    #[test]
+    fn recopying_a_duplicate_refreshes_its_expiration_time() {
+        const COPIED_AT: i64 = 2_000_000_000;
+        let db = TempDb::new();
+        let mut history = History::open(&db.0).unwrap();
+        history.save_text_at("repeat", COPIED_AT).unwrap();
+        history.save_text_at("repeat", COPIED_AT + 1).unwrap();
+
+        assert_eq!(
+            history
+                .entries_at(COPIED_AT + HISTORY_RETENTION_SECONDS)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            history
+                .entries_at(COPIED_AT + 1 + HISTORY_RETENTION_SECONDS)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn opening_history_prunes_expired_rows_when_capture_is_disabled() {
+        let db = TempDb::new();
+        let history = History::open(&db.0).unwrap();
+        let now = unix_time_seconds().unwrap();
+        history
+            .connection
+            .execute(
+                "INSERT INTO clipboard_history (text, byte_len, captured_at)
+                 VALUES ('expired', 7, ?1)",
+                [expiration_cutoff(now) - 1],
+            )
+            .unwrap();
+        drop(history);
+
+        let history = History::open(&db.0).unwrap();
+        assert!(!history.capture_enabled().unwrap());
+        assert!(history.entries().unwrap().is_empty());
     }
 
     #[test]
@@ -621,7 +757,7 @@ mod tests {
                  CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                  INSERT INTO clipboard_history (text, byte_len) VALUES ('keep this', 9);
                  INSERT INTO preferences VALUES ('clipboard_capture_enabled', '1');
-                 PRAGMA user_version = 1;",
+                  PRAGMA user_version = 3;",
             )
             .unwrap();
 
@@ -633,8 +769,19 @@ mod tests {
                 .connection
                 .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
                 .unwrap(),
-            3
+            SCHEMA_VERSION
         );
+        let captured_at: i64 = history
+            .connection
+            .query_row(
+                "SELECT captured_at FROM clipboard_history WHERE text = 'keep this'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let now = unix_time_seconds().unwrap();
+        assert!(captured_at <= now);
+        assert!(now - captured_at < HISTORY_RETENTION_SECONDS);
     }
 
     #[test]
