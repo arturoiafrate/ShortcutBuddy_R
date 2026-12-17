@@ -86,6 +86,36 @@ struct Runtime {
     active_catalog: Option<CatalogProfile>,
     pending_catalog_restore: Option<PendingCatalogRestore>,
     catalog_consumed_keys: HashSet<u32>,
+    catalog_editor_visible: bool,
+    catalog_editor_was_running: bool,
+    editor_profile_id: Option<i64>,
+    editor_new_profile: bool,
+    editor_shortcut_id: Option<i64>,
+    editor_shortcut_indices: Vec<usize>,
+    editor_filter: String,
+    editor_keys_storage: String,
+    editor_profile_draft: Option<(String, String)>,
+    editor_description_draft: Option<String>,
+    editor_profile_dirty: bool,
+    editor_shortcut_dirty: bool,
+    editor_status: String,
+    pending_editor_delete: Option<(i64, Option<i64>)>,
+    key_capture: Option<ShortcutCapture>,
+}
+
+#[derive(Default)]
+struct ShortcutCapture {
+    held_keys: HashSet<String>,
+    tokens: Vec<String>,
+    has_primary: bool,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum ShortcutCaptureUpdate {
+    Continue,
+    Cancel,
+    Unsupported,
+    Complete(Vec<String>),
 }
 
 #[derive(Clone, Copy)]
@@ -149,6 +179,7 @@ const MENU_HISTORY: usize = 4;
 const MENU_TOGGLE_CAPTURE: usize = 5;
 const MENU_CAPTURE_PAUSE: usize = 6;
 const MENU_CAPTURE_RESUME: usize = 7;
+const MENU_CATALOG_EDITOR: usize = 8;
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let database_path = history_database_path()?;
     let history = History::open(database_path)
@@ -158,6 +189,13 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|_| "could not read ShortcutBuddy clipboard capture setting")?;
     let overlay = Overlay::new()?;
     ui::init_history()?;
+    ui::init_catalog_editor(
+        |action, index, first, second| handle_catalog_editor_action(action, index, &first, &second),
+        || {
+            close_catalog_editor();
+            slint::CloseRequestResponse::HideWindow
+        },
+    )?;
     overlay
         .show_to_create_hwnd()
         .map_err(|error| format!("showing Slint window failed: {error:?}"))?;
@@ -189,6 +227,21 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             active_catalog: None,
             pending_catalog_restore: None,
             catalog_consumed_keys: HashSet::new(),
+            catalog_editor_visible: false,
+            catalog_editor_was_running: false,
+            editor_profile_id: None,
+            editor_new_profile: false,
+            editor_shortcut_id: None,
+            editor_shortcut_indices: Vec::new(),
+            editor_filter: String::new(),
+            editor_keys_storage: String::new(),
+            editor_profile_draft: None,
+            editor_description_draft: None,
+            editor_profile_dirty: false,
+            editor_shortcut_dirty: false,
+            editor_status: String::new(),
+            pending_editor_delete: None,
+            key_capture: None,
         })
     });
 
@@ -533,6 +586,7 @@ fn show_tray_menu(hwnd: HWND) {
         )
     });
     let history: Vec<u16> = "Apri cronologia · Ctrl+Shift+V\0".encode_utf16().collect();
+    let catalog_editor: Vec<u16> = "Modifica catalogo\0".encode_utf16().collect();
     let capture: Vec<u16> = if capture_enabled {
         "Disabilita cattura · Ctrl+Shift+F11\0"
             .encode_utf16()
@@ -556,6 +610,12 @@ fn show_tray_menu(hwnd: HWND) {
             MF_STRING,
             MENU_HISTORY,
             windows::core::PCWSTR(history.as_ptr()),
+        );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            MENU_CATALOG_EDITOR,
+            windows::core::PCWSTR(catalog_editor.as_ptr()),
         );
         let _ = AppendMenuW(
             menu,
@@ -614,6 +674,7 @@ fn show_tray_menu(hwnd: HWND) {
         };
         match selected.0 as usize {
             MENU_HISTORY => open_history(),
+            MENU_CATALOG_EDITOR => open_catalog_editor(),
             MENU_TOGGLE_CAPTURE => toggle_capture(),
             MENU_CAPTURE_PAUSE => pause_capture(),
             MENU_CAPTURE_RESUME => resume_capture(),
@@ -624,6 +685,667 @@ fn show_tray_menu(hwnd: HWND) {
         }
     }
     let _ = unsafe { DestroyMenu(menu) };
+}
+
+fn open_catalog_editor() {
+    let was_running = with_runtime(|runtime| runtime.monitor == MonitorState::Running);
+    with_runtime(|runtime| {
+        runtime.catalog_editor_was_running = was_running;
+        runtime.catalog_editor_visible = true;
+        runtime.editor_profile_id = None;
+        runtime.editor_new_profile = false;
+        runtime.editor_shortcut_id = None;
+        runtime.editor_filter.clear();
+        runtime.editor_keys_storage.clear();
+        runtime.editor_profile_draft = None;
+        runtime.editor_description_draft = None;
+        runtime.editor_profile_dirty = false;
+        runtime.editor_shortcut_dirty = false;
+        runtime.pending_editor_delete = None;
+        runtime.editor_status = "Edit profiles and shortcuts".into();
+    });
+    close_history();
+    pause_monitor();
+    refresh_catalog_editor();
+    if !ui::show_catalog_editor() {
+        close_catalog_editor();
+        eprintln!("[catalog] could not open editor window");
+    }
+}
+
+fn close_catalog_editor() {
+    ui::hide_catalog_editor();
+    let resume = with_runtime(|runtime| {
+        runtime.catalog_editor_visible = false;
+        runtime.key_capture = None;
+        runtime.pending_editor_delete = None;
+        runtime.editor_profile_draft = None;
+        runtime.editor_description_draft = None;
+        runtime.editor_profile_dirty = false;
+        runtime.editor_shortcut_dirty = false;
+        std::mem::take(&mut runtime.catalog_editor_was_running)
+    });
+    if resume {
+        resume_monitor();
+    }
+}
+
+fn handle_catalog_editor_action(action: i32, index: i32, first: &str, second: &str) {
+    match action {
+        0 => with_runtime(|runtime| {
+            if runtime.editor_profile_dirty || runtime.editor_shortcut_dirty {
+                runtime.editor_status = "Save changes or close the editor to discard them".into();
+                return;
+            }
+            if let Ok(profiles) = runtime.history.catalog_profiles()
+                && let Some(profile) = profiles.get(index.max(0) as usize)
+            {
+                runtime.editor_profile_id = Some(profile.id);
+                runtime.editor_new_profile = false;
+                runtime.editor_shortcut_id = None;
+                runtime.editor_filter.clear();
+                runtime.editor_keys_storage.clear();
+                runtime.editor_profile_draft = None;
+                runtime.editor_description_draft = None;
+                runtime.editor_profile_dirty = false;
+                runtime.editor_shortcut_dirty = false;
+                runtime.pending_editor_delete = None;
+                runtime.editor_status = profile.name.clone();
+            }
+        }),
+        1 => with_runtime(|runtime| {
+            if runtime.editor_shortcut_dirty {
+                runtime.editor_status =
+                    "Save the shortcut or close the editor to discard it".into();
+                return;
+            }
+            if let Some(profile_id) = runtime.editor_profile_id
+                && let Ok(Some(profile)) = runtime.history.catalog_profile_by_id(profile_id)
+            {
+                let indices = editor_matching_shortcuts(&profile, &runtime.editor_filter);
+                if let Some(shortcut) = indices
+                    .get(index.max(0) as usize)
+                    .and_then(|index| profile.shortcuts.get(*index))
+                {
+                    runtime.editor_shortcut_id = Some(shortcut.id);
+                    runtime.editor_keys_storage = shortcut.keys_storage.clone();
+                    runtime.editor_description_draft = None;
+                    runtime.pending_editor_delete = None;
+                    runtime.editor_status = profile.name;
+                }
+            }
+        }),
+        2 => with_runtime(|runtime| {
+            if runtime.editor_shortcut_dirty {
+                runtime.editor_status =
+                    "Save the shortcut or close the editor to discard it".into();
+                return;
+            }
+            runtime.editor_filter = first.to_owned();
+            runtime.editor_shortcut_id = None;
+            runtime.editor_keys_storage.clear();
+            runtime.pending_editor_delete = None;
+        }),
+        3 => save_editor_profile(first, second),
+        4 => delete_editor_profile(),
+        5 => with_runtime(|runtime| {
+            if runtime.editor_profile_dirty || runtime.editor_shortcut_dirty {
+                runtime.editor_status = "Save changes or close the editor to discard them".into();
+                return;
+            }
+            runtime.editor_profile_id = None;
+            runtime.editor_new_profile = true;
+            runtime.editor_shortcut_id = None;
+            runtime.editor_profile_draft = Some((String::new(), String::new()));
+            runtime.editor_description_draft = None;
+            runtime.editor_profile_dirty = false;
+            runtime.editor_shortcut_dirty = false;
+            runtime.editor_keys_storage.clear();
+            runtime.editor_filter.clear();
+            runtime.pending_editor_delete = None;
+            runtime.editor_status = "New profile".into();
+        }),
+        6 => save_editor_shortcut(second),
+        7 => with_runtime(|runtime| {
+            if runtime.editor_shortcut_dirty {
+                runtime.editor_status =
+                    "Save the shortcut or close the editor to discard it".into();
+                return;
+            }
+            runtime.editor_shortcut_id = None;
+            runtime.editor_keys_storage.clear();
+            runtime.editor_description_draft = Some(String::new());
+            runtime.editor_shortcut_dirty = false;
+            runtime.pending_editor_delete = None;
+            runtime.editor_status = "New shortcut — press keys to record".into();
+        }),
+        8 => delete_editor_shortcut(),
+        9 => restore_editor_shortcut_keys(),
+        10 => with_runtime(|runtime| {
+            runtime.key_capture = Some(ShortcutCapture::default());
+            runtime.editor_status = "Press a key combination; Esc cancels".into();
+        }),
+        15 => handle_catalog_editor_key(first, second == "down"),
+        11 => close_catalog_editor(),
+        12 => with_runtime(|runtime| {
+            let current = runtime
+                .editor_profile_draft
+                .as_ref()
+                .cloned()
+                .or_else(|| {
+                    runtime
+                        .editor_profile_id
+                        .and_then(|id| runtime.history.catalog_profile_by_id(id).ok().flatten())
+                        .map(|profile| (profile.app_name, profile.name))
+                })
+                .unwrap_or_default();
+            runtime.editor_profile_draft = Some((first.to_owned(), current.1));
+            runtime.editor_profile_dirty = true;
+        }),
+        13 => with_runtime(|runtime| {
+            let current = runtime
+                .editor_profile_draft
+                .as_ref()
+                .cloned()
+                .or_else(|| {
+                    runtime
+                        .editor_profile_id
+                        .and_then(|id| runtime.history.catalog_profile_by_id(id).ok().flatten())
+                        .map(|profile| (profile.app_name, profile.name))
+                })
+                .unwrap_or_default();
+            runtime.editor_profile_draft = Some((current.0, first.to_owned()));
+            runtime.editor_profile_dirty = true;
+        }),
+        14 => with_runtime(|runtime| {
+            runtime.editor_description_draft = Some(first.to_owned());
+            runtime.editor_shortcut_dirty = true;
+        }),
+        _ => {}
+    }
+    if !matches!(action, 11..=15) {
+        refresh_catalog_editor();
+    }
+    if action == 10 {
+        ui::focus_catalog_editor_capture();
+    }
+}
+
+fn save_editor_profile(app_name: &str, display_name: &str) {
+    let app_name = app_name.trim();
+    let display_name = display_name.trim();
+    if app_name.is_empty()
+        || display_name.is_empty()
+        || app_name.contains(['\\', '/'])
+        || app_name.chars().any(char::is_control)
+        || display_name.chars().any(char::is_control)
+    {
+        with_runtime(|runtime| {
+            runtime.editor_status = "Enter a valid executable and display name".into()
+        });
+        return;
+    }
+    let result = with_runtime(|runtime| {
+        if let Some(id) = runtime.editor_profile_id {
+            runtime
+                .history
+                .update_catalog_profile(id, app_name, display_name)
+                .map(|updated| updated.then_some(id))
+        } else {
+            runtime
+                .history
+                .create_catalog_profile(app_name, display_name)
+                .map(Some)
+        }
+    });
+    match result {
+        Ok(Some(id)) => with_runtime(|runtime| {
+            runtime.editor_profile_id = Some(id);
+            runtime.editor_new_profile = false;
+            runtime.editor_profile_draft = None;
+            runtime.editor_profile_dirty = false;
+            runtime.editor_status = "Profile saved".into();
+            runtime.pending_editor_delete = None;
+        }),
+        Ok(None) => {
+            with_runtime(|runtime| runtime.editor_status = "Profile no longer exists".into())
+        }
+        Err(_) => with_runtime(|runtime| {
+            runtime.editor_status = "Could not save profile; executable may already exist".into()
+        }),
+    }
+}
+
+fn save_editor_shortcut(description: &str) {
+    let description = description.trim();
+    if description.is_empty() || description.chars().any(char::is_control) {
+        with_runtime(|runtime| runtime.editor_status = "Enter a shortcut description".into());
+        return;
+    }
+    let result = with_runtime(|runtime| {
+        let Some(profile_id) = runtime.editor_profile_id else {
+            runtime.editor_status = "Save a profile before adding shortcuts".into();
+            return Ok(None);
+        };
+        if runtime.editor_keys_storage.is_empty()
+            || shortcuts::catalog_key_events(&runtime.editor_keys_storage).is_err()
+        {
+            runtime.editor_status = "Record a supported key combination first".into();
+            return Ok(None);
+        }
+        if let Some(shortcut_id) = runtime.editor_shortcut_id {
+            runtime
+                .history
+                .update_catalog_shortcut(
+                    profile_id,
+                    shortcut_id,
+                    &runtime.editor_keys_storage,
+                    description,
+                )
+                .map(|updated| updated.then_some(shortcut_id))
+        } else {
+            runtime
+                .history
+                .create_catalog_shortcut(profile_id, &runtime.editor_keys_storage, description)
+                .map(Some)
+        }
+    });
+    match result {
+        Ok(Some(id)) => with_runtime(|runtime| {
+            runtime.editor_shortcut_id = Some(id);
+            runtime.editor_description_draft = None;
+            runtime.editor_shortcut_dirty = false;
+            runtime.editor_status = "Shortcut saved".into();
+            runtime.pending_editor_delete = None;
+        }),
+        Ok(None) => {}
+        Err(_) => with_runtime(|runtime| runtime.editor_status = "Could not save shortcut".into()),
+    }
+}
+
+fn delete_editor_profile() {
+    let result: rusqlite::Result<bool> = with_runtime(|runtime| {
+        let Some(id) = runtime.editor_profile_id else {
+            runtime.editor_status = "Select a custom profile to delete".into();
+            return Ok(false);
+        };
+        if runtime.pending_editor_delete != Some((id, None)) {
+            runtime.pending_editor_delete = Some((id, None));
+            runtime.editor_status = "Press Delete profile again to confirm".into();
+            return Ok(false);
+        }
+        runtime.pending_editor_delete = None;
+        let removed = runtime.history.remove_catalog_profile(id)?;
+        if removed {
+            runtime.editor_profile_id = None;
+            runtime.editor_new_profile = false;
+            runtime.editor_shortcut_id = None;
+            runtime.editor_keys_storage.clear();
+            runtime.editor_profile_draft = None;
+            runtime.editor_description_draft = None;
+            runtime.editor_profile_dirty = false;
+            runtime.editor_shortcut_dirty = false;
+            runtime.editor_status = "Profile deleted".into();
+        } else {
+            runtime.editor_status = "Default profiles cannot be deleted".into();
+        }
+        Ok(removed)
+    });
+    if result.is_err() {
+        with_runtime(|runtime| runtime.editor_status = "Could not delete profile".into());
+    }
+}
+
+fn delete_editor_shortcut() {
+    let result: rusqlite::Result<bool> = with_runtime(|runtime| {
+        let (Some(profile_id), Some(shortcut_id)) =
+            (runtime.editor_profile_id, runtime.editor_shortcut_id)
+        else {
+            runtime.editor_status = "Select a custom shortcut to delete".into();
+            return Ok(false);
+        };
+        if runtime.pending_editor_delete != Some((profile_id, Some(shortcut_id))) {
+            runtime.pending_editor_delete = Some((profile_id, Some(shortcut_id)));
+            runtime.editor_status = "Press Delete shortcut again to confirm".into();
+            return Ok(false);
+        }
+        runtime.pending_editor_delete = None;
+        let removed = runtime
+            .history
+            .remove_catalog_shortcut(profile_id, shortcut_id)?;
+        if removed {
+            runtime.editor_shortcut_id = None;
+            runtime.editor_keys_storage.clear();
+            runtime.editor_description_draft = None;
+            runtime.editor_shortcut_dirty = false;
+            runtime.editor_status = "Shortcut deleted".into();
+        } else {
+            runtime.editor_status = "Default shortcuts cannot be deleted".into();
+        }
+        Ok(removed)
+    });
+    if result.is_err() {
+        with_runtime(|runtime| runtime.editor_status = "Could not delete shortcut".into());
+    }
+}
+
+fn restore_editor_shortcut_keys() {
+    let result: rusqlite::Result<Option<bool>> = with_runtime(|runtime| {
+        let (Some(profile_id), Some(shortcut_id)) =
+            (runtime.editor_profile_id, runtime.editor_shortcut_id)
+        else {
+            runtime.editor_status = "Select a shortcut first".into();
+            return Ok(None);
+        };
+        let restored = runtime
+            .history
+            .restore_catalog_default_keys(profile_id, shortcut_id)?;
+        if restored.is_some() {
+            runtime.editor_status = "Default keys restored".into();
+        }
+        Ok(restored)
+    });
+    match result {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            with_runtime(|runtime| runtime.editor_status = "No default keys available".into())
+        }
+        Err(_) => {
+            with_runtime(|runtime| runtime.editor_status = "Could not restore default keys".into())
+        }
+    }
+}
+
+fn editor_matching_shortcuts(profile: &CatalogProfile, query: &str) -> Vec<usize> {
+    let query = query.to_lowercase();
+    profile
+        .shortcuts
+        .iter()
+        .enumerate()
+        .filter_map(|(index, shortcut)| {
+            catalog_label(shortcut)
+                .to_lowercase()
+                .contains(&query)
+                .then_some(index)
+        })
+        .collect()
+}
+
+fn editor_display_keys(keys_storage: &str) -> String {
+    serde_json::from_str::<Vec<String>>(keys_storage)
+        .map(|keys| keys.join("+"))
+        .unwrap_or_default()
+}
+
+fn refresh_catalog_editor() {
+    let state = with_runtime(|runtime| {
+        let profiles = runtime.history.catalog_profiles()?;
+        if runtime.editor_profile_id.is_none() && !runtime.editor_new_profile {
+            runtime.editor_profile_id = profiles.first().map(|profile| profile.id);
+        }
+        let profile_index = runtime
+            .editor_profile_id
+            .and_then(|id| profiles.iter().position(|profile| profile.id == id))
+            .unwrap_or(0);
+        let profile = if runtime.editor_new_profile {
+            None
+        } else {
+            profiles.get(profile_index)
+        };
+        let (
+            app_name,
+            display_name,
+            profile_deletable,
+            shortcuts,
+            shortcut_index,
+            description,
+            keys,
+            shortcut_selected,
+            shortcut_deletable,
+        ) = if let Some(profile) = profile {
+            let profile_draft = runtime
+                .editor_profile_draft
+                .get_or_insert_with(|| (profile.app_name.clone(), profile.name.clone()));
+            let indices = editor_matching_shortcuts(profile, &runtime.editor_filter);
+            runtime.editor_shortcut_indices = indices.clone();
+            let shortcut_index = runtime
+                .editor_shortcut_id
+                .and_then(|id| {
+                    indices
+                        .iter()
+                        .position(|index| profile.shortcuts[*index].id == id)
+                })
+                .unwrap_or(0);
+            let selected = runtime
+                .editor_shortcut_id
+                .and_then(|id| profile.shortcuts.iter().find(|shortcut| shortcut.id == id));
+            if runtime.editor_shortcut_id.is_none() && !runtime.editor_keys_storage.is_empty() {
+                // Keep the just-recorded keys while a new shortcut is being created.
+            } else if let Some(shortcut) = selected {
+                runtime.editor_keys_storage = shortcut.keys_storage.clone();
+            }
+            let description = runtime
+                .editor_description_draft
+                .clone()
+                .or_else(|| selected.map(|shortcut| shortcut.description.clone()))
+                .unwrap_or_default();
+            (
+                profile_draft.0.clone(),
+                profile_draft.1.clone(),
+                profile.user_defined,
+                indices
+                    .iter()
+                    .map(|index| catalog_label(&profile.shortcuts[*index]))
+                    .collect(),
+                shortcut_index,
+                description,
+                editor_display_keys(&runtime.editor_keys_storage),
+                selected.is_some(),
+                selected.is_some_and(|shortcut| shortcut.user_defined),
+            )
+        } else {
+            runtime.editor_shortcut_indices.clear();
+            runtime.editor_shortcut_id = None;
+            if !runtime.editor_new_profile {
+                runtime.editor_keys_storage.clear();
+                runtime.editor_description_draft = None;
+            }
+            (
+                String::new(),
+                String::new(),
+                false,
+                Vec::new(),
+                0,
+                String::new(),
+                String::new(),
+                false,
+                false,
+            )
+        };
+        Ok::<_, rusqlite::Error>((
+            profiles
+                .iter()
+                .map(|profile| format!("{} ({})", profile.name, profile.app_name))
+                .collect::<Vec<_>>(),
+            if runtime.editor_new_profile {
+                -1
+            } else {
+                profile_index as i32
+            },
+            shortcuts,
+            shortcut_index,
+            runtime.editor_filter.clone(),
+            app_name,
+            display_name,
+            description,
+            keys,
+            profile_deletable,
+            shortcut_selected,
+            shortcut_deletable,
+            runtime.key_capture.is_some(),
+            runtime.editor_status.clone(),
+        ))
+    });
+    match state {
+        Ok((
+            profiles,
+            profile_index,
+            shortcuts,
+            shortcut_index,
+            filter,
+            app_name,
+            display_name,
+            description,
+            keys,
+            profile_deletable,
+            shortcut_selected,
+            shortcut_deletable,
+            capture_active,
+            status,
+        )) => {
+            ui::set_catalog_editor(ui::CatalogEditorView {
+                profiles,
+                current_profile: profile_index,
+                shortcuts,
+                current_shortcut: if shortcut_selected {
+                    shortcut_index as i32
+                } else {
+                    -1
+                },
+                filter,
+                app_name,
+                display_name,
+                description,
+                keys,
+                profile_deletable,
+                shortcut_selected,
+                shortcut_deletable,
+                capture_active,
+                status,
+            });
+        }
+        Err(_) => eprintln!("[catalog] could not load catalog editor data"),
+    }
+}
+
+fn handle_catalog_editor_key(key: &str, down: bool) {
+    with_runtime(|runtime| {
+        let Some(mut capture) = runtime.key_capture.take() else {
+            return;
+        };
+        match update_shortcut_capture(&mut capture, key, down) {
+            ShortcutCaptureUpdate::Cancel => {
+                runtime.editor_status = "Key capture cancelled".into();
+            }
+            ShortcutCaptureUpdate::Unsupported => {
+                runtime.editor_status = "Unsupported key; press Esc to cancel".into();
+                runtime.key_capture = Some(capture);
+            }
+            ShortcutCaptureUpdate::Complete(tokens) => {
+                if let Ok(json) = serde_json::to_string(&tokens) {
+                    runtime.editor_keys_storage = json;
+                    runtime.editor_shortcut_dirty = true;
+                    runtime.editor_status = "Key combination recorded".into();
+                }
+            }
+            ShortcutCaptureUpdate::Continue => {
+                runtime.editor_status = if capture.tokens.is_empty() {
+                    "Listening for keys…".into()
+                } else {
+                    format!("Recording: {}", capture.tokens.join("+"))
+                };
+                runtime.key_capture = Some(capture);
+            }
+        }
+        ui::set_catalog_editor_capture(
+            &editor_display_keys(&runtime.editor_keys_storage),
+            &runtime.editor_status,
+            runtime.key_capture.is_some(),
+        );
+    });
+}
+
+fn update_shortcut_capture(
+    capture: &mut ShortcutCapture,
+    key: &str,
+    down: bool,
+) -> ShortcutCaptureUpdate {
+    let Some(key) = normalize_capture_token(key) else {
+        return ShortcutCaptureUpdate::Unsupported;
+    };
+    if down {
+        if key == "Escape" && capture.tokens.is_empty() {
+            return ShortcutCaptureUpdate::Cancel;
+        }
+        if !capture.held_keys.insert(key.clone()) {
+            return ShortcutCaptureUpdate::Continue;
+        }
+        if !capture.tokens.contains(&key) {
+            capture.tokens.push(key.clone());
+        }
+        capture.has_primary |= !is_modifier_token(&key);
+        return ShortcutCaptureUpdate::Continue;
+    }
+
+    if capture.held_keys.remove(&key) && capture.held_keys.is_empty() && capture.has_primary {
+        ShortcutCaptureUpdate::Complete(capture.tokens.clone())
+    } else {
+        ShortcutCaptureUpdate::Continue
+    }
+}
+
+fn normalize_capture_token(token: &str) -> Option<String> {
+    let token = match token {
+        "Control" => "Ctrl",
+        "Return" => "Enter",
+        "Esc" => "Escape",
+        "Del" => "Delete",
+        "Windows" | "Meta" => "Win",
+        _ => token,
+    };
+    if is_modifier_token(token)
+        || matches!(
+            token,
+            "Backspace"
+                | "Tab"
+                | "Enter"
+                | "Escape"
+                | "Space"
+                | "Delete"
+                | "Insert"
+                | "Home"
+                | "End"
+                | "PageUp"
+                | "PageDown"
+                | "Left"
+                | "Up"
+                | "Right"
+                | "Down"
+                | "NumpadAdd"
+                | "NumpadSubtract"
+                | "NumpadDivide"
+        )
+        || matches!(
+            token.strip_prefix('F').and_then(|n| n.parse::<u8>().ok()),
+            Some(1..=24)
+        )
+    {
+        return Some(token.to_owned());
+    }
+    let mut chars = token.chars();
+    let first = chars.next()?;
+    if chars.next().is_none() {
+        return Some(if first.is_ascii_alphabetic() {
+            first.to_ascii_uppercase().to_string()
+        } else {
+            first.to_string()
+        });
+    }
+    None
+}
+
+fn is_modifier_token(token: &str) -> bool {
+    matches!(token, "Ctrl" | "Shift" | "Alt" | "Win")
 }
 
 fn pause_monitor() {
@@ -682,6 +1404,9 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         let up = message == WM_KEYUP || message == WM_SYSKEYUP;
         if down || up {
             let vk = key.vkCode;
+            if with_runtime(|runtime| runtime.catalog_editor_visible) {
+                return CallNextHookEx(None, code, wparam, lparam);
+            }
             if vk == VK_F11.0 as u32 {
                 let (swallow, toggle) = with_runtime(|runtime| {
                     hotkey_edge(&mut runtime.capture_toggle, down, ctrl_shift_down())
@@ -2330,15 +3055,69 @@ mod tests {
     }
 
     #[test]
+    fn editor_key_capture_normalizes_slint_key_names_and_symbols() {
+        assert_eq!(normalize_capture_token("Control").as_deref(), Some("Ctrl"));
+        assert_eq!(normalize_capture_token("Return").as_deref(), Some("Enter"));
+        assert_eq!(normalize_capture_token("F12").as_deref(), Some("F12"));
+        assert_eq!(normalize_capture_token("k").as_deref(), Some("K"));
+        assert_eq!(normalize_capture_token("?").as_deref(), Some("?"));
+        assert_eq!(normalize_capture_token("MouseWheel"), None);
+    }
+
+    #[test]
+    fn editor_key_capture_records_modifiers_and_cancels_only_unmodified_escape() {
+        let mut capture = ShortcutCapture::default();
+        assert_eq!(
+            update_shortcut_capture(&mut capture, "Ctrl", true),
+            ShortcutCaptureUpdate::Continue
+        );
+        assert_eq!(
+            update_shortcut_capture(&mut capture, "Shift", true),
+            ShortcutCaptureUpdate::Continue
+        );
+        assert_eq!(
+            update_shortcut_capture(&mut capture, "K", true),
+            ShortcutCaptureUpdate::Continue
+        );
+        assert_eq!(
+            update_shortcut_capture(&mut capture, "K", false),
+            ShortcutCaptureUpdate::Continue
+        );
+        assert_eq!(
+            update_shortcut_capture(&mut capture, "Shift", false),
+            ShortcutCaptureUpdate::Continue
+        );
+        assert_eq!(
+            update_shortcut_capture(&mut capture, "Ctrl", false),
+            ShortcutCaptureUpdate::Complete(vec!["Ctrl".into(), "Shift".into(), "K".into()])
+        );
+
+        assert_eq!(
+            update_shortcut_capture(&mut ShortcutCapture::default(), "Escape", true),
+            ShortcutCaptureUpdate::Cancel
+        );
+
+        let mut modified_escape = ShortcutCapture::default();
+        update_shortcut_capture(&mut modified_escape, "Ctrl", true);
+        assert_eq!(
+            update_shortcut_capture(&mut modified_escape, "Escape", true),
+            ShortcutCaptureUpdate::Continue
+        );
+    }
+
+    #[test]
     fn chrome_catalog_labels_and_search_use_persisted_shortcuts() {
         let profile = CatalogProfile {
             id: 1,
+            app_name: "chrome.exe".into(),
             name: "Google Chrome".into(),
+            user_defined: false,
             shortcuts: vec![CatalogShortcut {
                 id: 1,
                 keys_storage: r#"["Ctrl","T"]"#.into(),
                 description: "Open a new tab".into(),
                 starred: false,
+                user_defined: false,
             }],
         };
         assert_eq!(catalog_labels(&profile), ["Ctrl+T — Open a new tab"]);
@@ -2353,19 +3132,23 @@ mod tests {
     fn favorite_reordering_keeps_the_same_catalog_shortcut_selected() {
         let profile = CatalogProfile {
             id: 1,
+            app_name: "chrome.exe".into(),
             name: "Google Chrome".into(),
+            user_defined: false,
             shortcuts: vec![
                 CatalogShortcut {
                     id: 22,
                     keys_storage: r#"["Ctrl","N"]"#.into(),
                     description: "New window".into(),
                     starred: true,
+                    user_defined: false,
                 },
                 CatalogShortcut {
                     id: 11,
                     keys_storage: r#"["Ctrl","T"]"#.into(),
                     description: "New tab".into(),
                     starred: false,
+                    user_defined: false,
                 },
             ],
         };

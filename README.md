@@ -39,6 +39,15 @@ clipboard for a manual paste.
 Press **Ctrl+Space** or **Arrow Up** from the first result to focus the search
 bar.
 
+Choose **Modifica catalogo** from the tray menu to edit application profiles
+and shortcuts. A profile is matched by a unique executable file name (for
+example, `myapp.exe`). Select a profile or shortcut, edit its fields, and use
+**Press keys…** to record a combination. Press Esc to cancel key recording.
+Catalog profiles and their default shortcuts can be edited; default profiles
+and shortcuts cannot be deleted. Deleting a custom profile or shortcut requires
+confirming the delete action a second time. The shortcut reminder pauses while
+the editor is open and resumes on close if it was active before.
+
 The Java catalog is seeded automatically in ShortcutBuddy's database from the
 pinned Java project defaults (17 applications and 526 shortcuts). Personal
 Java database changes are not imported.
