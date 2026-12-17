@@ -9,7 +9,10 @@ use std::{
     time::Instant,
 };
 use windows::Win32::Foundation::{
-    GetLastError, HWND, LPARAM, LRESULT, POINT, SetLastError, WIN32_ERROR, WPARAM,
+    CloseHandle, GetLastError, HWND, LPARAM, LRESULT, POINT, SetLastError, WIN32_ERROR, WPARAM,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -19,12 +22,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GetCursorPos,
-    GetForegroundWindow, GetWindowLongPtrW, HC_ACTION, HHOOK, HWND_TOPMOST, IsWindow,
-    KBDLLHOOKSTRUCT, OBJID_WINDOW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
-    UnhookWindowsHookEx, WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-    WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HC_ACTION, HHOOK,
+    HWND_TOPMOST, IsWindow, KBDLLHOOKSTRUCT, OBJID_WINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos,
+    SetWindowsHookExW, ShowWindow, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WS_EX_APPWINDOW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 const PREVIEW_DELAY_MS: u32 = 300;
@@ -34,7 +37,7 @@ struct Runtime {
     started: Instant,
     timer_active: bool,
     overlay_hwnd: isize,
-    pending_delivery: Option<(WindowId, usize)>,
+    pending_delivery: Option<(WindowId, shortcuts::ProfileId, usize)>,
 }
 
 static RUNTIME: OnceLock<Mutex<Runtime>> = OnceLock::new();
@@ -218,7 +221,12 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                             return false;
                         }
                         let delta = if vk == VK_UP.0 as u32 { -1 } else { 1 };
-                        if let Some(index) = runtime.session.navigate(delta, ui::ENTRY_COUNT) {
+                        let item_count = runtime
+                            .session
+                            .profile()
+                            .map(|profile| shortcuts::profile(profile).shortcuts.len())
+                            .unwrap_or(0);
+                        if let Some(index) = runtime.session.navigate(delta, item_count) {
                             ui::set_current(index);
                             eprintln!("[input] selected catalog entry {index}");
                         }
@@ -369,6 +377,10 @@ unsafe extern "system" fn win_event(
 }
 
 fn timer_fired() {
+    let destination = with_runtime(|runtime| runtime.session.destination());
+    let profile = destination
+        .map(|destination| profile_for_window(HWND(destination.0 as *mut _)))
+        .unwrap_or(shortcuts::ProfileId::Generic);
     let (action, hwnd) = with_runtime(|runtime| {
         runtime.timer_active = false;
         let foreground = unsafe { GetForegroundWindow() };
@@ -381,6 +393,7 @@ fn timer_fired() {
                 runtime.started.elapsed(),
                 window_id(foreground),
                 target_exists,
+                profile,
             ),
             runtime.overlay_hwnd,
         )
@@ -410,9 +423,17 @@ fn stop_preview_timer() {
 fn dispatch(action: Option<Action>, hwnd: isize) {
     let Some(action) = action else { return };
     match action {
-        Action::Show(destination) => {
+        Action::Show {
+            destination,
+            profile,
+        } => {
+            let selected_profile = shortcuts::profile(profile);
+            ui::set_entries(selected_profile);
             ui::set_current(0);
-            ui::set_status("release Ctrl to cancel · arrows to browse");
+            ui::set_status(&format!(
+                "{} · release Ctrl to cancel · arrows to browse",
+                selected_profile.name
+            ));
             show_overlay(hwnd);
             eprintln!(
                 "[session] preview ready; destination HWND={:#x}",
@@ -425,10 +446,13 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
         }
         Action::Confirm {
             destination,
+            profile,
             selected,
         } => {
             hide_overlay(hwnd);
-            with_runtime(|runtime| runtime.pending_delivery = Some((destination, selected)));
+            with_runtime(|runtime| {
+                runtime.pending_delivery = Some((destination, profile, selected))
+            });
             attempt_delivery();
         }
     }
@@ -436,7 +460,7 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
 
 fn attempt_delivery() {
     let delivery = with_runtime(|runtime| runtime.pending_delivery);
-    let Some((destination, selected)) = delivery else {
+    let Some((destination, profile, selected)) = delivery else {
         return;
     };
     let control_down = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0 };
@@ -464,11 +488,11 @@ fn attempt_delivery() {
     }
 
     with_runtime(|runtime| runtime.pending_delivery = None);
-    let events = shortcuts::SHORTCUTS[selected].events();
+    let events = shortcuts::profile(profile).shortcuts[selected].events();
     match send_shortcut(&events) {
         Ok(()) => eprintln!(
             "[delivery] sent {:?} to foreground HWND={:#x}",
-            ui::selected_entry(selected),
+            ui::selected_entry(profile, selected),
             destination.0
         ),
         Err(error) => eprintln!("[delivery] failed: {error}"),
@@ -476,7 +500,11 @@ fn attempt_delivery() {
 }
 
 fn send_shortcut(events: &[KeyEvent]) -> Result<(), String> {
-    let inputs: Vec<_> = events.iter().copied().map(keyboard_input).collect();
+    let inputs: Vec<_> = events
+        .iter()
+        .copied()
+        .map(keyboard_input)
+        .collect::<Result<_, _>>()?;
     let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) } as usize;
     if sent == inputs.len() {
         return Ok(());
@@ -484,7 +512,11 @@ fn send_shortcut(events: &[KeyEvent]) -> Result<(), String> {
 
     let releases = shortcuts::release_unbalanced(events, sent);
     if !releases.is_empty() {
-        let cleanup: Vec<_> = releases.iter().copied().map(keyboard_input).collect();
+        let cleanup: Vec<_> = releases
+            .iter()
+            .copied()
+            .map(keyboard_input)
+            .collect::<Result<_, _>>()?;
         let released = unsafe { SendInput(&cleanup, std::mem::size_of::<INPUT>() as i32) } as usize;
         if released != cleanup.len() {
             return Err(format!(
@@ -497,19 +529,9 @@ fn send_shortcut(events: &[KeyEvent]) -> Result<(), String> {
     Err(format!("SendInput accepted {sent}/{} events", inputs.len()))
 }
 
-fn keyboard_input(event: KeyEvent) -> INPUT {
-    let vk = match event.key {
-        ShortcutKey::Control => 0x11,
-        ShortcutKey::Shift => 0x10,
-        ShortcutKey::Alt => 0x12,
-        ShortcutKey::Windows => 0x5B,
-        ShortcutKey::C => 0x43,
-        ShortcutKey::Escape => 0x1B,
-        ShortcutKey::V => 0x56,
-        ShortcutKey::T => 0x54,
-        ShortcutKey::F11 => 0x7A,
-    };
-    INPUT {
+fn keyboard_input(event: KeyEvent) -> Result<INPUT, String> {
+    let vk = virtual_key(event.key)?;
+    Ok(INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
@@ -524,7 +546,50 @@ fn keyboard_input(event: KeyEvent) -> INPUT {
                 dwExtraInfo: 0,
             },
         },
+    })
+}
+
+fn virtual_key(key: ShortcutKey) -> Result<u16, String> {
+    let vk = match key {
+        ShortcutKey::Control => 0x11,
+        ShortcutKey::Shift => 0x10,
+        ShortcutKey::Letter(letter @ b'A'..=b'Z') => u16::from(letter),
+        ShortcutKey::Function(number @ 1..=12) => 0x70 + u16::from(number - 1),
+        key => return Err(format!("unsupported key in catalog: {key:?}")),
+    };
+    Ok(vk)
+}
+
+fn profile_for_window(hwnd: HWND) -> shortcuts::ProfileId {
+    let mut process_id = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut process_id));
     }
+    if process_id == 0 {
+        return shortcuts::ProfileId::Generic;
+    }
+    let Ok(process) =
+        (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) })
+    else {
+        return shortcuts::ProfileId::Generic;
+    };
+
+    let mut image_path = vec![0u16; 32_768];
+    let mut length = image_path.len() as u32;
+    let result = unsafe {
+        QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_FORMAT(0),
+            windows::core::PWSTR(image_path.as_mut_ptr()),
+            &mut length,
+        )
+    };
+    let _ = unsafe { CloseHandle(process) };
+    if result.is_err() {
+        return shortcuts::ProfileId::Generic;
+    }
+    let image_path = String::from_utf16_lossy(&image_path[..length as usize]);
+    shortcuts::profile_for_executable(Some(&image_path)).id
 }
 
 fn show_overlay(hwnd: isize) {
@@ -564,4 +629,19 @@ fn with_runtime<T>(f: impl FnOnce(&mut Runtime) -> T) -> T {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     f(&mut runtime)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn virtual_key_translation_matches_profile_keys() {
+        assert_eq!(virtual_key(ShortcutKey::Control), Ok(0x11));
+        assert_eq!(virtual_key(ShortcutKey::Shift), Ok(0x10));
+        assert_eq!(virtual_key(ShortcutKey::Letter(b'F')), Ok(0x46));
+        assert_eq!(virtual_key(ShortcutKey::Function(5)), Ok(0x74));
+        assert!(virtual_key(ShortcutKey::Letter(b'f')).is_err());
+        assert!(virtual_key(ShortcutKey::Function(0)).is_err());
+    }
 }

@@ -3,8 +3,6 @@ use std::{cell::RefCell, rc::Rc};
 use raw_window_handle::HasWindowHandle;
 use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
 
-pub(crate) const ENTRY_COUNT: usize = crate::shortcuts::SHORTCUTS.len();
-
 thread_local! {
     static OVERLAY: RefCell<Option<slint::Weak<ShortcutOverlay>>> =
         const { RefCell::new(None) };
@@ -62,12 +60,10 @@ pub(crate) struct Overlay(ShortcutOverlay);
 impl Overlay {
     pub(crate) fn new() -> Result<Self, slint::PlatformError> {
         let component = ShortcutOverlay::new()?;
-        component.set_entries(ModelRc::from(Rc::new(VecModel::from(
-            crate::shortcuts::SHORTCUTS
-                .iter()
-                .map(|shortcut| shortcut.label.into())
-                .collect::<Vec<_>>(),
-        ))));
+        set_entries_on(
+            &component,
+            crate::shortcuts::profile(crate::shortcuts::ProfileId::Generic),
+        );
         component.set_current(0);
         component.set_status("waiting for Ctrl…".into());
         OVERLAY.with(|overlay| *overlay.borrow_mut() = Some(component.as_weak()));
@@ -105,6 +101,24 @@ pub(crate) fn set_current(index: usize) {
     });
 }
 
+pub(crate) fn set_entries(profile: &crate::shortcuts::Profile) {
+    OVERLAY.with(|overlay| {
+        if let Some(component) = overlay.borrow().as_ref().and_then(slint::Weak::upgrade) {
+            set_entries_on(&component, profile);
+        }
+    });
+}
+
+fn set_entries_on(component: &ShortcutOverlay, profile: &crate::shortcuts::Profile) {
+    component.set_entries(ModelRc::from(Rc::new(VecModel::from(
+        profile
+            .shortcuts
+            .iter()
+            .map(|shortcut| shortcut.label.into())
+            .collect::<Vec<_>>(),
+    ))));
+}
+
 pub(crate) fn set_status(status: &str) {
     OVERLAY.with(|overlay| {
         if let Some(component) = overlay.borrow().as_ref().and_then(slint::Weak::upgrade) {
@@ -131,6 +145,7 @@ pub(crate) fn scale_factor() -> Option<f32> {
     })
 }
 
-pub(crate) fn selected_entry(index: usize) -> &'static str {
-    crate::shortcuts::SHORTCUTS[index.min(ENTRY_COUNT - 1)].label
+pub(crate) fn selected_entry(profile: crate::shortcuts::ProfileId, index: usize) -> &'static str {
+    let shortcuts = crate::shortcuts::profile(profile).shortcuts;
+    shortcuts[index.min(shortcuts.len() - 1)].label
 }
