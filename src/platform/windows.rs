@@ -1,5 +1,5 @@
 use crate::{
-    app::{self, Action, Key, Session, WindowId},
+    app::{self, Action, Key, MonitorState, Session, WindowId},
     shortcuts::{self, Key as ShortcutKey, KeyEvent},
     ui::{self, Overlay},
 };
@@ -9,8 +9,10 @@ use std::{
     time::Instant,
 };
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, HWND, LPARAM, LRESULT, POINT, SetLastError, WIN32_ERROR, WPARAM,
+    CloseHandle, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SetLastError, WIN32_ERROR,
+    WPARAM,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
@@ -20,14 +22,21 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F12, VK_LCONTROL, VK_RCONTROL, VK_RETURN,
     VK_RMENU, VK_SHIFT, VK_UP,
 };
+use windows::Win32::UI::Shell::{
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GetCursorPos,
-    GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HC_ACTION, HHOOK,
-    HWND_TOPMOST, IsWindow, KBDLLHOOKSTRUCT, OBJID_WINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos,
-    SetWindowsHookExW, ShowWindow, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WS_EX_APPWINDOW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+    DestroyWindow, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, EnableMenuItem, GWL_EXSTYLE,
+    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HC_ACTION,
+    HHOOK, HICON, HWND_TOPMOST, IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT, LoadIconW,
+    MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_STRING, OBJID_WINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, TPM_RETURNCMD, TrackPopupMenu,
+    UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_NULL, WM_RBUTTONUP, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 const PREVIEW_DELAY_MS: u32 = 300;
@@ -38,6 +47,7 @@ struct Runtime {
     timer_active: bool,
     overlay_hwnd: isize,
     pending_delivery: Option<(WindowId, shortcuts::ProfileId, usize)>,
+    monitor: MonitorState,
 }
 
 static RUNTIME: OnceLock<Mutex<Runtime>> = OnceLock::new();
@@ -48,13 +58,24 @@ struct Hooks {
     destroyed: HWINEVENTHOOK,
 }
 
+struct Tray {
+    hwnd: HWND,
+    icon: HICON,
+}
+
 thread_local! {
     static PREVIEW_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static BOOT_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static DELIVERY_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
+    static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
     static BOOT_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
 }
+
+const TRAY_CALLBACK: u32 = WM_APP + 1;
+const MENU_PAUSE: usize = 1;
+const MENU_RESUME: usize = 2;
+const MENU_EXIT: usize = 3;
 
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let overlay = Overlay::new()?;
@@ -68,6 +89,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             timer_active: false,
             overlay_hwnd: 0,
             pending_delivery: None,
+            monitor: MonitorState::default(),
         })
     });
 
@@ -83,6 +105,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     BOOT_TIMER.with(|timer| timer.borrow().stop());
     DELIVERY_TIMER.with(|timer| timer.borrow().stop());
     unhook();
+    remove_tray();
     eprintln!("ShortcutBuddy input monitor stopped.");
     if let Some(error) = BOOT_ERROR.with(|error| error.borrow_mut().take()) {
         return Err(error.into());
@@ -91,10 +114,19 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn initialize() {
-    if let Err(error) = initialize_native_and_hooks() {
+    let result = create_tray().and_then(|()| initialize_native_and_hooks());
+    if let Err(error) = result {
+        if let Some(hwnd) = ui::hwnd() {
+            hide_overlay(hwnd);
+        }
+        remove_tray();
         eprintln!("[startup] {error}");
         BOOT_ERROR.with(|slot| *slot.borrow_mut() = Some(error));
         let _ = slint::quit_event_loop();
+    } else {
+        with_runtime(|runtime| {
+            let _ = runtime.monitor.resume();
+        });
     }
 }
 
@@ -169,7 +201,7 @@ fn initialize_native_and_hooks() -> Result<(), String> {
             destroyed,
         });
     });
-    eprintln!("ShortcutBuddy input monitor ready; Ctrl+Shift+F12 exits.");
+    eprintln!("ShortcutBuddy input monitor ready; Ctrl+Shift+F12 pauses it.");
     eprintln!("Hold Ctrl for 300 ms; arrows select, Enter selects, Esc cancels.");
     Ok(())
 }
@@ -184,6 +216,207 @@ fn unhook() {
             }
         }
     });
+}
+
+fn create_tray() -> Result<(), String> {
+    if TRAY.with(|tray| tray.borrow().is_some()) {
+        return Ok(());
+    }
+    let class_name: Vec<u16> = "ShortcutBuddyTray\0".encode_utf16().collect();
+    let title: Vec<u16> = "ShortcutBuddy\0".encode_utf16().collect();
+    let instance = unsafe { GetModuleHandleW(None) }.map_err(|error| error.to_string())?;
+    let class = WNDCLASSW {
+        lpfnWndProc: Some(tray_window_proc),
+        hInstance: HINSTANCE(instance.0),
+        lpszClassName: windows::core::PCWSTR(class_name.as_ptr()),
+        ..Default::default()
+    };
+    if unsafe { windows::Win32::UI::WindowsAndMessaging::RegisterClassW(&class) } == 0 {
+        return Err(windows::core::Error::from_thread().to_string());
+    }
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            windows::core::PCWSTR(title.as_ptr()),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            Some(HINSTANCE(instance.0)),
+            None,
+        )
+    }
+    .map_err(|error| error.to_string())?;
+    let icon = match unsafe { LoadIconW(None, IDI_APPLICATION) } {
+        Ok(icon) => icon,
+        Err(error) => {
+            let _ = unsafe { DestroyWindow(hwnd) };
+            return Err(error.to_string());
+        }
+    };
+    let data = tray_data(hwnd, icon, "ShortcutBuddy · active");
+    if !unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool() {
+        let _ = unsafe { DestroyWindow(hwnd) };
+        return Err("Windows could not add the ShortcutBuddy tray icon".into());
+    }
+    TRAY.with(|tray| *tray.borrow_mut() = Some(Tray { hwnd, icon }));
+    Ok(())
+}
+
+fn tray_data(hwnd: HWND, icon: HICON, tip: &str) -> NOTIFYICONDATAW {
+    let mut data = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: 1,
+        uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+        uCallbackMessage: TRAY_CALLBACK,
+        hIcon: icon,
+        ..Default::default()
+    };
+    let encoded = tip.encode_utf16().take(data.szTip.len() - 1);
+    for (slot, unit) in data.szTip.iter_mut().zip(encoded) {
+        *slot = unit;
+    }
+    data
+}
+
+fn update_tray() {
+    let active = with_runtime(|runtime| runtime.monitor == MonitorState::Running);
+    TRAY.with(|tray| {
+        if let Some(tray) = tray.borrow().as_ref() {
+            let tip = if active {
+                "ShortcutBuddy · active"
+            } else {
+                "ShortcutBuddy · paused"
+            };
+            let data = tray_data(tray.hwnd, tray.icon, tip);
+            let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+        }
+    });
+}
+
+fn remove_tray() {
+    TRAY.with(|tray| {
+        if let Some(tray) = tray.borrow_mut().take() {
+            let data = tray_data(tray.hwnd, tray.icon, "");
+            let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
+            let _ = unsafe { DestroyWindow(tray.hwnd) };
+        }
+    });
+}
+
+unsafe extern "system" fn tray_window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message == TRAY_CALLBACK && lparam.0 as u32 == WM_RBUTTONUP {
+        show_tray_menu(hwnd);
+        return LRESULT(0);
+    }
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+fn show_tray_menu(hwnd: HWND) {
+    let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
+        return;
+    };
+    let active = with_runtime(|runtime| runtime.monitor == MonitorState::Running);
+    let pause: Vec<u16> = "Pausa\0".encode_utf16().collect();
+    let resume: Vec<u16> = "Riprendi\0".encode_utf16().collect();
+    let exit: Vec<u16> = "Esci\0".encode_utf16().collect();
+    unsafe {
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            MENU_PAUSE,
+            windows::core::PCWSTR(pause.as_ptr()),
+        );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            MENU_RESUME,
+            windows::core::PCWSTR(resume.as_ptr()),
+        );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            MENU_EXIT,
+            windows::core::PCWSTR(exit.as_ptr()),
+        );
+        let disabled = if active { MENU_RESUME } else { MENU_PAUSE };
+        let _ = EnableMenuItem(menu, disabled as u32, MF_BYCOMMAND | MF_GRAYED);
+        let enabled = if active { MENU_PAUSE } else { MENU_RESUME };
+        let _ = EnableMenuItem(menu, enabled as u32, MF_BYCOMMAND | MF_ENABLED);
+    }
+    let mut point = POINT::default();
+    if unsafe { GetCursorPos(&mut point) }.is_ok() {
+        let _ = unsafe { SetForegroundWindow(hwnd) };
+        let selected =
+            unsafe { TrackPopupMenu(menu, TPM_RETURNCMD, point.x, point.y, None, hwnd, None) };
+        let _ = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(hwnd),
+                WM_NULL,
+                WPARAM(0),
+                LPARAM(0),
+            )
+        };
+        match selected.0 as usize {
+            MENU_PAUSE => pause_monitor(),
+            MENU_RESUME => resume_monitor(),
+            MENU_EXIT => exit_application(),
+            _ => {}
+        }
+    }
+    let _ = unsafe { DestroyMenu(menu) };
+}
+
+fn pause_monitor() {
+    let (active, hwnd) = with_runtime(|runtime| {
+        let active = runtime.monitor.pause();
+        if active {
+            runtime.pending_delivery = None;
+            let _ = runtime.session.cancel();
+        }
+        (active, runtime.overlay_hwnd)
+    });
+    if !active {
+        return;
+    }
+    PREVIEW_TIMER.with(|timer| timer.borrow().stop());
+    DELIVERY_TIMER.with(|timer| timer.borrow().stop());
+    with_runtime(|runtime| runtime.timer_active = false);
+    unhook();
+    hide_overlay(hwnd);
+    update_tray();
+}
+
+fn resume_monitor() {
+    if with_runtime(|runtime| runtime.monitor != MonitorState::Paused) {
+        return;
+    }
+    match initialize_native_and_hooks() {
+        Ok(()) => {
+            with_runtime(|runtime| {
+                let _ = runtime.monitor.resume();
+            });
+            update_tray();
+        }
+        Err(error) => eprintln!("[resume] monitor remains paused: {error}"),
+    }
+}
+
+fn exit_application() {
+    pause_monitor();
+    with_runtime(|runtime| runtime.monitor.exit());
+    remove_tray();
+    let _ = slint::quit_event_loop();
 }
 
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -210,7 +443,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                 && GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0
                 && GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000 != 0
             {
-                let _ = slint::quit_event_loop();
+                let _ = slint::invoke_from_event_loop(pause_monitor);
                 return CallNextHookEx(None, code, wparam, lparam);
             }
 

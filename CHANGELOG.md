@@ -11,3 +11,5 @@
   only while the original window remains foreground.
 - Show static Chrome and Notepad shortcut profiles based on the foreground
   executable, with a generic profile for unsupported or unrecognized apps.
+- Add a Windows tray menu to pause, resume, or exit the input monitor.
+  Ctrl+Shift+F12 pauses the monitor without closing the app.
