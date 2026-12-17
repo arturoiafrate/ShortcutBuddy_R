@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add opt-in Windows clipboard text history with persistent enable/disable,
+  temporary pause, SQLite storage, deduplication, search, automatic paste and
+  deletion.
+- Reserve Ctrl+Shift+V globally to open clipboard history and Ctrl+Shift+F11
+  to toggle capture; the tray also provides history and capture controls.
+- Limit clipboard history to 1 MiB per entry, 500 entries and 10 MiB total.
 - Add a Windows global-input monitor with a 300 ms Ctrl hold threshold,
   foreground-window capture, and cancellation on focus changes.
 - Add a Windows Slint overlay with arrow-key navigation, Enter selection, and

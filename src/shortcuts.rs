@@ -64,6 +64,11 @@ const CTRL_S: &[Key] = &[Key::Control, Key::Letter(b'S')];
 const F5: &[Key] = &[Key::Function(5)];
 const F11: &[Key] = &[Key::Function(11)];
 
+const PASTE_SHORTCUT: Shortcut = Shortcut {
+    label: "Ctrl+V — Paste",
+    keys: CTRL_V,
+};
+
 const GENERIC_SHORTCUTS: &[Shortcut] = &[
     Shortcut {
         label: "Ctrl+C — Copy",
@@ -73,10 +78,7 @@ const GENERIC_SHORTCUTS: &[Shortcut] = &[
         label: "Ctrl+X — Cut",
         keys: CTRL_X,
     },
-    Shortcut {
-        label: "Ctrl+V — Paste",
-        keys: CTRL_V,
-    },
+    PASTE_SHORTCUT,
     Shortcut {
         label: "Ctrl+Z — Undo",
         keys: CTRL_Z,
@@ -159,6 +161,10 @@ pub(crate) fn profile(id: ProfileId) -> &'static Profile {
         .iter()
         .find(|profile| profile.id == id)
         .unwrap_or(&PROFILES[0])
+}
+
+pub(crate) fn paste_events() -> Vec<KeyEvent> {
+    PASTE_SHORTCUT.events()
 }
 
 pub(crate) fn profile_for_executable(executable: Option<&str>) -> &'static Profile {
@@ -269,6 +275,10 @@ mod tests {
                     pressed: false
                 }
             ]
+        );
+        assert_eq!(
+            paste_events(),
+            profile(ProfileId::Generic).shortcuts[2].events()
         );
     }
 

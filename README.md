@@ -2,7 +2,8 @@
 
 ShortcutBuddy_R is a Windows-first Rust rewrite of [ShortcutBuddy](https://github.com/arturoiafrate/shortcutbuddy). Its goal is to show keyboard shortcuts for the active application and recall recent clipboard text without leaving the keyboard.
 
-**Status:** M1 complete (F1–F6 implemented); M2 is next. The Windows executable
+**Status:** M1 and M2 complete.
+The Windows executable
 shows a Slint overlay with shortcuts for Chrome or Notepad, detected from the
 foreground process. Other apps use a generic shortcut list. Hold Ctrl for
 300 ms, use the arrow keys to select, press Enter to send, or Esc to cancel.
@@ -11,10 +12,26 @@ shortcut only if the original window is still in the foreground. Releasing Ctrl
 without using an arrow key closes the overlay.
 
 Press Space in the visible overlay to search the current app profile; release
-Ctrl and type to filter its shortcuts. Ctrl+Shift+F12 pauses the monitor without
-closing the app. Use the tray menu to resume, pause, or exit. US keyboard-layout
-and mixed-DPI verification remain deferred until before adopting Slint for the
-editors. M2 — clipboard alpha — has not started.
+Ctrl and type to filter its shortcuts. Ctrl+Shift+F12 pauses the shortcut
+reminder monitor without closing the app. Clipboard controls remain independent.
+Use the tray menu to resume, pause, or exit. US keyboard-layout and mixed-DPI
+verification remain deferred until before adopting Slint for the editors.
+
+Clipboard capture is off on first launch. Press **Ctrl+Shift+F11** or use the
+tray menu to enable or disable it; that choice persists across restarts. The
+tray menu can also pause and resume capture temporarily. ShortcutBuddy stores
+text history locally in `%LOCALAPPDATA%\ShortcutBuddy\history.sqlite`, with
+limits of 1 MiB per entry, 500 entries and 10 MiB total. The database is local
+and unencrypted. ShortcutBuddy captures text only.
+
+Open history from the tray or with **Ctrl+Shift+V**. This global shortcut is
+reserved by ShortcutBuddy instead of being passed through as “paste as plain
+text.” In the history window, type to search, use the arrows to select, Enter
+to paste into the app that opened the history, Delete to remove an entry, and
+Esc to close. If ShortcutBuddy cannot safely restore that app's focus, the text
+stays in the clipboard for a manual paste.
+Press **Ctrl+Space** or **Arrow Up** from the first result to focus the search
+bar.
 
 ## Build on Windows
 
@@ -24,8 +41,8 @@ Install [stable Rust](https://rustup.rs/) with the MSVC toolchain and the Visual
 cargo run --locked
 ```
 
-The input monitor starts active. Ctrl itself is not swallowed, and clipboard
-contents are not inspected.
+The shortcut monitor starts active. Ctrl itself is not swallowed. Clipboard
+contents are not read while capture is disabled or paused.
 
 For the same checks as CI, see [Development checks in AGENTS.md](AGENTS.md#development-checks).
 

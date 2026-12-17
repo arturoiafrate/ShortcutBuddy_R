@@ -3,24 +3,35 @@ use crate::{
     shortcuts::{self, Key as ShortcutKey, KeyEvent},
     ui::{self, Overlay},
 };
+use crate::{clipboard, storage::History};
 use std::{
     cell::RefCell,
+    path::PathBuf,
     sync::{Mutex, OnceLock},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SetLastError, WIN32_ERROR,
-    WPARAM,
+    CloseHandle, GetLastError, GlobalFree, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SetLastError,
+    WIN32_ERROR, WPARAM,
+};
+use windows::Win32::System::DataExchange::{
+    AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
+    GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    RemoveClipboardFormatListener, SetClipboardData,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
-    KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, ToUnicodeEx, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DOWN,
-    VK_ESCAPE, VK_F12, VK_LCONTROL, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_SHIFT, VK_SPACE, VK_UP,
+    KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, ToUnicodeEx, VIRTUAL_KEY, VK_BACK, VK_CONTROL,
+    VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F11, VK_F12, VK_LCONTROL, VK_RCONTROL, VK_RETURN, VK_RMENU,
+    VK_SHIFT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
@@ -41,6 +52,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const PREVIEW_DELAY_MS: u32 = 300;
 const TO_UNICODE_NO_STATE_CHANGE: u32 = 4;
+const HISTORY_VISIBLE_ROWS: usize = 6;
+const CF_UNICODETEXT: u32 = 13;
 
 struct Runtime {
     session: Session,
@@ -49,8 +62,28 @@ struct Runtime {
     overlay_hwnd: isize,
     pending_delivery: Option<(WindowId, shortcuts::ProfileId, usize)>,
     monitor: MonitorState,
+    history: History,
+    capture_enabled: bool,
+    capture_paused: bool,
+    capture_toggle: HotkeyState,
+    history_hotkey: HotkeyState,
+    own_clipboard_sequence: Option<u32>,
+    history_visible: bool,
+    history_key_up_to_swallow: Option<u32>,
+    history_search_focused: bool,
+    history_entries: Vec<crate::storage::Entry>,
+    history_query: String,
+    history_selected: usize,
+    history_destination: Option<WindowId>,
+    pending_history_paste: Option<(WindowId, Instant)>,
     search_query: String,
     visible_indices: Vec<usize>,
+}
+
+#[derive(Default)]
+struct HotkeyState {
+    key_down: bool,
+    triggered: bool,
 }
 
 static RUNTIME: OnceLock<Mutex<Runtime>> = OnceLock::new();
@@ -70,6 +103,7 @@ thread_local! {
     static PREVIEW_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static BOOT_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static DELIVERY_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
+    static HISTORY_PASTE_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
     static BOOT_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -79,9 +113,20 @@ const TRAY_CALLBACK: u32 = WM_APP + 1;
 const MENU_PAUSE: usize = 1;
 const MENU_RESUME: usize = 2;
 const MENU_EXIT: usize = 3;
+const MENU_HISTORY: usize = 4;
+const MENU_TOGGLE_CAPTURE: usize = 5;
+const MENU_CAPTURE_PAUSE: usize = 6;
+const MENU_CAPTURE_RESUME: usize = 7;
 
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let database_path = history_database_path()?;
+    let history = History::open(database_path)
+        .map_err(|_| "could not open ShortcutBuddy clipboard history database")?;
+    let capture_enabled = history
+        .capture_enabled()
+        .map_err(|_| "could not read ShortcutBuddy clipboard capture setting")?;
     let overlay = Overlay::new()?;
+    ui::init_history()?;
     overlay
         .show_to_create_hwnd()
         .map_err(|error| format!("showing Slint window failed: {error:?}"))?;
@@ -93,6 +138,20 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             overlay_hwnd: 0,
             pending_delivery: None,
             monitor: MonitorState::default(),
+            history,
+            capture_enabled,
+            capture_paused: false,
+            capture_toggle: HotkeyState::default(),
+            history_hotkey: HotkeyState::default(),
+            own_clipboard_sequence: None,
+            history_visible: false,
+            history_key_up_to_swallow: None,
+            history_search_focused: false,
+            history_entries: Vec::new(),
+            history_query: String::new(),
+            history_selected: 0,
+            history_destination: None,
+            pending_history_paste: None,
             search_query: String::new(),
             visible_indices: Vec::new(),
         })
@@ -109,6 +168,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     PREVIEW_TIMER.with(|timer| timer.borrow().stop());
     BOOT_TIMER.with(|timer| timer.borrow().stop());
     DELIVERY_TIMER.with(|timer| timer.borrow().stop());
+    HISTORY_PASTE_TIMER.with(|timer| timer.borrow().stop());
     unhook();
     remove_tray();
     eprintln!("ShortcutBuddy input monitor stopped.");
@@ -116,6 +176,15 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err(error.into());
     }
     event_loop.map_err(Into::into)
+}
+
+fn history_database_path() -> Result<PathBuf, String> {
+    let local_app_data = std::env::var_os("LOCALAPPDATA")
+        .ok_or("Windows local app-data directory is unavailable")?;
+    let directory = PathBuf::from(local_app_data).join("ShortcutBuddy");
+    std::fs::create_dir_all(&directory)
+        .map_err(|_| "could not create ShortcutBuddy data directory")?;
+    Ok(directory.join("history.sqlite"))
 }
 
 fn initialize() {
@@ -132,6 +201,7 @@ fn initialize() {
         with_runtime(|runtime| {
             let _ = runtime.monitor.resume();
         });
+        update_tray();
     }
 }
 
@@ -256,6 +326,10 @@ fn create_tray() -> Result<(), String> {
         )
     }
     .map_err(|error| error.to_string())?;
+    if unsafe { AddClipboardFormatListener(hwnd) }.is_err() {
+        let _ = unsafe { DestroyWindow(hwnd) };
+        return Err("Windows could not monitor clipboard updates".into());
+    }
     let icon = match unsafe { LoadIconW(None, IDI_APPLICATION) } {
         Ok(icon) => icon,
         Err(error) => {
@@ -265,6 +339,7 @@ fn create_tray() -> Result<(), String> {
     };
     let data = tray_data(hwnd, icon, "ShortcutBuddy · active");
     if !unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool() {
+        let _ = unsafe { RemoveClipboardFormatListener(hwnd) };
         let _ = unsafe { DestroyWindow(hwnd) };
         return Err("Windows could not add the ShortcutBuddy tray icon".into());
     }
@@ -290,15 +365,28 @@ fn tray_data(hwnd: HWND, icon: HICON, tip: &str) -> NOTIFYICONDATAW {
 }
 
 fn update_tray() {
-    let active = with_runtime(|runtime| runtime.monitor == MonitorState::Running);
+    let (active, capture_enabled, capture_paused) = with_runtime(|runtime| {
+        (
+            runtime.monitor == MonitorState::Running,
+            runtime.capture_enabled,
+            runtime.capture_paused,
+        )
+    });
     TRAY.with(|tray| {
         if let Some(tray) = tray.borrow().as_ref() {
-            let tip = if active {
-                "ShortcutBuddy · active"
+            let capture = if !capture_enabled {
+                "capture off"
+            } else if capture_paused {
+                "capture paused"
             } else {
-                "ShortcutBuddy · paused"
+                "capture on"
             };
-            let data = tray_data(tray.hwnd, tray.icon, tip);
+            let tip = if active {
+                format!("ShortcutBuddy · active · {capture}")
+            } else {
+                format!("ShortcutBuddy · paused · {capture}")
+            };
+            let data = tray_data(tray.hwnd, tray.icon, &tip);
             let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
         }
     });
@@ -309,6 +397,7 @@ fn remove_tray() {
         if let Some(tray) = tray.borrow_mut().take() {
             let data = tray_data(tray.hwnd, tray.icon, "");
             let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
+            let _ = unsafe { RemoveClipboardFormatListener(tray.hwnd) };
             let _ = unsafe { DestroyWindow(tray.hwnd) };
         }
     });
@@ -320,6 +409,10 @@ unsafe extern "system" fn tray_window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if message == windows::Win32::UI::WindowsAndMessaging::WM_CLIPBOARDUPDATE {
+        handle_clipboard_update(hwnd);
+        return LRESULT(0);
+    }
     if message == TRAY_CALLBACK && lparam.0 as u32 == WM_RBUTTONUP {
         show_tray_menu(hwnd);
         return LRESULT(0);
@@ -327,15 +420,126 @@ unsafe extern "system" fn tray_window_proc(
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
+fn handle_clipboard_update(owner: HWND) {
+    let sequence = unsafe { GetClipboardSequenceNumber() };
+    let should_read = with_runtime(|runtime| {
+        if runtime.own_clipboard_sequence == Some(sequence) {
+            runtime.own_clipboard_sequence = None;
+            return false;
+        }
+        runtime.own_clipboard_sequence = None;
+        runtime.capture_enabled && !runtime.capture_paused
+    });
+    if !should_read {
+        return;
+    }
+    let Some(text) = read_clipboard_text(owner) else {
+        return;
+    };
+    if !clipboard::should_capture(true, false, &text) {
+        return;
+    }
+    let (saved, history_visible) = with_runtime(|runtime| {
+        if runtime.capture_enabled && !runtime.capture_paused {
+            let saved = runtime.history.save_text(&text);
+            return (saved, runtime.history_visible);
+        }
+        (Ok(false), false)
+    });
+    match saved {
+        Ok(true) if history_visible => update_history_view(),
+        Err(_) => eprintln!("[clipboard] could not save clipboard text"),
+        _ => {}
+    }
+}
+
+fn read_clipboard_text(owner: HWND) -> Option<String> {
+    unsafe {
+        if IsClipboardFormatAvailable(CF_UNICODETEXT).is_err()
+            || OpenClipboard(Some(owner)).is_err()
+        {
+            return None;
+        }
+        let text = (|| {
+            let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
+            let memory = windows::Win32::Foundation::HGLOBAL(handle.0);
+            let size = GlobalSize(memory) / std::mem::size_of::<u16>();
+            let pointer = GlobalLock(memory).cast::<u16>();
+            if pointer.is_null() {
+                return None;
+            }
+            let value = if size == 0 {
+                None
+            } else {
+                let units = std::slice::from_raw_parts(
+                    pointer,
+                    size.min(clipboard::MAX_ENTRY_BYTES.saturating_add(1)),
+                );
+                let end = units.iter().position(|unit| *unit == 0);
+                end.and_then(|end| String::from_utf16(&units[..end]).ok())
+            };
+            let _ = GlobalUnlock(memory);
+            value
+        })();
+        let _ = CloseClipboard();
+        text
+    }
+}
+
 fn show_tray_menu(hwnd: HWND) {
     let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
         return;
     };
-    let active = with_runtime(|runtime| runtime.monitor == MonitorState::Running);
+    let (active, capture_enabled, capture_paused) = with_runtime(|runtime| {
+        (
+            runtime.monitor == MonitorState::Running,
+            runtime.capture_enabled,
+            runtime.capture_paused,
+        )
+    });
+    let history: Vec<u16> = "Apri cronologia · Ctrl+Shift+V\0".encode_utf16().collect();
+    let capture: Vec<u16> = if capture_enabled {
+        "Disabilita cattura · Ctrl+Shift+F11\0"
+            .encode_utf16()
+            .collect()
+    } else {
+        "Abilita cattura · Ctrl+Shift+F11\0"
+            .encode_utf16()
+            .collect()
+    };
+    let capture_pause: Vec<u16> = if capture_paused {
+        "Riprendi acquisizione\0".encode_utf16().collect()
+    } else {
+        "Pausa acquisizione\0".encode_utf16().collect()
+    };
     let pause: Vec<u16> = "Pausa\0".encode_utf16().collect();
     let resume: Vec<u16> = "Riprendi\0".encode_utf16().collect();
     let exit: Vec<u16> = "Esci\0".encode_utf16().collect();
     unsafe {
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            MENU_HISTORY,
+            windows::core::PCWSTR(history.as_ptr()),
+        );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            MENU_TOGGLE_CAPTURE,
+            windows::core::PCWSTR(capture.as_ptr()),
+        );
+        if capture_enabled {
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                if capture_paused {
+                    MENU_CAPTURE_RESUME
+                } else {
+                    MENU_CAPTURE_PAUSE
+                },
+                windows::core::PCWSTR(capture_pause.as_ptr()),
+            );
+        }
         let _ = AppendMenuW(
             menu,
             MF_STRING,
@@ -361,6 +565,7 @@ fn show_tray_menu(hwnd: HWND) {
     }
     let mut point = POINT::default();
     if unsafe { GetCursorPos(&mut point) }.is_ok() {
+        capture_history_destination(window_id(unsafe { GetForegroundWindow() }));
         let _ = unsafe { SetForegroundWindow(hwnd) };
         let selected =
             unsafe { TrackPopupMenu(menu, TPM_RETURNCMD, point.x, point.y, None, hwnd, None) };
@@ -373,6 +578,10 @@ fn show_tray_menu(hwnd: HWND) {
             )
         };
         match selected.0 as usize {
+            MENU_HISTORY => open_history(),
+            MENU_TOGGLE_CAPTURE => toggle_capture(),
+            MENU_CAPTURE_PAUSE => pause_capture(),
+            MENU_CAPTURE_RESUME => resume_capture(),
             MENU_PAUSE => pause_monitor(),
             MENU_RESUME => resume_monitor(),
             MENU_EXIT => exit_application(),
@@ -394,30 +603,22 @@ fn pause_monitor() {
     if !active {
         return;
     }
+    close_history();
     PREVIEW_TIMER.with(|timer| timer.borrow().stop());
     DELIVERY_TIMER.with(|timer| timer.borrow().stop());
     with_runtime(|runtime| runtime.timer_active = false);
-    unhook();
     hide_overlay(hwnd);
     update_tray();
 }
 
 fn resume_monitor() {
-    if with_runtime(|runtime| runtime.monitor != MonitorState::Paused) {
-        return;
-    }
-    match initialize_native_and_hooks() {
-        Ok(()) => {
-            with_runtime(|runtime| {
-                let _ = runtime.monitor.resume();
-            });
-            update_tray();
-        }
-        Err(error) => eprintln!("[resume] monitor remains paused: {error}"),
+    if with_runtime(|runtime| runtime.monitor.resume()) {
+        update_tray();
     }
 }
 
 fn exit_application() {
+    close_history();
     pause_monitor();
     with_runtime(|runtime| runtime.monitor.exit());
     remove_tray();
@@ -443,12 +644,54 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         let up = message == WM_KEYUP || message == WM_SYSKEYUP;
         if down || up {
             let vk = key.vkCode;
+            if vk == VK_F11.0 as u32 {
+                let (swallow, toggle) = with_runtime(|runtime| {
+                    hotkey_edge(&mut runtime.capture_toggle, down, ctrl_shift_down())
+                });
+                if toggle {
+                    let _ = slint::invoke_from_event_loop(toggle_capture);
+                }
+                if swallow {
+                    return LRESULT(1);
+                }
+            }
+            if vk == 0x56 {
+                let (swallow, open) = with_runtime(|runtime| {
+                    hotkey_edge(&mut runtime.history_hotkey, down, ctrl_shift_down())
+                });
+                if open {
+                    capture_history_destination(window_id(GetForegroundWindow()));
+                    let _ = slint::invoke_from_event_loop(open_history);
+                }
+                if swallow {
+                    return LRESULT(1);
+                }
+            }
             if down
                 && vk == VK_F12.0 as u32
                 && GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0
                 && GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000 != 0
             {
                 let _ = slint::invoke_from_event_loop(pause_monitor);
+                return CallNextHookEx(None, code, wparam, lparam);
+            }
+
+            if up
+                && with_runtime(|runtime| {
+                    if runtime.history_key_up_to_swallow == Some(vk) {
+                        runtime.history_key_up_to_swallow = None;
+                        true
+                    } else {
+                        false
+                    }
+                })
+            {
+                return LRESULT(1);
+            }
+            if handle_history_key(vk, key.scanCode, down) {
+                return LRESULT(1);
+            }
+            if with_runtime(|runtime| runtime.monitor != MonitorState::Running) {
                 return CallNextHookEx(None, code, wparam, lparam);
             }
 
@@ -566,6 +809,415 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             // only after Space explicitly activates search.
         }
         CallNextHookEx(None, code, wparam, lparam)
+    }
+}
+
+fn toggle_capture() {
+    let result = with_runtime(|runtime| {
+        let enabled = !runtime.capture_enabled;
+        runtime.history.set_capture_enabled(enabled)?;
+        runtime.capture_enabled = enabled;
+        runtime.capture_paused = false;
+        Ok::<_, rusqlite::Error>(enabled)
+    });
+    match result {
+        Ok(enabled) => eprintln!(
+            "[clipboard] capture {}",
+            if enabled { "enabled" } else { "disabled" }
+        ),
+        Err(_) => eprintln!("[clipboard] could not update capture setting"),
+    }
+    update_tray();
+}
+
+fn pause_capture() {
+    let changed = with_runtime(|runtime| {
+        if runtime.capture_enabled && !runtime.capture_paused {
+            runtime.capture_paused = true;
+            true
+        } else {
+            false
+        }
+    });
+    if changed {
+        update_tray();
+    }
+}
+
+fn resume_capture() {
+    let changed = with_runtime(|runtime| {
+        if runtime.capture_enabled && runtime.capture_paused {
+            runtime.capture_paused = false;
+            true
+        } else {
+            false
+        }
+    });
+    if changed {
+        update_tray();
+    }
+}
+
+fn open_history() {
+    capture_history_destination(window_id(unsafe { GetForegroundWindow() }));
+    let loaded = with_runtime(|runtime| runtime.history.entries());
+    let entries = match loaded {
+        Ok(entries) => entries,
+        Err(_) => {
+            eprintln!("[clipboard] could not load history");
+            return;
+        }
+    };
+    let (action, overlay_hwnd) = with_runtime(|runtime| {
+        runtime.history_entries = entries;
+        runtime.history_query.clear();
+        runtime.history_selected = 0;
+        runtime.history_search_focused = false;
+        runtime.history_visible = true;
+        (runtime.session.cancel(), runtime.overlay_hwnd)
+    });
+    dispatch(action, overlay_hwnd);
+    update_history_view();
+    if !ui::show_history() {
+        with_runtime(|runtime| runtime.history_visible = false);
+        eprintln!("[clipboard] could not open history window");
+    }
+}
+
+fn close_history() {
+    let was_visible = with_runtime(|runtime| {
+        let visible = runtime.history_visible;
+        runtime.history_visible = false;
+        runtime.history_destination = None;
+        visible
+    });
+    if was_visible {
+        ui::hide_history();
+    }
+}
+
+fn capture_history_destination(foreground: Option<WindowId>) {
+    let history_hwnd = ui::history_hwnd();
+    let overlay_hwnd = ui::hwnd();
+    let tray_hwnd = TRAY.with(|tray| tray.borrow().as_ref().map(|tray| tray.hwnd.0 as isize));
+    let foreground = foreground.filter(|window| {
+        ![history_hwnd, overlay_hwnd, tray_hwnd]
+            .into_iter()
+            .flatten()
+            .any(|hwnd| hwnd == window.0)
+    });
+    with_runtime(|runtime| {
+        if runtime.history_destination.is_none() {
+            runtime.history_destination = runtime.session.destination().or(foreground);
+        }
+    });
+}
+
+fn update_history_view() {
+    let (query, selected, search_focused, rows) = with_runtime(|runtime| {
+        let filtered = runtime
+            .history_entries
+            .iter()
+            .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
+            .collect::<Vec<_>>();
+        let selected = runtime
+            .history_selected
+            .min(filtered.len().saturating_sub(1));
+        runtime.history_selected = selected;
+        let (range, selected) = history_window(filtered.len(), selected);
+        let rows = filtered
+            .get(range)
+            .unwrap_or_default()
+            .iter()
+            .map(|entry| history_preview(&entry.text))
+            .collect::<Vec<_>>();
+        (
+            runtime.history_query.clone(),
+            selected,
+            runtime.history_search_focused,
+            rows,
+        )
+    });
+    ui::set_history(&rows, &query, selected, search_focused);
+}
+
+fn history_window(length: usize, selected: usize) -> (std::ops::Range<usize>, usize) {
+    let selected = selected.min(length.saturating_sub(1));
+    let start = selected
+        .saturating_sub(HISTORY_VISIBLE_ROWS / 2)
+        .min(length.saturating_sub(HISTORY_VISIBLE_ROWS));
+    let end = (start + HISTORY_VISIBLE_ROWS).min(length);
+    (start..end, selected - start)
+}
+
+fn navigate_history(
+    selected: &mut usize,
+    search_focused: &mut bool,
+    result_count: usize,
+    down: bool,
+) {
+    if result_count == 0 {
+        return;
+    }
+    if down {
+        if *search_focused {
+            *search_focused = false;
+            *selected = 0;
+        } else {
+            *selected = (*selected + 1).min(result_count - 1);
+        }
+    } else if !*search_focused {
+        if *selected == 0 {
+            *search_focused = true;
+        } else {
+            *selected -= 1;
+        }
+    }
+}
+
+fn history_preview(text: &str) -> String {
+    let mut characters = text.chars();
+    let preview = characters
+        .by_ref()
+        .take(100)
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect::<String>();
+    if characters.next().is_some() {
+        format!("{preview}…")
+    } else {
+        preview
+    }
+}
+
+fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
+    if !with_runtime(|runtime| runtime.history_visible) {
+        return false;
+    }
+    if matches!(
+        vk,
+        0x10 | 0x11 | 0x12 | 0xA0 | 0xA1 | 0xA2 | 0xA3 | 0xA4 | 0xA5
+    ) {
+        return false;
+    }
+    if !down {
+        return true;
+    }
+
+    match vk {
+        value if value == VK_UP.0 as u32 || value == VK_DOWN.0 as u32 => {
+            with_runtime(|runtime| {
+                let count = runtime
+                    .history_entries
+                    .iter()
+                    .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
+                    .count();
+                navigate_history(
+                    &mut runtime.history_selected,
+                    &mut runtime.history_search_focused,
+                    count,
+                    value == VK_DOWN.0 as u32,
+                );
+            });
+            update_history_view();
+        }
+        value if value == VK_RETURN.0 as u32 => {
+            with_runtime(|runtime| runtime.history_key_up_to_swallow = Some(value));
+            restore_history_selection();
+        }
+        value if value == VK_ESCAPE.0 as u32 => {
+            with_runtime(|runtime| runtime.history_key_up_to_swallow = Some(value));
+            close_history();
+        }
+        value if value == VK_DELETE.0 as u32 => delete_history_selection(),
+        value if value == VK_BACK.0 as u32 => {
+            with_runtime(|runtime| {
+                runtime.history_query.pop();
+                runtime.history_selected = 0;
+                runtime.history_search_focused = true;
+            });
+            update_history_view();
+        }
+        value if value == VK_SPACE.0 as u32 => {
+            let control_down =
+                unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0;
+            with_runtime(|runtime| {
+                if control_down {
+                    runtime.history_search_focused = true;
+                } else {
+                    runtime.history_query.push(' ');
+                    runtime.history_search_focused = true;
+                }
+            });
+            update_history_view();
+        }
+        _ => {
+            let control_down =
+                unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0;
+            if !control_down
+                && let Some(text) =
+                    translate_search_key_for_window(unsafe { GetForegroundWindow() }, vk, scan_code)
+            {
+                with_runtime(|runtime| {
+                    runtime.history_query.push_str(&text);
+                    runtime.history_search_focused = true;
+                });
+                update_history_view();
+            }
+        }
+    }
+    true
+}
+
+fn delete_history_selection() {
+    let result: Result<bool, rusqlite::Error> = with_runtime(|runtime| {
+        let Some(id) = runtime
+            .history_entries
+            .iter()
+            .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
+            .nth(runtime.history_selected)
+            .map(|entry| entry.id)
+        else {
+            return Ok(false);
+        };
+        runtime.history.remove(id)?;
+        runtime.history_entries = runtime.history.entries()?;
+        runtime.history_selected = runtime
+            .history_selected
+            .min(runtime.history_entries.len().saturating_sub(1));
+        Ok::<_, rusqlite::Error>(true)
+    });
+    if result.is_err() {
+        eprintln!("[clipboard] could not remove history entry");
+    }
+    update_history_view();
+}
+
+fn restore_history_selection() {
+    let id = with_runtime(|runtime| {
+        runtime
+            .history_entries
+            .iter()
+            .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
+            .nth(runtime.history_selected)
+            .map(|entry| entry.id)
+    });
+    let Some(id) = id else {
+        return;
+    };
+    let entry = match with_runtime(|runtime| runtime.history.get(id)) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => {
+            open_history();
+            return;
+        }
+        Err(_) => {
+            eprintln!("[clipboard] could not load history entry");
+            return;
+        }
+    };
+    let destination = with_runtime(|runtime| runtime.history_destination);
+    if set_clipboard_text(&entry.text).is_err() {
+        eprintln!("[clipboard] could not restore history entry");
+        return;
+    }
+    close_history();
+    if let Some(destination) = destination {
+        let target = HWND(destination.0 as *mut _);
+        if !unsafe { IsWindow(Some(target)).as_bool() } {
+            eprintln!("[clipboard] original window is no longer available; text remains copied");
+            return;
+        }
+        let _ = unsafe { SetForegroundWindow(target) };
+        with_runtime(|runtime| {
+            runtime.pending_history_paste =
+                Some((destination, Instant::now() + Duration::from_secs(1)));
+        });
+        schedule_history_paste();
+    }
+}
+
+fn schedule_history_paste() {
+    HISTORY_PASTE_TIMER.with(|timer| {
+        timer.borrow_mut().start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(25),
+            attempt_history_paste,
+        );
+    });
+}
+
+fn attempt_history_paste() {
+    let pending = with_runtime(|runtime| runtime.pending_history_paste);
+    let Some((destination, deadline)) = pending else {
+        return;
+    };
+    if Instant::now() >= deadline {
+        with_runtime(|runtime| runtime.pending_history_paste = None);
+        eprintln!("[clipboard] automatic paste timed out; text remains copied");
+        return;
+    }
+    if unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0 {
+        schedule_history_paste();
+        return;
+    }
+    if window_id(unsafe { GetForegroundWindow() }) != Some(destination)
+        || !unsafe { IsWindow(Some(HWND(destination.0 as *mut _))).as_bool() }
+    {
+        with_runtime(|runtime| runtime.pending_history_paste = None);
+        eprintln!("[clipboard] focus changed; text remains copied");
+        return;
+    }
+    with_runtime(|runtime| runtime.pending_history_paste = None);
+    if send_shortcut(&shortcuts::paste_events()).is_err() {
+        eprintln!("[clipboard] automatic paste failed; text remains copied");
+    }
+}
+
+fn set_clipboard_text(text: &str) -> Result<(), ()> {
+    let owner = TRAY.with(|tray| tray.borrow().as_ref().map(|tray| tray.hwnd));
+    let Some(owner) = owner else {
+        return Err(());
+    };
+    let wide = text
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    unsafe {
+        let memory =
+            GlobalAlloc(GMEM_MOVEABLE, wide.len() * std::mem::size_of::<u16>()).map_err(|_| ())?;
+        let pointer = GlobalLock(memory).cast::<u16>();
+        if pointer.is_null() {
+            let _ = GlobalFree(Some(memory));
+            return Err(());
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), pointer, wide.len());
+        let _ = GlobalUnlock(memory);
+        if OpenClipboard(Some(owner)).is_err() {
+            let _ = GlobalFree(Some(memory));
+            return Err(());
+        }
+        let result = EmptyClipboard()
+            .and_then(|()| {
+                SetClipboardData(
+                    CF_UNICODETEXT,
+                    Some(windows::Win32::Foundation::HANDLE(memory.0)),
+                )
+            })
+            .map(|_| ());
+        if result.is_err() {
+            let _ = GlobalFree(Some(memory));
+        } else {
+            let sequence = GetClipboardSequenceNumber();
+            with_runtime(|runtime| runtime.own_clipboard_sequence = Some(sequence));
+        }
+        let _ = CloseClipboard();
+        result.map_err(|_| ())
     }
 }
 
@@ -698,7 +1350,11 @@ fn confirm_selection(search_only: bool) -> bool {
 
 fn translate_search_key(vk: u32, scan_code: u32) -> Option<String> {
     let destination = with_runtime(|runtime| runtime.session.destination())?;
-    let thread_id = unsafe { GetWindowThreadProcessId(HWND(destination.0 as *mut _), None) };
+    translate_search_key_for_window(HWND(destination.0 as *mut _), vk, scan_code)
+}
+
+fn translate_search_key_for_window(window: HWND, vk: u32, scan_code: u32) -> Option<String> {
+    let thread_id = unsafe { GetWindowThreadProcessId(window, None) };
     let layout = unsafe { GetKeyboardLayout(thread_id) };
     let mut state = [0u8; 256];
     unsafe { GetKeyboardState(&mut state) }.ok()?;
@@ -755,6 +1411,15 @@ unsafe extern "system" fn win_event(
 ) {
     if event == EVENT_OBJECT_DESTROY && (object != OBJID_WINDOW.0 || child != 0) {
         return;
+    }
+    if event == EVENT_SYSTEM_FOREGROUND {
+        let history_window = ui::history_hwnd();
+        let should_close_history = with_runtime(|runtime| {
+            runtime.history_visible && window_id(hwnd).map(|id| id.0) != history_window
+        });
+        if should_close_history {
+            close_history();
+        }
     }
     let foreground = if event == EVENT_SYSTEM_FOREGROUND {
         window_id(hwnd)
@@ -1042,6 +1707,30 @@ fn with_runtime<T>(f: impl FnOnce(&mut Runtime) -> T) -> T {
     f(&mut runtime)
 }
 
+fn hotkey_edge(state: &mut HotkeyState, down: bool, chord_down: bool) -> (bool, bool) {
+    if down {
+        if !state.key_down {
+            state.key_down = true;
+            state.triggered = chord_down;
+            (state.triggered, state.triggered)
+        } else {
+            (state.triggered, false)
+        }
+    } else {
+        let was_latched = state.triggered;
+        *state = HotkeyState::default();
+        (was_latched, false)
+    }
+}
+
+unsafe fn ctrl_shift_down() -> bool {
+    unsafe {
+        GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0
+            && GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000 != 0
+            && GetAsyncKeyState(0x12) as u16 & 0x8000 == 0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1060,5 +1749,52 @@ mod tests {
     fn filtered_selection_maps_back_to_its_profile_index() {
         assert_eq!(catalog_index(&[0, 3, 4], 1), Some(3));
         assert_eq!(catalog_index(&[0, 3, 4], 3), None);
+    }
+
+    #[test]
+    fn history_window_keeps_selection_visible_at_both_ends() {
+        assert_eq!(history_window(0, 0), (0..0, 0));
+        assert_eq!(history_window(3, 2), (0..3, 2));
+        assert_eq!(history_window(20, 0), (0..6, 0));
+        assert_eq!(history_window(20, 19), (14..20, 5));
+        assert_eq!(history_window(20, 10), (7..13, 3));
+    }
+
+    #[test]
+    fn up_from_first_result_focuses_search_and_down_returns_to_results() {
+        let mut selected = 0;
+        let mut search_focused = false;
+        navigate_history(&mut selected, &mut search_focused, 3, false);
+        assert!(search_focused);
+        assert_eq!(selected, 0);
+
+        navigate_history(&mut selected, &mut search_focused, 3, true);
+        assert!(!search_focused);
+        assert_eq!(selected, 0);
+
+        selected = 2;
+        navigate_history(&mut selected, &mut search_focused, 3, false);
+        assert_eq!(selected, 1);
+        navigate_history(&mut selected, &mut search_focused, 0, true);
+        assert_eq!(selected, 1);
+    }
+
+    #[test]
+    fn history_preview_replaces_controls_and_limits_display_length() {
+        assert_eq!(history_preview("one\ntwo"), "one two");
+        let long = "x".repeat(120);
+        assert_eq!(history_preview(&long), format!("{}…", "x".repeat(100)));
+    }
+
+    #[test]
+    fn hotkey_triggers_once_per_chord_press_and_swallows_matching_release() {
+        let mut state = HotkeyState::default();
+        assert_eq!(hotkey_edge(&mut state, true, true), (true, true));
+        assert_eq!(hotkey_edge(&mut state, true, true), (true, false));
+        assert_eq!(hotkey_edge(&mut state, false, false), (true, false));
+        assert_eq!(hotkey_edge(&mut state, false, false), (false, false));
+        assert_eq!(hotkey_edge(&mut state, true, false), (false, false));
+        assert_eq!(hotkey_edge(&mut state, true, true), (false, false));
+        assert_eq!(hotkey_edge(&mut state, false, false), (false, false));
     }
 }

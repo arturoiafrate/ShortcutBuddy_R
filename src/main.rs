@@ -1,6 +1,10 @@
 mod app;
+#[cfg(any(windows, test))]
+mod clipboard;
 mod platform;
 mod shortcuts;
+#[cfg(any(windows, test))]
+mod storage;
 #[cfg(windows)]
 mod ui;
 
