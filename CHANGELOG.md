@@ -8,6 +8,8 @@
   bounded, keyboard-following scroll area.
 - Toggle catalog favorites with F2 and restore default shortcut keys with an
   F3 prompt that requires Enter confirmation and supports Esc cancellation.
+- Expire clipboard history entries 30 days after their last copy while keeping
+  existing entries through the database upgrade.
 - Add opt-in Windows clipboard text history with persistent enable/disable,
   temporary pause, SQLite storage, deduplication, search, automatic paste and
   deletion.
