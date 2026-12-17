@@ -49,6 +49,7 @@ struct Preview {
     destination: WindowId,
     profile: ProfileId,
     engaged: bool,
+    searching: bool,
     selected: usize,
 }
 
@@ -164,6 +165,7 @@ impl Session {
             destination: pending.destination,
             profile,
             engaged: false,
+            searching: false,
             selected: 0,
         });
         Some(Action::Show {
@@ -200,6 +202,27 @@ impl Session {
             .saturating_add_signed(delta)
             .min(item_count - 1);
         Some(preview.selected)
+    }
+
+    pub(crate) fn start_search(&mut self) -> bool {
+        let Some(preview) = self.preview.as_mut() else {
+            return false;
+        };
+        preview.engaged = true;
+        preview.searching = true;
+        preview.selected = 0;
+        true
+    }
+
+    pub(crate) fn reset_selection(&mut self) {
+        if let Some(preview) = self.preview.as_mut() {
+            preview.engaged = true;
+            preview.selected = 0;
+        }
+    }
+
+    pub(crate) fn is_searching(&self) -> bool {
+        self.preview.is_some_and(|preview| preview.searching)
     }
 
     pub(crate) fn destination(&self) -> Option<WindowId> {
@@ -368,6 +391,34 @@ mod tests {
             })
         );
         assert_eq!(session.confirm(Some(A), true), None);
+    }
+
+    #[test]
+    fn search_pins_the_preview_and_keeps_its_original_destination_and_profile() {
+        let mut session = Session::default();
+        let _ = session.key_down(Key::LeftControl, T0, Some(A));
+        assert_eq!(
+            session.timer(T300, Some(A), true, ProfileId::Chrome),
+            Some(Action::Show {
+                destination: A,
+                profile: ProfileId::Chrome
+            })
+        );
+        assert_eq!(session.navigate(2, 5), Some(2));
+        assert!(session.start_search());
+        assert!(session.is_searching());
+        assert_eq!(session.key_up(Key::LeftControl), None);
+        assert!(session.is_visible());
+        assert_eq!(session.destination(), Some(A));
+        assert_eq!(session.profile(), Some(ProfileId::Chrome));
+        assert_eq!(
+            session.confirm(Some(A), true),
+            Some(Action::Confirm {
+                destination: A,
+                profile: ProfileId::Chrome,
+                selected: 0
+            })
+        );
     }
 
     #[test]

@@ -18,9 +18,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-    VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F12, VK_LCONTROL, VK_RCONTROL, VK_RETURN,
-    VK_RMENU, VK_SHIFT, VK_UP,
+    GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
+    KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, ToUnicodeEx, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DOWN,
+    VK_ESCAPE, VK_F12, VK_LCONTROL, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_SHIFT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
@@ -40,6 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const PREVIEW_DELAY_MS: u32 = 300;
+const TO_UNICODE_NO_STATE_CHANGE: u32 = 4;
 
 struct Runtime {
     session: Session,
@@ -48,6 +49,8 @@ struct Runtime {
     overlay_hwnd: isize,
     pending_delivery: Option<(WindowId, shortcuts::ProfileId, usize)>,
     monitor: MonitorState,
+    search_query: String,
+    visible_indices: Vec<usize>,
 }
 
 static RUNTIME: OnceLock<Mutex<Runtime>> = OnceLock::new();
@@ -90,6 +93,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             overlay_hwnd: 0,
             pending_delivery: None,
             monitor: MonitorState::default(),
+            search_query: String::new(),
+            visible_indices: Vec::new(),
         })
     });
 
@@ -447,6 +452,17 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                 return CallNextHookEx(None, code, wparam, lparam);
             }
 
+            if let Some(swallow) = handle_search_key(vk, key.scanCode, down) {
+                return if swallow {
+                    LRESULT(1)
+                } else {
+                    CallNextHookEx(None, code, wparam, lparam)
+                };
+            }
+            if down && vk == VK_SPACE.0 as u32 && start_search() {
+                return LRESULT(1);
+            }
+
             if down {
                 let handled = if vk == VK_UP.0 as u32 || vk == VK_DOWN.0 as u32 {
                     with_runtime(|runtime| {
@@ -454,11 +470,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                             return false;
                         }
                         let delta = if vk == VK_UP.0 as u32 { -1 } else { 1 };
-                        let item_count = runtime
-                            .session
-                            .profile()
-                            .map(|profile| shortcuts::profile(profile).shortcuts.len())
-                            .unwrap_or(0);
+                        let item_count = runtime.visible_indices.len();
                         if let Some(index) = runtime.session.navigate(delta, item_count) {
                             ui::set_current(index);
                             eprintln!("[input] selected catalog entry {index}");
@@ -466,22 +478,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                         true
                     })
                 } else if vk == VK_RETURN.0 as u32 {
-                    let (action, hwnd) = with_runtime(|runtime| {
-                        if !runtime.session.is_visible() {
-                            return (None, runtime.overlay_hwnd);
-                        }
-                        let target_exists = runtime.session.destination().is_some_and(|target| {
-                            IsWindow(Some(HWND(target.0 as *mut _))).as_bool()
-                        });
-                        (
-                            runtime
-                                .session
-                                .confirm(window_id(GetForegroundWindow()), target_exists),
-                            runtime.overlay_hwnd,
-                        )
-                    });
-                    dispatch(action, hwnd);
-                    action.is_some()
+                    confirm_selection(false)
                 } else if vk == VK_ESCAPE.0 as u32 {
                     let (action, hwnd) = with_runtime(|runtime| {
                         if runtime.session.is_visible() {
@@ -565,11 +562,186 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                     dispatch(action, hwnd);
                 }
             }
-            // Ctrl itself is never swallowed; navigation keys are swallowed only
-            // while a preview is active. Clipboard contents are never inspected.
+            // Ctrl remains available to the app; search keystrokes are captured
+            // only after Space explicitly activates search.
         }
         CallNextHookEx(None, code, wparam, lparam)
     }
+}
+
+fn handle_search_key(vk: u32, scan_code: u32, down: bool) -> Option<bool> {
+    if !with_runtime(|runtime| runtime.session.is_searching()) {
+        return None;
+    }
+
+    if matches!(vk, 0x11 | 0xA2 | 0xA3) {
+        return None;
+    }
+    if !down {
+        return Some(true);
+    }
+
+    match vk {
+        v if v == VK_UP.0 as u32 || v == VK_DOWN.0 as u32 => {
+            with_runtime(|runtime| {
+                let delta = if v == VK_UP.0 as u32 { -1 } else { 1 };
+                if let Some(index) = runtime
+                    .session
+                    .navigate(delta, runtime.visible_indices.len())
+                {
+                    ui::set_current(index);
+                }
+            });
+        }
+        v if v == VK_RETURN.0 as u32 => {
+            let _ = confirm_selection(true);
+        }
+        v if v == VK_ESCAPE.0 as u32 => clear_search_or_cancel(),
+        v if v == VK_BACK.0 as u32 => change_search_query(|query| {
+            query.pop();
+        }),
+        v if v == VK_SPACE.0 as u32 => change_search_query(|query| query.push(' ')),
+        _ => {
+            if let Some(text) = translate_search_key(vk, scan_code) {
+                change_search_query(|query| query.push_str(&text));
+            }
+        }
+    }
+    Some(true)
+}
+
+fn start_search() -> bool {
+    let started = with_runtime(|runtime| {
+        if !runtime.session.start_search() {
+            return None;
+        }
+        runtime.search_query.clear();
+        let profile = runtime.session.profile()?;
+        let indices = shortcuts::matching_indices(profile, "");
+        runtime.visible_indices = indices.clone();
+        Some((profile, indices))
+    });
+    let Some((profile, indices)) = started else {
+        return false;
+    };
+    ui::set_entries(shortcuts::profile(profile), &indices);
+    ui::set_search("", true);
+    ui::set_current(0);
+    ui::set_status(&format!(
+        "{} · search · Enter selects · Esc clears/cancels",
+        shortcuts::profile(profile).name
+    ));
+    true
+}
+
+fn change_search_query(change: impl FnOnce(&mut String)) {
+    let updated = with_runtime(|runtime| {
+        if !runtime.session.is_searching() {
+            return None;
+        }
+        change(&mut runtime.search_query);
+        runtime.session.reset_selection();
+        let profile = runtime.session.profile()?;
+        let query = runtime.search_query.clone();
+        let indices = shortcuts::matching_indices(profile, &query);
+        runtime.visible_indices = indices.clone();
+        Some((profile, query, indices))
+    });
+    if let Some((profile, query, indices)) = updated {
+        ui::set_entries(shortcuts::profile(profile), &indices);
+        ui::set_search(&query, true);
+        ui::set_current(0);
+    }
+}
+
+fn clear_search_or_cancel() {
+    if !with_runtime(|runtime| runtime.search_query.is_empty()) {
+        change_search_query(String::clear);
+        return;
+    }
+    let (action, hwnd) = with_runtime(|runtime| (runtime.session.cancel(), runtime.overlay_hwnd));
+    dispatch(action, hwnd);
+}
+
+fn confirm_selection(search_only: bool) -> bool {
+    let (action, hwnd) = with_runtime(|runtime| {
+        if search_only && runtime.visible_indices.is_empty() {
+            return (None, runtime.overlay_hwnd);
+        }
+        let target_exists = runtime
+            .session
+            .destination()
+            .is_some_and(|target| unsafe { IsWindow(Some(HWND(target.0 as *mut _))).as_bool() });
+        let action = runtime
+            .session
+            .confirm(window_id(unsafe { GetForegroundWindow() }), target_exists)
+            .map(|action| match action {
+                Action::Confirm {
+                    destination,
+                    profile,
+                    selected,
+                } => match catalog_index(&runtime.visible_indices, selected) {
+                    Some(selected) => Action::Confirm {
+                        destination,
+                        profile,
+                        selected,
+                    },
+                    None => Action::Hide,
+                },
+                action => action,
+            });
+        (action, runtime.overlay_hwnd)
+    });
+    dispatch(action, hwnd);
+    action.is_some() || search_only
+}
+
+fn translate_search_key(vk: u32, scan_code: u32) -> Option<String> {
+    let destination = with_runtime(|runtime| runtime.session.destination())?;
+    let thread_id = unsafe { GetWindowThreadProcessId(HWND(destination.0 as *mut _), None) };
+    let layout = unsafe { GetKeyboardLayout(thread_id) };
+    let mut state = [0u8; 256];
+    unsafe { GetKeyboardState(&mut state) }.ok()?;
+    for modifier in [
+        VK_CONTROL.0,
+        VK_SHIFT.0,
+        0x12, // VK_MENU
+        0xA2, // VK_LCONTROL
+        0xA3, // VK_RCONTROL
+        0xA0, // VK_LSHIFT
+        0xA1, // VK_RSHIFT
+        0xA4, // VK_LMENU
+        0xA5, // VK_RMENU
+    ] {
+        if unsafe { GetAsyncKeyState(modifier as i32) } as u16 & 0x8000 != 0 {
+            state[modifier as usize] |= 0x80;
+        } else {
+            state[modifier as usize] &= 0x7f;
+        }
+    }
+    let mut output = [0u16; 8];
+    // Keep dead-key state from leaking into the foreground app after captured input.
+    let count = unsafe {
+        ToUnicodeEx(
+            vk,
+            scan_code,
+            &state,
+            &mut output,
+            TO_UNICODE_NO_STATE_CHANGE,
+            Some(layout),
+        )
+    };
+    (count > 0).then(|| {
+        String::from_utf16_lossy(&output[..(count as usize).min(output.len())])
+            .chars()
+            .filter(|character| !character.is_control())
+            .collect::<String>()
+            .to_lowercase()
+    })
+}
+
+fn catalog_index(visible_indices: &[usize], selected: usize) -> Option<usize> {
+    visible_indices.get(selected).copied()
 }
 
 unsafe extern "system" fn win_event(
@@ -661,10 +833,16 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
             profile,
         } => {
             let selected_profile = shortcuts::profile(profile);
-            ui::set_entries(selected_profile);
+            let indices: Vec<_> = (0..selected_profile.shortcuts.len()).collect();
+            with_runtime(|runtime| {
+                runtime.search_query.clear();
+                runtime.visible_indices = indices.clone();
+            });
+            ui::set_entries(selected_profile, &indices);
+            ui::set_search("", false);
             ui::set_current(0);
             ui::set_status(&format!(
-                "{} · release Ctrl to cancel · arrows to browse",
+                "{} · Space to search · release Ctrl to cancel",
                 selected_profile.name
             ));
             show_overlay(hwnd);
@@ -876,5 +1054,11 @@ mod tests {
         assert_eq!(virtual_key(ShortcutKey::Function(5)), Ok(0x74));
         assert!(virtual_key(ShortcutKey::Letter(b'f')).is_err());
         assert!(virtual_key(ShortcutKey::Function(0)).is_err());
+    }
+
+    #[test]
+    fn filtered_selection_maps_back_to_its_profile_index() {
+        assert_eq!(catalog_index(&[0, 3, 4], 1), Some(3));
+        assert_eq!(catalog_index(&[0, 3, 4], 3), None);
     }
 }

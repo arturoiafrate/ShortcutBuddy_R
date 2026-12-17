@@ -178,6 +178,22 @@ pub(crate) fn profile_for_executable(executable: Option<&str>) -> &'static Profi
         .unwrap_or_else(|| profile(ProfileId::Generic))
 }
 
+pub(crate) fn matching_indices(profile_id: ProfileId, query: &str) -> Vec<usize> {
+    let query = query.to_lowercase();
+    profile(profile_id)
+        .shortcuts
+        .iter()
+        .enumerate()
+        .filter_map(|(index, shortcut)| {
+            shortcut
+                .label
+                .to_lowercase()
+                .contains(&query)
+                .then_some(index)
+        })
+        .collect()
+}
+
 pub(crate) fn release_unbalanced(events: &[KeyEvent], accepted: usize) -> Vec<KeyEvent> {
     let mut pressed = Vec::new();
     for event in events.iter().take(accepted.min(events.len())) {
@@ -253,6 +269,20 @@ mod tests {
                     pressed: false
                 }
             ]
+        );
+    }
+
+    #[test]
+    fn search_is_case_insensitive_scoped_to_profile_and_handles_empty_or_missing_queries() {
+        assert_eq!(matching_indices(ProfileId::Generic, "COPY"), vec![0]);
+        assert_eq!(matching_indices(ProfileId::Chrome, "tab"), vec![0, 1]);
+        assert_eq!(
+            matching_indices(ProfileId::Chrome, "notepad"),
+            Vec::<usize>::new()
+        );
+        assert_eq!(
+            matching_indices(ProfileId::Generic, ""),
+            (0..profile(ProfileId::Generic).shortcuts.len()).collect::<Vec<_>>()
         );
     }
 
