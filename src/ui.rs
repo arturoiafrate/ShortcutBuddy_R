@@ -131,6 +131,10 @@ slint::slint! {
             y: root.overlay-open ? 0px : 4px;
             animate y { duration: 160ms; easing: ease-out; }
             VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: root.height - 32px;
             padding: 20px;
             spacing: 10px;
             HorizontalLayout {
@@ -244,7 +248,7 @@ slint::slint! {
             }
             ScrollView {
                 visible: root.entry-count > 0;
-                height: 100%;
+                vertical-stretch: 1;
                 content-height: ((root.entries.length + 2) / 3) * 102px;
                 content-y: min(0px, 90px - root.scroll-row * 102px);
                 animate content-y { duration: 160ms; easing: ease-out; }
@@ -268,16 +272,31 @@ slint::slint! {
             }
             Text {
                 visible: !root.has-entries;
-                height: 100%;
+                vertical-stretch: 1;
                 text: "No shortcuts found";
                 color: #858da2;
                 vertical-alignment: center;
             }
+            }
+        }
+        Rectangle {
+            x: 0px;
+            y: root.height - 32px;
+            width: 100%;
+            height: 32px;
+            background: #ffffff03;
+            border-width: 1px;
+            border-color: #ffffff0b;
             Text {
+                x: 20px;
+                y: 0px;
+                width: root.width - 40px;
+                height: 100%;
                 text: "← → ↑ ↓ Navigate    ·    Enter Select    ·    Space Search    ·    Esc Close search / cancel";
                 color: #858ca0;
                 font-size: 10px;
-            }
+                font-weight: 600;
+                vertical-alignment: center;
             }
         }
     }

@@ -2317,7 +2317,7 @@ fn grid_neighbor(current: usize, count: usize, favorite_count: usize, key: u32) 
     let row_start = favorite_count + grid_index / 3 * 3;
     let row_end = (row_start + 3).min(count);
     match key {
-        value if value == VK_LEFT.0 as u32 => (current > row_start).then_some(current - 1),
+        value if value == VK_LEFT.0 as u32 => (current > row_start).then(|| current - 1),
         value if value == VK_RIGHT.0 as u32 => (current + 1 < row_end).then_some(current + 1),
         value if value == VK_UP.0 as u32 => {
             if grid_index < 3 {
@@ -3405,6 +3405,7 @@ mod tests {
         assert_eq!(grid_neighbor(4, 14, 5, VK_DOWN.0 as u32), Some(7));
         assert_eq!(grid_neighbor(6, 14, 5, VK_UP.0 as u32), Some(1));
         assert_eq!(grid_neighbor(6, 14, 5, VK_DOWN.0 as u32), Some(9));
+        assert_eq!(grid_neighbor(5, 14, 5, VK_LEFT.0 as u32), None);
         assert_eq!(grid_neighbor(7, 14, 5, VK_RIGHT.0 as u32), None);
         assert_eq!(grid_neighbor(13, 14, 5, VK_DOWN.0 as u32), None);
     }

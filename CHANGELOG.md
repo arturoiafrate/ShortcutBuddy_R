@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Keep the shortcut overlay's keyboard-navigation hints visible in a fixed
+  footer below the shortcut list.
+- Avoid underflow when pressing Left at the first item of a shortcut-grid row.
 - Restyle the clipboard history window to match the prototype, including
   separate scrollable pinned/recent sections, content-type labels, Space-to-open
   search, Escape-to-close search and subtle list transitions.
