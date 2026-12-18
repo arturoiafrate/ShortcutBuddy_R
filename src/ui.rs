@@ -164,6 +164,7 @@ slint::slint! {
             y: 0px;
             width: 100%;
             height: root.height - 32px;
+            alignment: start;
             padding: 20px;
             spacing: 10px;
             HorizontalLayout {
@@ -278,7 +279,12 @@ slint::slint! {
             }
             ScrollView {
                 visible: root.entry-count > 0;
-                vertical-stretch: 1;
+                height: max(0px, min(
+                    (root.favorite-count > 0 ? 4 : 5) * 102px,
+                    root.height - 142px
+                        - (root.favorite-count > 0 ? 120px : 0px)
+                        - (root.searching ? 48px : 0px)
+                ));
                 content-height: ((root.entries.length + 2) / 3) * 102px;
                 content-y: min(0px, 90px - root.scroll-row * 102px);
                 animate content-y { duration: 160ms; easing: ease-out; }
@@ -302,7 +308,7 @@ slint::slint! {
             }
             Text {
                 visible: !root.has-entries;
-                vertical-stretch: 1;
+                vertical-stretch: root.has-entries ? 0 : 1;
                 text: "No shortcuts found";
                 color: #858da2;
                 vertical-alignment: center;

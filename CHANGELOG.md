@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show up to four shortcut rows with favorites or five without, keeping rows
+  top-aligned and scrolling the remaining results.
 - Give shortcut keycaps a subtle raised appearance and harmonize typography,
   translucency and selection transitions across the shortcut and clipboard views.
 - Use the native Acrylic backdrop for clipboard history when Windows supports it.
