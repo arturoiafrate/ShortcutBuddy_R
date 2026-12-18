@@ -249,6 +249,79 @@
     .search input::placeholder { color: var(--faint); }
     .keycap { padding: 2px 6px; border: 1px solid #34394a; border-radius: 5px; color: #8b92a7; font-size: 10px; white-space: nowrap; }
     .shortcut-window .search[hidden] { display: none; }
+    .search[hidden], .list-label[hidden] { display: none; }
+    .snippet-actions { display: flex; gap: 8px; margin: 0 20px 12px; }
+    .snippet-actions button, .snippet-form button {
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      color: var(--muted);
+      background: #ffffff05;
+      cursor: pointer;
+    }
+    .snippet-actions button.active, .snippet-form button {
+      border-color: #9eafff35;
+      color: #dce2ff;
+      background: #778afa18;
+    }
+    .snippet-toolbar { display: flex; align-items: flex-start; gap: 8px; margin: 0 20px 15px; }
+    .snippet-toolbar[hidden] { display: none; }
+    .snippet-toolbar .search { flex: 1; min-width: 0; margin: 0; }
+    .snippet-add {
+      display: flex;
+      height: 39px;
+      align-items: center;
+      gap: 6px;
+      padding: 0 11px;
+      font: inherit;
+      border: 1px solid #9eafff35;
+      border-radius: 9px;
+      color: #dce2ff;
+      background: #778afa18;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .snippet-add span:first-child { font-size: 18px; line-height: 1; }
+    .snippet-dialog {
+      width: min(520px, calc(100% - 28px));
+      max-height: min(90vh, 700px);
+      padding: 22px;
+      overflow: auto;
+      border: 1px solid #ffffff20;
+      border-radius: 16px;
+      color: var(--text);
+      background: #141720;
+      box-shadow: 0 24px 80px #000b;
+    }
+    .snippet-dialog::backdrop { background: #05070bcc; backdrop-filter: blur(5px); }
+    .snippet-dialog h3 { margin: 0 0 4px; font-size: 17px; }
+    .snippet-dialog p { margin: 0 0 16px; color: var(--muted); font-size: 12px; }
+    .snippet-form { display: grid; gap: 10px; }
+    .snippet-form input, .snippet-form textarea {
+      width: 100%;
+      padding: 9px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      outline: 0;
+      color: var(--text);
+      background: #0b0e15;
+      font: inherit;
+      font-size: 12px;
+    }
+    .snippet-form textarea { min-height: 70px; resize: vertical; }
+    .snippet-form input:focus, .snippet-form textarea:focus { border-color: #8296ff88; }
+    .snippet-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+    .snippet-form-actions button[type="button"] { background: transparent; }
+    .snippet-form-actions .delete-confirm { border-color: #f43f5e55; color: #fda4af; background: #f43f5e1a; }
+    .snippet-list[hidden], #clipboard-list[hidden] { display: none; }
+    .snippet-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+    .snippet-tag { padding: 2px 6px; border: 1px solid transparent; border-radius: 5px; font-size: 9px; }
+    .snippet-tag[data-color="0"] { color: #c4b5fd; border-color: #8b5cf633; background: #8b5cf61a; }
+    .snippet-tag[data-color="1"] { color: #7dd3fc; border-color: #0ea5e933; background: #0ea5e91a; }
+    .snippet-tag[data-color="2"] { color: #86efac; border-color: #22c55e33; background: #22c55e1a; }
+    .snippet-tag[data-color="3"] { color: #fda4af; border-color: #f43f5e33; background: #f43f5e1a; }
+    .snippet-tag[data-color="4"] { color: #fcd34d; border-color: #f59e0b33; background: #f59e0b1a; }
+    .snippet-tag[data-color="5"] { color: #fdba74; border-color: #f9731633; background: #f973161a; }
 
     .list-label { padding: 0 21px 8px; color: var(--faint); font-size: 9px; font-weight: 750; letter-spacing: .12em; }
     .items { display: grid; gap: 5px; max-height: 290px; overflow: auto; padding: 0 12px 12px; }
@@ -285,6 +358,20 @@
 
     .item:hover { transform: translateY(-1px); background: #ffffff09; }
     .item.selected { border-color: #94a6ff45; color: var(--text); background: linear-gradient(90deg, #7188fa22, #7188fa0b); }
+    .snippet-row { padding-right: 7px; }
+    .snippet-row .item-copy { min-width: 0; }
+    .snippet-row-actions { display: flex; flex: 0 0 auto; gap: 3px; }
+    .snippet-action {
+      width: 30px;
+      height: 30px;
+      border: 0;
+      border-radius: 7px;
+      color: var(--muted);
+      background: transparent;
+      cursor: pointer;
+    }
+    .snippet-action:hover { color: var(--text); background: #ffffff12; }
+    .snippet-action.delete:hover { color: #fda4af; background: #f43f5e1a; }
     .item-copy { min-width: 0; flex: 1; }
     .item-name { overflow: hidden; font-size: 12px; font-weight: 590; text-overflow: ellipsis; white-space: nowrap; }
     .item-meta { overflow: hidden; margin-top: 2px; color: var(--faint); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
@@ -495,11 +582,41 @@
             <section class="window" aria-label="Anteprima cronologia clipboard">
               <header class="window-head">
                 <div class="window-icon">▣</div>
-                <div class="window-title"><h2>Clipboard</h2><p>Elementi copiati di recente</p></div>
-                <div class="context-pill">Ctrl + Shift + V</div>
+                <div class="window-title"><h2 id="manager-title">Clipboard</h2><p id="manager-subtitle">Elementi copiati di recente</p></div>
+                <div class="context-pill">Ctrl + Shift + V · Tab cambia vista</div>
               </header>
-              <label class="search"><span class="search-icon">⌕</span><input id="clipboard-search" type="search" placeholder="Cerca nella cronologia…" autocomplete="off"><span class="keycap">CTRL F</span></label>
-              <div class="list-label">RECENTI <span id="clip-count">· 5 elementi</span></div>
+              <div class="snippet-actions" role="group" aria-label="Vista manager">
+                <button class="active" type="button" data-manager-mode="clipboard">Clipboard</button>
+                <button type="button" data-manager-mode="snippets">Snippet</button>
+              </div>
+              <label class="search" id="clipboard-search-wrap"><span class="search-icon">⌕</span><input id="clipboard-search" type="search" placeholder="Cerca nella cronologia…" autocomplete="off"><span class="keycap">CTRL F</span></label>
+              <div class="snippet-toolbar" id="snippet-toolbar" hidden>
+                <label class="search" id="snippet-search-wrap"><span class="search-icon">⌕</span><input id="snippet-search" type="search" placeholder="Cerca titolo, testo o tag…" autocomplete="off"><span class="keycap">/</span></label>
+                <button class="snippet-add" id="open-snippet-dialog" type="button"><span aria-hidden="true">+</span><span>Nuovo</span></button>
+              </div>
+              <dialog class="snippet-dialog" id="snippet-dialog" aria-labelledby="snippet-dialog-title">
+                <h3 id="snippet-dialog-title">Nuovo snippet</h3>
+                <p>Aggiungi un testo e, se vuoi, uno o più hashtag.</p>
+                <form class="snippet-form" id="snippet-form">
+                  <input name="title" placeholder="Nome snippet" aria-label="Nome snippet" required>
+                  <textarea name="text" placeholder="Testo da incollare" aria-label="Testo dello snippet" required></textarea>
+                  <input name="tags" placeholder="Tag separati da virgola (es. #lavoro, #email)" aria-label="Tag">
+                  <div class="snippet-form-actions">
+                    <button type="button" id="cancel-snippet">Annulla</button>
+                    <button type="button" id="create-snippet">Aggiungi snippet</button>
+                  </div>
+                </form>
+              </dialog>
+              <dialog class="snippet-dialog" id="delete-dialog" aria-labelledby="delete-dialog-title">
+                <h3 id="delete-dialog-title">Eliminare lo snippet?</h3>
+                <p>Vuoi eliminare <strong id="delete-snippet-name"></strong>? Questa azione non può essere annullata nella demo.</p>
+                <div class="snippet-form-actions">
+                  <button type="button" id="cancel-delete">Annulla</button>
+                  <button class="delete-confirm" type="button" id="confirm-delete">Elimina</button>
+                </div>
+              </dialog>
+              <div class="list-label" id="clipboard-label">RECENTI <span id="clip-count">· 5 elementi</span></div>
+              <div class="list-label" id="snippet-label" hidden>SNIPPET <span id="snippet-count">· 3 elementi</span></div>
               <div class="items" id="clipboard-list">
                 <div class="item" tabindex="0" data-search="pinned appunti progetto shortcutbuddy descrizione breve">
                   <button class="item-action pinned" title="Sblocca elemento" aria-label="Sblocca elemento">★</button><div class="item-copy"><div class="item-name">Appunti progetto ShortcutBuddy</div><div class="item-meta">Fissato · testo</div></div><span class="item-meta">ora</span>
@@ -518,11 +635,23 @@
                 </div>
                 <div class="empty" id="clipboard-empty"><strong>Nessun elemento trovato</strong>Prova con un’altra ricerca.</div>
               </div>
-              <footer class="window-foot"><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span></footer>
+              <div class="items snippet-list" id="snippet-list" hidden aria-label="Snippet">
+                <div class="item selected" tabindex="0" data-search="firma email cordiali saluti firma">
+                  <div class="item-copy"><div class="item-name">Firma email</div><div class="item-meta">Cordiali saluti, Marco</div><div class="snippet-tags"><span class="snippet-tag">email</span><span class="snippet-tag">lavoro</span></div></div>
+                </div>
+                <div class="item" tabindex="0" data-search="indirizzo ufficio via roma milano">
+                  <div class="item-copy"><div class="item-name">Indirizzo ufficio</div><div class="item-meta">Via Roma 12, 20121 Milano</div><div class="snippet-tags"><span class="snippet-tag">indirizzo</span></div></div>
+                </div>
+                <div class="item" tabindex="0" data-search="risposta ricevuto grazie messaggio">
+                  <div class="item-copy"><div class="item-name">Risposta breve</div><div class="item-meta">Ricevuto, grazie!</div><div class="snippet-tags"><span class="snippet-tag">messaggi</span></div></div>
+                </div>
+                <div class="empty" id="snippet-empty"><strong>Nessuno snippet trovato</strong>Prova con un’altra ricerca.</div>
+              </div>
+              <footer class="window-foot" id="manager-footer"><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span></footer>
             </section>
             <div class="toast" id="toast" role="status" aria-live="polite"></div>
           </div>
-          <p class="prototype-note">Interazione demo: cerca, fissa o rimuovi elementi. Invio simula il ripristino senza usare la clipboard reale.</p>
+          <p class="prototype-note">Interazione demo: <b>Tab</b> alterna Clipboard e Snippet. In Snippet puoi cercare titolo, testo o tag, aggiungere voci e simulare l’incolla con Invio; nessun dato viene inviato alla clipboard.</p>
         </section>
       </div>
     </main>
@@ -547,6 +676,29 @@
     }
 
     navItems.forEach(button => button.addEventListener("click", () => setPage(button.dataset.page)));
+
+    let managerMode = "clipboard";
+    function setManagerMode(mode) {
+      managerMode = mode;
+      const snippets = mode === "snippets";
+      document.querySelectorAll("[data-manager-mode]").forEach(button =>
+        button.classList.toggle("active", button.dataset.managerMode === mode));
+      document.querySelector("#manager-title").textContent = snippets ? "Snippet" : "Clipboard";
+      document.querySelector("#manager-subtitle").textContent = snippets ? "Testi pronti da incollare" : "Elementi copiati di recente";
+      document.querySelector("#clipboard-search-wrap").hidden = snippets;
+      document.querySelector("#snippet-toolbar").hidden = !snippets;
+      document.querySelector("#clipboard-label").hidden = snippets;
+      document.querySelector("#snippet-label").hidden = !snippets;
+      document.querySelector("#clipboard-list").hidden = snippets;
+      document.querySelector("#snippet-list").hidden = !snippets;
+      document.querySelector("#manager-footer").innerHTML = snippets
+        ? "<span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>Invio</b> incolla (demo)</span><span><b>Esc</b> chiude ricerca</span>"
+        : "<span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span>";
+      if (snippets) document.querySelector("#snippet-search").focus();
+    }
+
+    document.querySelectorAll("[data-manager-mode]").forEach(button =>
+      button.addEventListener("click", () => setManagerMode(button.dataset.managerMode)));
 
     function setupSearch(inputId, listId, emptyId, counterId) {
       const input = document.getElementById(inputId);
@@ -594,11 +746,114 @@
 
     setupSearch("shortcut-search", "shortcut-list", "shortcut-empty");
     setupSearch("clipboard-search", "clipboard-list", "clipboard-empty", "clip-count");
+    setupSearch("snippet-search", "snippet-list", "snippet-empty", "snippet-count");
+
+    const tagColors = new Map();
+    const tagPaletteSize = 6;
+    let editingSnippet = null;
+    let pendingDelete = null;
+    function colorTag(chip, value) {
+      const tag = value.replace(/^#/, "").toLocaleLowerCase("it");
+      if (!tagColors.has(tag)) tagColors.set(tag, tagColors.size % tagPaletteSize);
+      chip.dataset.color = tagColors.get(tag);
+      chip.textContent = `#${tag}`;
+    }
+    document.querySelectorAll(".snippet-tag").forEach(chip => colorTag(chip, chip.textContent));
+    function addSnippetActions(row) {
+      row.classList.add("snippet-row");
+      const actions = document.createElement("div");
+      actions.className = "snippet-row-actions";
+      actions.innerHTML = '<button class="snippet-action edit" type="button" aria-label="Modifica snippet" title="Modifica">✎</button><button class="snippet-action delete" type="button" aria-label="Elimina snippet" title="Elimina">×</button>';
+      row.append(actions);
+    }
+    document.querySelectorAll("#snippet-list .item").forEach(addSnippetActions);
+    document.querySelector("#open-snippet-dialog").addEventListener("click", () => {
+      editingSnippet = null;
+      document.querySelector("#snippet-dialog-title").textContent = "Nuovo snippet";
+      document.querySelector("#create-snippet").textContent = "Aggiungi snippet";
+      document.querySelector("#snippet-form").reset();
+      document.querySelector("#snippet-dialog").showModal();
+      document.querySelector("#snippet-form").elements.title.focus();
+    });
+    document.querySelector("#cancel-snippet").addEventListener("click", () => {
+      editingSnippet = null;
+      document.querySelector("#snippet-dialog").close();
+    });
+
+    document.querySelector("#snippet-list").addEventListener("click", event => {
+      const action = event.target.closest(".snippet-action");
+      if (!action) return;
+      const row = action.closest(".item");
+      if (action.classList.contains("edit")) {
+        editingSnippet = row;
+        const form = document.querySelector("#snippet-form");
+        form.elements.title.value = row.querySelector(".item-name").textContent;
+        form.elements.text.value = row.querySelector(".item-meta").textContent;
+        form.elements.tags.value = [...row.querySelectorAll(".snippet-tag")]
+          .map(tag => tag.textContent.slice(1)).join(", ");
+        document.querySelector("#snippet-dialog-title").textContent = "Modifica snippet";
+        document.querySelector("#create-snippet").textContent = "Salva modifiche";
+        document.querySelector("#snippet-dialog").showModal();
+        form.elements.title.focus();
+      } else {
+        pendingDelete = row;
+        document.querySelector("#delete-snippet-name").textContent = row.querySelector(".item-name").textContent;
+        document.querySelector("#delete-dialog").showModal();
+      }
+      event.stopPropagation();
+    });
+    document.querySelector("#cancel-delete").addEventListener("click", () => {
+      pendingDelete = null;
+      document.querySelector("#delete-dialog").close();
+    });
+    document.querySelector("#confirm-delete").addEventListener("click", () => {
+      if (pendingDelete) pendingDelete.remove();
+      pendingDelete = null;
+      document.querySelector("#delete-dialog").close();
+      document.querySelector("#snippet-search").dispatchEvent(new Event("input"));
+      showToast("Snippet eliminato");
+    });
+
+    document.querySelector("#create-snippet").addEventListener("click", () => {
+      const form = document.querySelector("#snippet-form");
+      if (!form.reportValidity()) return;
+      const title = form.elements.title.value.trim();
+      const text = form.elements.text.value.trim();
+      const tags = form.elements.tags.value.split(",").map(tag => tag.trim().replace(/^#/, "")).filter(Boolean);
+      if (!title || !text) return;
+      const wasEditing = Boolean(editingSnippet);
+      const row = editingSnippet || document.createElement("div");
+      if (!editingSnippet) {
+        row.className = "item";
+        row.tabIndex = 0;
+        row.innerHTML = '<div class="item-copy"><div class="item-name"></div><div class="item-meta"></div><div class="snippet-tags"></div></div>';
+        addSnippetActions(row);
+        document.querySelector("#snippet-list").prepend(row);
+      }
+      row.querySelector(".item-name").textContent = title;
+      row.querySelector(".item-meta").textContent = text;
+      row.dataset.search = [title, text, ...tags].join(" ").toLocaleLowerCase("it");
+      const tagList = row.querySelector(".snippet-tags");
+      tagList.replaceChildren();
+      tags.forEach(tag => {
+        const chip = document.createElement("span");
+        chip.className = "snippet-tag";
+        colorTag(chip, tag);
+        tagList.append(chip);
+      });
+      form.reset();
+      document.querySelector("#snippet-dialog").close();
+      editingSnippet = null;
+      document.querySelector("#snippet-search").dispatchEvent(new Event("input"));
+      selectRow(document.querySelector("#snippet-list"), row);
+      showToast(wasEditing ? "Snippet aggiornato" : "Snippet aggiunto alla demo");
+    });
 
     document.querySelectorAll(".items").forEach(list => {
       list.addEventListener("click", event => {
         const row = event.target.closest(".item");
         if (!row) return;
+        if (event.target.closest(".snippet-action")) return;
         if (event.target.closest(".item-action")) {
           const pin = event.target.closest(".item-action");
           const pinned = pin.classList.toggle("pinned");
@@ -611,12 +866,19 @@
         }
         selectRow(list, row);
         if (list.id === "clipboard-list") showToast("Selezionato · Invio simula il ripristino");
+        if (list.id === "snippet-list") showToast("Snippet selezionato · Invio simula l’incolla");
       });
     });
 
     document.addEventListener("keydown", event => {
       const page = document.querySelector(".page.active");
       if (!page) return;
+      if (page.id === "clipboard" && event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey
+        && !event.target.closest("input, textarea, button, summary")) {
+        event.preventDefault();
+        setManagerMode(managerMode === "clipboard" ? "snippets" : "clipboard");
+        return;
+      }
       if (event.key === "Escape") {
         const input = page.querySelector("input");
         if (page.id === "shortcuts") {
@@ -639,15 +901,20 @@
         search.querySelector("input").focus();
         return;
       }
-      if (event.key === "Enter" && page.id === "clipboard") {
+      if (event.key === "Enter" && page.id === "clipboard" && managerMode === "clipboard") {
         showToast("Ripristino simulato · la clipboard reale non viene modificata");
+        return;
+      }
+      if (event.key === "Enter" && page.id === "clipboard" && managerMode === "snippets"
+        && !event.target.closest("input, textarea, button, summary")) {
+        showToast("Incolla simulato · la clipboard reale non viene modificata");
         return;
       }
       if (event.key === "Enter" && page.id === "shortcuts") {
         showToast("Scorciatoia selezionata · invio simulato");
         return;
       }
-      if (page.id === "clipboard" && ["F2", "Delete"].includes(event.key)) {
+      if (page.id === "clipboard" && managerMode === "clipboard" && ["F2", "Delete"].includes(event.key)) {
         const selected = page.querySelector(".item.selected");
         if (!selected) return;
         event.preventDefault();
@@ -667,7 +934,7 @@
         return;
       }
       if (!["ArrowDown", "ArrowUp"].includes(event.key) || document.activeElement.tagName === "INPUT") return;
-      const list = page.querySelector(".items");
+      const list = page.querySelector(managerMode === "snippets" && page.id === "clipboard" ? "#snippet-list" : ".items:not([hidden])");
       const rows = [...list.querySelectorAll(".item:not([hidden])")];
       if (!rows.length) return;
       event.preventDefault();

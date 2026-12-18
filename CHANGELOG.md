@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a searchable snippet manager to the HTML prototype, with tagged snippet
+  creation, editing and deletion, simulated paste, and Tab switching.
 - Show up to four shortcut rows with favorites or five without, keeping rows
   top-aligned and scrolling the remaining results.
 - Give shortcut keycaps a subtle raised appearance and harmonize typography,
