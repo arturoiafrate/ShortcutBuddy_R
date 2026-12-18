@@ -338,6 +338,14 @@ fn initialize_native_and_hooks() -> Result<(), String> {
             return Err(windows::core::Error::from_thread().to_string());
         }
         let backdrop_enabled = set_acrylic_backdrop(native);
+        eprintln!(
+            "[window] {}",
+            if backdrop_enabled {
+                "native Acrylic/blur backdrop enabled"
+            } else {
+                "native backdrop unavailable; using solid surface"
+            }
+        );
         ui::set_native_backdrop(backdrop_enabled);
         SetWindowPos(
             native,

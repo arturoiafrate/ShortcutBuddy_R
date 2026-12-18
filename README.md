@@ -12,6 +12,8 @@ the other shortcuts appear in a three-column grid. Use the arrow keys to select,
 press Enter to send, or Esc to cancel. The overlay uses a subtle translucent
 acrylic surface with soft shadows and a brighter glow around the selected
 shortcut. It falls back to blur on Windows versions without Acrylic support.
+The overlay uses Slint's OpenGL renderer for real window transparency and
+requires an available OpenGL driver.
 Enter closes the overlay, waits for Ctrl to be released, then sends the selected
 shortcut only if the original window is still in the foreground. Releasing Ctrl
 without using an arrow key or opening search closes the overlay.
