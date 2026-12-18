@@ -33,15 +33,56 @@ slint::slint! {
         }
     }
 
+    component ShortcutKeycap inherits Rectangle {
+        in property<string> label;
+        in property<bool> selected;
+
+        width: label == "Ctrl" ? 42px
+            : label == "Shift" ? 48px
+            : label == "Alt" ? 36px
+            : label == "Backspace" || label == "NumpadSubtract" || label == "NumpadDivide" ? 64px
+            : label == "PageUp" || label == "PageDown" || label == "Windows" || label == "NumpadAdd" ? 56px
+            : label == "Enter" || label == "Escape" || label == "Delete" || label == "Space" ? 46px
+            : label == "Insert" || label == "Home" || label == "End" ? 42px
+            : 34px;
+        height: 24px;
+        background: #111620;
+        border-width: 1px;
+        border-color: #121620;
+        border-radius: 6px;
+
+        Rectangle {
+            width: 100%;
+            height: 21px;
+            background: root.selected ? #343d5d : #252b39;
+            border-width: 1px;
+            border-color: root.selected ? #8799dc : #454d61;
+            border-radius: 5px;
+            animate background, border-color { duration: 110ms; easing: ease-out; }
+            Text {
+                x: 2px;
+                width: parent.width - 4px;
+                height: 100%;
+                text: root.label;
+                color: root.selected ? #ffffff : #d1d7e8;
+                font-size: 10px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+
     component ShortcutCard inherits Rectangle {
         in property<string> label;
         in property<[string]> keys;
         in property<bool> selected;
         in property<bool> favorite;
 
-        background: root.selected ? #343d5add : (root.favorite ? #29271fcc : #1d212dcc);
+        background: root.selected ? #343d5acc : (root.favorite ? #302c20d9 : #1d212dcc);
         border-width: 1px;
-        border-color: root.selected ? #a6b5ff : (root.favorite ? #62543a : #33394a);
+        border-color: root.selected ? #b3c0ff : (root.favorite ? #75653f : #3a4152);
         border-radius: 11px;
         animate background, border-color {
             duration: 100ms;
@@ -60,28 +101,15 @@ slint::slint! {
                 width: root.width - 34px;
                 color: root.selected ? #ffffff : #d1d5e2;
                 font-size: 13px;
-                font-weight: 600;
+                font-weight: root.selected ? 650 : 550;
                 vertical-alignment: center;
                 overflow: elide;
             }
             HorizontalLayout {
-                spacing: 4px;
-                for key in root.keys: Rectangle {
-                    width: 56px;
-                    height: 23px;
-                    background: #121621dd;
-                    border-width: 1px;
-                    border-color: #ffffff20;
-                    border-radius: 7px;
-                    Text {
-                        text: key;
-                        color: #cbd1e5;
-                        font-size: 9px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
+                spacing: 5px;
+                for key in root.keys: ShortcutKeycap {
+                    label: key;
+                    selected: root.selected;
                 }
             }
         }
@@ -101,6 +129,7 @@ slint::slint! {
 
     export component ShortcutOverlay inherits Window {
         title: "ShortcutBuddy";
+        default-font-family: "Segoe UI";
         no-frame: true;
         always-on-top: true;
         preferred-width: 900px;
@@ -147,7 +176,7 @@ slint::slint! {
                     border-color: #aab8ff3b;
                     border-radius: 12px;
                     drop-shadow-color: #8198ff33;
-                    drop-shadow-blur: 14px;
+                    drop-shadow-blur: 8px;
                     drop-shadow-offset-y: 2px;
                     Text {
                         text: "⌘";
@@ -163,6 +192,7 @@ slint::slint! {
                         text: "Shortcuts";
                         color: #f0f1f8;
                         font-size: 17px;
+                        font-weight: 650;
                     }
                     Text {
                         text: root.status;
@@ -195,7 +225,7 @@ slint::slint! {
                 border-color: #a4b3ff4a;
                 border-radius: 11px;
                 drop-shadow-color: #7188fa22;
-                drop-shadow-blur: 14px;
+                drop-shadow-blur: 8px;
                 drop-shadow-offset-y: 2px;
                 Text {
                     x: 12px;
@@ -303,12 +333,14 @@ slint::slint! {
 
     export component ClipboardHistory inherits Window {
         title: "ShortcutBuddy — Clipboard";
+        default-font-family: "Segoe UI";
         no-frame: true;
         always-on-top: true;
         preferred-width: 540px;
         preferred-height: 470px;
-        background: #11141df5;
+        background: root.native-backdrop ? transparent : #11141df5;
 
+        in property<bool> native-backdrop;
         in property<int> current;
         in property<string> query;
         in property<bool> search-open;
@@ -352,14 +384,14 @@ slint::slint! {
                 VerticalLayout {
                     alignment: center;
                     spacing: 2px;
-                    Text { text: "Clipboard"; color: #f0f2f8; font-size: 15px; font-weight: 600; }
+                    Text { text: "Clipboard"; color: #f0f2f8; font-size: 16px; font-weight: 650; }
                     Text { text: "Elementi copiati di recente"; color: #8c93a8; font-size: 11px; }
                 }
                 Rectangle { width: 100%; }
                 Rectangle {
                     width: 110px;
                     height: 27px;
-                    background: #ffffff05;
+                    background: #ffffff08;
                     border-width: 1px;
                     border-color: #292e3d;
                     border-radius: 8px;
@@ -379,7 +411,7 @@ slint::slint! {
             Rectangle {
                 height: root.search-open ? 39px : 0px;
                 opacity: root.search-open ? 1 : 0;
-                background: #10131b;
+                background: #10131bd9;
                 border-width: 1px;
                 border-color: root.search-focused ? #8296ff88 : #292e3d;
                 border-radius: 10px;
@@ -431,7 +463,7 @@ slint::slint! {
                         for entry[idx] in pinned-entries: Rectangle {
                             width: 100%;
                             height: 48px;
-                            background: idx == root.pinned-current ? #7188fa18 : #ffffff04;
+                            background: idx == root.pinned-current ? #7188fa24 : #f5cb790a;
                             border-width: idx == root.pinned-current ? 1px : 0px;
                             border-color: #94a6ff45;
                             border-radius: 10px;
@@ -444,7 +476,7 @@ slint::slint! {
                                 VerticalLayout {
                                     alignment: center;
                                     spacing: 2px;
-                                    Text { text: entry; color: #f0f2f8; font-size: 12px; font-weight: 600; overflow: elide; }
+                                    Text { text: entry; color: #f0f2f8; font-size: 12px; font-weight: idx == root.pinned-current ? 650 : 550; overflow: elide; }
                                     Text { text: root.pinned-types[idx]; color: #60687c; font-size: 10px; }
                                 }
                                 Rectangle { width: 100%; }
@@ -488,7 +520,7 @@ slint::slint! {
                         for entry[idx] in entries: Rectangle {
                             width: 100%;
                             height: 48px;
-                            background: root.pinned-entries.length + idx == root.current ? #7188fa18 : #ffffff04;
+                            background: root.pinned-entries.length + idx == root.current ? #7188fa24 : #ffffff07;
                             border-width: root.pinned-entries.length + idx == root.current ? 1px : 0px;
                             border-color: #94a6ff45;
                             border-radius: 10px;
@@ -501,7 +533,7 @@ slint::slint! {
                                 VerticalLayout {
                                     alignment: center;
                                     spacing: 2px;
-                                    Text { text: entry; color: #f0f2f8; font-size: 12px; font-weight: 600; overflow: elide; }
+                                    Text { text: entry; color: #f0f2f8; font-size: 12px; font-weight: root.pinned-entries.length + idx == root.current ? 650 : 550; overflow: elide; }
                                     Text { text: root.entry-types[idx]; color: #60687c; font-size: 10px; }
                                 }
                                 Rectangle { width: 100%; }
@@ -929,6 +961,14 @@ pub(crate) fn hide_history() {
     HISTORY.with(|history| {
         if let Some(component) = history.borrow().as_ref() {
             let _ = component.window().hide();
+        }
+    });
+}
+
+pub(crate) fn set_history_native_backdrop(enabled: bool) {
+    HISTORY.with(|history| {
+        if let Some(component) = history.borrow().as_ref() {
+            component.set_native_backdrop(enabled);
         }
     });
 }

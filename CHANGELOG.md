@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Give shortcut keycaps a subtle raised appearance and harmonize typography,
+  translucency and selection transitions across the shortcut and clipboard views.
+- Use the native Acrylic backdrop for clipboard history when Windows supports it.
 - Keep the shortcut overlay's keyboard-navigation hints visible in a fixed
   footer below the shortcut list.
 - Avoid underflow when pressing Left at the first item of a shortcut-grid row.

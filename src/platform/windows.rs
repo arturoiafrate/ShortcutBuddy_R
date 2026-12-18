@@ -1747,7 +1747,9 @@ fn open_history() {
         with_runtime(|runtime| runtime.history_visible = false);
         eprintln!("[clipboard] could not open history window");
     } else if let Some(hwnd) = ui::history_hwnd() {
-        set_window_icon(HWND(hwnd as *mut _));
+        let hwnd = HWND(hwnd as *mut _);
+        set_window_icon(hwnd);
+        ui::set_history_native_backdrop(set_acrylic_backdrop(hwnd));
     }
 }
 
