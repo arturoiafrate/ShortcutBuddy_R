@@ -43,10 +43,10 @@ slint::slint! {
         border-width: 1px;
         border-color: root.selected ? #a6b5ff : (root.favorite ? #62543a : #33394a);
         border-radius: 11px;
-        drop-shadow-color: root.selected ? #8198ff66 : #00000055;
-        drop-shadow-blur: root.selected ? 16px : 8px;
-        drop-shadow-offset-y: 3px;
-        animate drop-shadow-blur { duration: 130ms; easing: ease; }
+        animate background, border-color {
+            duration: 100ms;
+            easing: ease-out;
+        }
 
         VerticalLayout {
             padding: 10px;
@@ -68,9 +68,6 @@ slint::slint! {
                     border-width: 1px;
                     border-color: #ffffff20;
                     border-radius: 7px;
-                    drop-shadow-color: #00000055;
-                    drop-shadow-blur: 4px;
-                    drop-shadow-offset-y: 2px;
                     Text {
                         text: root.keys;
                         color: #cbd1e5;
@@ -100,6 +97,7 @@ slint::slint! {
         background: root.native-backdrop ? transparent : #11131af5;
 
         in property<bool> native-backdrop;
+        in property<bool> overlay-open;
         in-out property<int> current;
         in-out property<string> status;
         in property<[string]> entries;
@@ -113,7 +111,14 @@ slint::slint! {
         in property<bool> searching;
         in property<bool> has-entries;
 
-        VerticalLayout {
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            opacity: 1;
+            y: root.overlay-open ? 0px : 4px;
+            animate y { duration: 160ms; easing: ease-out; }
+            VerticalLayout {
             padding: 20px;
             spacing: 10px;
             HorizontalLayout {
@@ -218,6 +223,7 @@ slint::slint! {
                 height: 100%;
                 content-height: ((root.entries.length + 2) / 3) * 102px;
                 content-y: min(0px, 90px - (max(root.current - root.favorite-count, 0) / 3) * 102px);
+                animate content-y { duration: 160ms; easing: ease-out; }
                 VerticalLayout {
                     height: ((root.entries.length + 2) / 3) * 102px;
                     spacing: 8px;
@@ -247,6 +253,7 @@ slint::slint! {
                 text: "← → ↑ ↓ Navigate    ·    Enter Select    ·    Space Search    ·    Esc Close search / cancel";
                 color: #858ca0;
                 font-size: 10px;
+            }
             }
         }
     }
@@ -772,6 +779,14 @@ pub(crate) fn set_current(index: usize) {
     OVERLAY.with(|overlay| {
         if let Some(component) = overlay.borrow().as_ref().and_then(slint::Weak::upgrade) {
             component.set_current(index as i32);
+        }
+    });
+}
+
+pub(crate) fn set_overlay_open(open: bool) {
+    OVERLAY.with(|overlay| {
+        if let Some(component) = overlay.borrow().as_ref().and_then(slint::Weak::upgrade) {
+            component.set_overlay_open(open);
         }
     });
 }

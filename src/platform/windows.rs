@@ -3241,6 +3241,7 @@ fn show_overlay(hwnd: isize, destination: WindowId) {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
         }
+        ui::set_overlay_open(true);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
 }
@@ -3281,6 +3282,7 @@ fn hide_overlay(hwnd: isize) {
     unsafe {
         let _ = ShowWindow(HWND(hwnd as *mut _), SW_HIDE);
     }
+    ui::set_overlay_open(false);
 }
 
 fn window_id(hwnd: HWND) -> Option<WindowId> {

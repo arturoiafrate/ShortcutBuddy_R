@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Animate shortcut-overlay entry and selected-item scrolling with short,
+  low-motion transitions.
 - Polish the shortcut overlay with subtle translucency, soft card shadows and a
   brighter selected-state glow.
 - Add the Windows Acrylic backdrop, with blur fallback, and collapse the
