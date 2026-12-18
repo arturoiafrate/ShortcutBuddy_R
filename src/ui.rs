@@ -1,4 +1,4 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use raw_window_handle::HasWindowHandle;
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -9,13 +9,82 @@ thread_local! {
     static SPLASH: RefCell<Option<SplashScreen>> = const { RefCell::new(None) };
     static HISTORY: RefCell<Option<ClipboardHistory>> =
         const { RefCell::new(None) };
+    static SNIPPET_FOCUS_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static CATALOG_EDITOR: RefCell<Option<CatalogEditor>> =
         const { RefCell::new(None) };
 }
 
 slint::slint! {
     #[edition = "1.19"]
-    import { Button, ScrollView } from "std-widgets.slint";
+    import { Button, ScrollView, TextEdit } from "std-widgets.slint";
+
+    export struct SnippetTagView {
+        label: string,
+        tint: color,
+        foreground: color,
+    }
+
+    export struct HistoryEntryView {
+        label: string,
+        detail: string,
+        tags: [SnippetTagView],
+    }
+
+    component ManagerButton inherits Rectangle {
+        in property<string> label;
+        in property<bool> selected;
+        in property<bool> primary;
+        in property<bool> danger;
+        callback clicked();
+
+        height: 30px;
+        background: (root.selected || root.primary) ? #778afa18 : #ffffff05;
+        border-width: 1px;
+        border-color: (root.selected || root.primary) ? #aebcff35 : #292e3d;
+        border-radius: 8px;
+        animate background, border-color { duration: 120ms; easing: ease-out; }
+        Text {
+            x: 9px;
+            width: parent.width - 18px;
+            height: 100%;
+            text: root.label;
+            color: root.danger ? #fda4af : ((root.selected || root.primary) ? #dce2ff : #8c93a8);
+            font-size: 11px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        TouchArea {
+            clicked => { root.clicked(); }
+        }
+    }
+
+    component ManagerIconButton inherits Rectangle {
+        in property<string> icon;
+        in property<bool> danger;
+        callback clicked();
+
+        width: 34px;
+        height: 30px;
+        background: area.has-hover ? (root.danger ? #f43f5e30 : #ffffff20) : #ffffff0a;
+        border-width: 1px;
+        border-color: area.has-hover ? #ffffff38 : #ffffff18;
+        border-radius: 7px;
+        animate background { duration: 120ms; easing: ease-out; }
+        Text {
+            width: 100%;
+            height: 100%;
+            text: root.icon;
+            color: root.danger ? #fda4af : #dce2f5;
+            font-family: "Segoe UI Symbol";
+            font-size: 17px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        area := TouchArea {
+            clicked => { root.clicked(); }
+        }
+    }
 
     export component SplashScreen inherits Window {
         title: "ShortcutBuddy";
@@ -342,23 +411,70 @@ slint::slint! {
         default-font-family: "Segoe UI";
         no-frame: true;
         always-on-top: true;
-        preferred-width: 540px;
-        preferred-height: 470px;
+        preferred-width: 620px;
+        preferred-height: 560px;
+        min-width: 620px;
+        min-height: 560px;
         background: root.native-backdrop ? transparent : #11141df5;
 
         in property<bool> native-backdrop;
+        in property<bool> snippet-mode;
         in property<int> current;
         in property<string> query;
         in property<bool> search-open;
         in property<bool> search-focused;
         in property<[string]> pinned-entries;
         in property<[string]> pinned-types;
-        in property<[string]> entries;
-        in property<[string]> entry-types;
+        in property<[HistoryEntryView]> entries;
         in property<int> pinned-current;
         in property<int> entry-current;
+        in property<bool> snippet-editor-open;
+        in property<bool> snippet-editor-new;
+        in-out property<string> snippet-title;
+        in-out property<string> snippet-content;
+        in-out property<string> snippet-tags;
+        in property<string> snippet-editor-error;
+        in property<bool> delete-confirmation;
+        in property<string> delete-title;
+        callback action(int, int, string, string, string);
+
+        changed snippet-editor-open => {
+            if (snippet-editor-open) {
+                snippet-title-input.focus();
+            } else {
+                manager-key-scope.focus();
+            }
+        }
+
+        public function focus-history-manager() {
+            manager-key-scope.focus();
+        }
+
+        public function focus-snippet-editor() {
+            snippet-title-input.focus();
+        }
+
+        manager-key-scope := FocusScope {
+            width: 100%;
+            height: 100%;
+            key-pressed(event) => {
+                if (!root.snippet-editor-open && event.text == Key.Escape) {
+                    root.action(9, -1, "", "", "");
+                    accept
+                } else if (!root.snippet-editor-open && event.text == Key.UpArrow) {
+                    root.action(10, -1, "", "", "");
+                    accept
+                } else if (!root.snippet-editor-open && event.text == Key.DownArrow) {
+                    root.action(11, -1, "", "", "");
+                    accept
+                } else {
+                    reject
+                }
+            }
+        }
 
         VerticalLayout {
+            y: 0px;
             width: 100%;
             height: root.height - 32px;
             alignment: start;
@@ -390,8 +506,8 @@ slint::slint! {
                 VerticalLayout {
                     alignment: center;
                     spacing: 2px;
-                    Text { text: "Clipboard"; color: #f0f2f8; font-size: 16px; font-weight: 650; }
-                    Text { text: "Elementi copiati di recente"; color: #8c93a8; font-size: 11px; }
+                    Text { text: root.snippet-mode ? "Snippet" : "Clipboard"; color: #f0f2f8; font-size: 16px; font-weight: 650; }
+                    Text { text: root.snippet-mode ? "Testi pronti da incollare" : "Elementi copiati di recente"; color: #8c93a8; font-size: 11px; }
                 }
                 Rectangle { width: 100%; }
                 Rectangle {
@@ -412,6 +528,30 @@ slint::slint! {
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
+                }
+            }
+            HorizontalLayout {
+                width: 100%;
+                height: 34px;
+                spacing: 8px;
+                ManagerButton {
+                    width: 94px;
+                    label: "Clipboard";
+                    selected: !root.snippet-mode;
+                    clicked => { root.action(0, -1, "", "", ""); }
+                }
+                ManagerButton {
+                    width: 86px;
+                    label: "Snippet";
+                    selected: root.snippet-mode;
+                    clicked => { root.action(1, -1, "", "", ""); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.snippet-mode: ManagerButton {
+                    width: 130px;
+                    label: "+  Nuovo snippet";
+                    primary: true;
+                    clicked => { root.action(2, -1, "", "", ""); }
                 }
             }
             Rectangle {
@@ -437,13 +577,13 @@ slint::slint! {
                     y: 0px;
                     width: root.width - 115px;
                     height: 100%;
-                    text: root.query == "" ? "Cerca nella cronologia…" : root.query;
+                    text: root.query == "" ? (root.snippet-mode ? "Cerca snippet…" : "Cerca nella cronologia…") : root.query;
                     color: root.query == "" ? #60687c : #f0f2f8;
                     vertical-alignment: center;
                     overflow: elide;
                 }
             }
-            if pinned-entries.length > 0: VerticalLayout {
+            if !root.snippet-mode && pinned-entries.length > 0: VerticalLayout {
                 width: 100%;
                 alignment: start;
                 spacing: 5px;
@@ -460,10 +600,11 @@ slint::slint! {
                     width: 100%;
                     height: min(pinned-entries.length * 53px, 120px);
                     content-height: pinned-entries.length * 53px;
-                    content-y: min(0px, 120px - (root.pinned-current + 1) * 53px);
+                    content-y: min(0px, self.height - (root.pinned-current + 1) * 53px);
                     animate content-y { duration: 140ms; easing: ease-out; }
                     VerticalLayout {
                         width: 100%;
+                        height: pinned-entries.length * 53px;
                         alignment: start;
                         spacing: 5px;
                         for entry[idx] in pinned-entries: Rectangle {
@@ -499,7 +640,7 @@ slint::slint! {
                 HorizontalLayout {
                     width: 100%;
                     Text {
-                        text: "RECENTI";
+                        text: root.snippet-mode ? "SNIPPET" : "RECENTI";
                         color: #60687c;
                         font-size: 9px;
                         font-weight: 700;
@@ -508,49 +649,125 @@ slint::slint! {
                     }
                     Rectangle { width: 100%; }
                     Text {
-                        text: "· " + root.entries.length + " elementi";
+                        text: "· " + root.entries.length + (root.entries.length == 1 ? " elemento" : " elementi");
                         color: #60687c;
                         font-size: 9px;
                     }
                 }
                 ScrollView {
                     width: 100%;
+                    height: max(
+                        80px,
+                        root.height - 162px
+                            - (root.search-open ? 39px : 0px)
+                            - (!root.snippet-mode && root.pinned-entries.length > 0
+                                ? 16px + min(root.pinned-entries.length * 53px, 120px)
+                                : 0px)
+                    );
                     vertical-stretch: 1;
-                    content-height: entries.length * 53px;
-                    content-y: min(0px, 180px - (root.entry-current + 1) * 53px);
+                    content-height: entries.length * (root.snippet-mode ? 77px : 53px);
+                    content-y: min(
+                        0px,
+                        self.height - (root.entry-current + 1) * (root.snippet-mode ? 77px : 53px)
+                    );
                     animate content-y { duration: 140ms; easing: ease-out; }
                     VerticalLayout {
                         width: 100%;
+                        height: entries.length * (root.snippet-mode ? 77px : 53px);
                         alignment: start;
                         spacing: 5px;
-                        for entry[idx] in entries: Rectangle {
-                            width: 100%;
-                            height: 48px;
-                            background: root.pinned-entries.length + idx == root.current ? #7188fa24 : #ffffff07;
-                            border-width: root.pinned-entries.length + idx == root.current ? 1px : 0px;
-                            border-color: #94a6ff45;
-                            border-radius: 10px;
-                            animate background, border-color { duration: 110ms; easing: ease-out; }
+                for entry[idx] in entries: Rectangle {
+                    width: 100%;
+                    height: root.snippet-mode ? 72px : 48px;
+                    background: root.pinned-entries.length + idx == root.current
+                        ? #7188fa22
+                        : (root.snippet-mode ? #ffffff04 : #ffffff07);
+                    border-width: root.pinned-entries.length + idx == root.current ? 1px : 0px;
+                    border-color: root.pinned-entries.length + idx == root.current ? #94a6ff45 : #ffffff00;
+                    border-radius: 10px;
+                    opacity: root.pinned-entries.length + idx == root.current ? 1 : 0.92;
+                    animate background, border-color, opacity { duration: 140ms; easing: ease-out; }
                             HorizontalLayout {
-                                width: 100%;
-                                padding-left: 2px;
-                                spacing: 10px;
-                                Text { width: 30px; text: "☆"; color: #7d8499; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
+                                width: root.snippet-mode ? parent.width - 128px : parent.width;
+                                padding: 2px;
+                                spacing: 8px;
+                                Text {
+                                    visible: !root.snippet-mode;
+                                    width: root.snippet-mode ? 0px : 30px;
+                                    text: "☆";
+                                    color: #7d8499;
+                                    font-size: 16px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
                                 VerticalLayout {
+                                    horizontal-stretch: 1;
                                     alignment: center;
                                     spacing: 2px;
-                                    Text { text: entry; color: #f0f2f8; font-size: 12px; font-weight: root.pinned-entries.length + idx == root.current ? 650 : 550; overflow: elide; }
-                                    Text { text: root.entry-types[idx]; color: #60687c; font-size: 10px; }
+                                    Text {
+                                        text: entry.label;
+                                        color: #f0f2f8;
+                                        font-size: 12px;
+                                        font-weight: root.pinned-entries.length + idx == root.current ? 650 : 550;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: entry.detail;
+                                        color: #60687c;
+                                        font-size: 10px;
+                                        overflow: elide;
+                                    }
+                                    if root.snippet-mode && entry.tags.length > 0: HorizontalLayout {
+                                        width: 100%;
+                                        height: 18px;
+                                        spacing: 4px;
+                                        for tag in entry.tags: Rectangle {
+                                            width: 76px;
+                                            height: 17px;
+                                            background: tag.tint;
+                                            border-width: 1px;
+                                            border-color: tag.tint;
+                                            border-radius: 5px;
+                                            Text {
+                                                x: 5px;
+                                                width: parent.width - 10px;
+                                                height: 100%;
+                                                text: tag.label;
+                                                color: tag.foreground;
+                                                font-size: 9px;
+                                                font-weight: 650;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                        }
+                                    }
                                 }
-                                Rectangle { width: 100%; }
+                        }
+                        if root.snippet-mode: HorizontalLayout {
+                            x: parent.width - 76px;
+                            y: (parent.height - 30px) / 2;
+                            width: 72px;
+                            height: 30px;
+                            spacing: 4px;
+                            ManagerIconButton {
+                                icon: "✎";
+                                clicked => { root.action(3, idx, "", "", ""); }
                             }
+                            ManagerIconButton {
+                                icon: "✕";
+                                danger: true;
+                                clicked => { root.action(4, idx, "", "", ""); }
+                            }
+                        }
                         }
                     }
                 }
             }
             if pinned-entries.length + entries.length == 0: Text {
                 vertical-stretch: 1;
-                text: root.query == "" ? "La cronologia è vuota" : "Nessun elemento trovato";
+                text: root.snippet-mode
+                    ? (root.query == "" ? "Non hai ancora snippet" : "Nessuno snippet trovato")
+                    : (root.query == "" ? "La cronologia è vuota" : "Nessun elemento trovato");
                 color: #8c93a8;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -561,10 +778,144 @@ slint::slint! {
             y: root.height - 24px;
             width: root.width - 24px;
             height: 14px;
-            text: "↑ ↓ naviga    ·    F2 fissa    ·    Invio ripristina    ·    Del elimina    ·    Spazio cerca    ·    Esc ricerca/chiudi";
+            text: root.snippet-mode
+                ? (root.delete-confirmation
+                    ? "Invio conferma eliminazione    ·    Esc annulla"
+                    : "↑ ↓ naviga    ·    Invio incolla    ·    F2 modifica    ·    Ins nuovo    ·    Del elimina    ·    Tab Clipboard")
+                : "↑ ↓ naviga    ·    F2 fissa    ·    Invio ripristina    ·    Del elimina    ·    Spazio cerca    ·    Tab Snippet    ·    Esc ricerca/chiudi";
             color: #858ca0;
             font-size: 10px;
             font-weight: 600;
+        }
+        snippet-editor-overlay := Rectangle {
+            visible: root.snippet-editor-open;
+            opacity: root.snippet-editor-open ? 1 : 0;
+            animate y, opacity { duration: 180ms; easing: ease-out; }
+            x: 12px;
+            y: root.snippet-editor-open ? 12px : 20px;
+            width: root.width - 24px;
+            height: root.height - 24px;
+            background: #141720;
+            border-width: 1px;
+            border-color: #ffffff20;
+            border-radius: 14px;
+            FocusScope {
+                width: 100%;
+                height: 100%;
+                key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        root.action(6, -1, "", "", "");
+                        accept
+                    } else {
+                        reject
+                    }
+                }
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 9px;
+                    Text {
+                        text: root.snippet-title == "" ? "Nuovo snippet" : "Modifica snippet";
+                        color: #f0f2f8;
+                        font-size: 17px;
+                        font-weight: 650;
+                    }
+                    if root.snippet-editor-error != "": Text {
+                        text: root.snippet-editor-error;
+                        color: #fda4af;
+                        font-size: 11px;
+                    }
+                    Text { text: "Nome"; color: #8c93a8; font-size: 11px; }
+                    Rectangle {
+                        height: 32px;
+                        background: #10131b;
+                        border-width: 1px;
+                        border-color: #505064;
+                        snippet-title-input := TextInput {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            height: 100%;
+                            text <=> root.snippet-title;
+                            color: #f0f2f8;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text { text: "Testo da incollare"; color: #8c93a8; font-size: 11px; }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: #10131b;
+                        border-width: 1px;
+                        border-color: #505064;
+                        TextEdit {
+                            x: 8px;
+                            y: 6px;
+                            width: parent.width - 16px;
+                            height: parent.height - 12px;
+                            text <=> root.snippet-content;
+                        }
+                    }
+                    Text { text: "Tag separati da virgola (es. #lavoro, #email)"; color: #8c93a8; font-size: 11px; }
+                    Rectangle {
+                        height: 32px;
+                        background: #10131b;
+                        border-width: 1px;
+                        border-color: #505064;
+                        TextInput {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            height: 100%;
+                            text <=> root.snippet-tags;
+                            color: #f0f2f8;
+                            vertical-alignment: center;
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        ManagerButton {
+                            width: 76px;
+                            label: "Annulla";
+                            clicked => { root.action(6, -1, "", "", ""); }
+                        }
+                        ManagerButton {
+                            width: 126px;
+                            label: root.snippet-editor-new ? "Aggiungi snippet" : "Salva modifiche";
+                            primary: true;
+                            clicked => { root.action(5, -1, root.snippet-title, root.snippet-content, root.snippet-tags); }
+                        }
+                    }
+                }
+            }
+        }
+        if root.delete-confirmation: Rectangle {
+            opacity: 1;
+            x: root.width / 2 - 180px;
+            y: root.height / 2 - 65px;
+            width: 360px;
+            height: 130px;
+            background: #1b1f2b;
+            border-width: 1px;
+            border-color: #ffffff20;
+            border-radius: 14px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                Text { text: "Eliminare \"" + root.delete-title + "\"?"; color: #f0f2f8; font-size: 14px; }
+                Text { text: "Invio conferma · Esc annulla"; color: #8c93a8; font-size: 11px; }
+                HorizontalLayout {
+                    alignment: end;
+                    ManagerButton {
+                        width: 78px;
+                        label: "Annulla";
+                        clicked => { root.action(8, -1, "", "", ""); }
+                    }
+                    ManagerButton {
+                        width: 78px;
+                        label: "Elimina";
+                        danger: true;
+                        clicked => { root.action(7, -1, "", "", ""); }
+                    }
+                }
+            }
         }
     }
 
@@ -819,6 +1170,25 @@ pub(crate) struct CatalogEditorView {
     pub(crate) status: String,
 }
 
+pub(crate) struct HistoryView<'a> {
+    pub(crate) pinned_entries: &'a [(String, String)],
+    pub(crate) entries: &'a [HistoryRow],
+    pub(crate) pinned_count: usize,
+    pub(crate) query: &'a str,
+    pub(crate) current: usize,
+    pub(crate) search_open: bool,
+    pub(crate) search_focused: bool,
+    pub(crate) snippet_mode: bool,
+    pub(crate) delete_confirmation: bool,
+    pub(crate) delete_title: &'a str,
+}
+
+pub(crate) struct HistoryRow {
+    pub(crate) label: String,
+    pub(crate) detail: String,
+    pub(crate) tags: Vec<crate::snippets::Tag>,
+}
+
 pub(crate) struct Overlay(ShortcutOverlay);
 
 pub(crate) fn show_splash() -> Result<(), slint::PlatformError> {
@@ -871,8 +1241,12 @@ impl Overlay {
     }
 }
 
-pub(crate) fn init_history() -> Result<(), slint::PlatformError> {
+pub(crate) fn init_history(
+    on_action: impl FnMut(i32, i32, slint::SharedString, slint::SharedString, slint::SharedString)
+    + 'static,
+) -> Result<(), slint::PlatformError> {
     let component = ClipboardHistory::new()?;
+    component.on_action(on_action);
     HISTORY.with(|history| *history.borrow_mut() = Some(component));
     Ok(())
 }
@@ -979,49 +1353,148 @@ pub(crate) fn set_history_native_backdrop(enabled: bool) {
     });
 }
 
-pub(crate) fn set_history(
-    pinned_entries: &[(String, &'static str)],
-    entries: &[(String, &'static str)],
-    pinned_count: usize,
-    query: &str,
-    current: usize,
-    search_open: bool,
-    search_focused: bool,
-) {
+pub(crate) fn set_history(view: HistoryView<'_>) {
     HISTORY.with(|history| {
         if let Some(component) = history.borrow().as_ref() {
-            let labels = |rows: &[(String, &'static str)]| {
+            let labels = |rows: &[(String, String)]| {
                 ModelRc::from(Rc::new(VecModel::from(
                     rows.iter()
                         .map(|(text, _)| text.as_str().into())
                         .collect::<Vec<slint::SharedString>>(),
                 )))
             };
-            let types = |rows: &[(String, &'static str)]| {
+            let types = |rows: &[(String, String)]| {
                 ModelRc::from(Rc::new(VecModel::from(
                     rows.iter()
-                        .map(|(_, kind)| (*kind).into())
+                        .map(|(_, kind)| kind.as_str().into())
                         .collect::<Vec<slint::SharedString>>(),
                 )))
             };
-            component.set_pinned_entries(labels(pinned_entries));
-            component.set_pinned_types(types(pinned_entries));
-            component.set_entries(labels(entries));
-            component.set_entry_types(types(entries));
-            component.set_pinned_current(if current < pinned_count {
-                current as i32
+            component.set_pinned_entries(labels(view.pinned_entries));
+            component.set_pinned_types(types(view.pinned_entries));
+            component.set_entries(ModelRc::from(Rc::new(VecModel::from(
+                view.entries
+                    .iter()
+                    .map(|entry| HistoryEntryView {
+                        label: entry.label.as_str().into(),
+                        detail: entry.detail.as_str().into(),
+                        tags: snippet_tag_model(&entry.tags),
+                    })
+                    .collect::<Vec<_>>(),
+            ))));
+            component.set_pinned_current(if view.current < view.pinned_count {
+                view.current as i32
             } else {
                 -1
             });
-            component.set_entry_current(if current >= pinned_count {
-                (current - pinned_count) as i32
+            component.set_entry_current(if view.current >= view.pinned_count {
+                (view.current - view.pinned_count) as i32
             } else {
                 -1
             });
-            component.set_query(query.into());
-            component.set_current(current as i32);
-            component.set_search_open(search_open);
-            component.set_search_focused(search_focused);
+            component.set_query(view.query.into());
+            component.set_current(view.current as i32);
+            component.set_search_open(view.search_open);
+            component.set_search_focused(view.search_focused);
+            component.set_snippet_mode(view.snippet_mode);
+            component.set_delete_confirmation(view.delete_confirmation);
+            component.set_delete_title(view.delete_title.into());
+        }
+    });
+}
+
+fn snippet_tag_model(tags: &[crate::snippets::Tag]) -> ModelRc<SnippetTagView> {
+    ModelRc::from(Rc::new(VecModel::from(
+        tags.iter()
+            .take(4)
+            .map(|tag| SnippetTagView {
+                label: format!(
+                    "#{}{}",
+                    tag.name.chars().take(10).collect::<String>(),
+                    if tag.name.chars().count() > 10 {
+                        "…"
+                    } else {
+                        ""
+                    }
+                )
+                .into(),
+                tint: tag_background(&tag.normalized),
+                foreground: tag_color(&tag.normalized),
+            })
+            .collect::<Vec<_>>(),
+    )))
+}
+
+fn tag_color(tag: &str) -> slint::Color {
+    match tag_color_index(tag) {
+        0 => slint::Color::from_rgb_u8(196, 181, 253),
+        1 => slint::Color::from_rgb_u8(125, 211, 252),
+        2 => slint::Color::from_rgb_u8(134, 239, 172),
+        3 => slint::Color::from_rgb_u8(253, 164, 175),
+        4 => slint::Color::from_rgb_u8(252, 211, 77),
+        _ => slint::Color::from_rgb_u8(253, 186, 116),
+    }
+}
+
+fn tag_background(tag: &str) -> slint::Color {
+    match tag_color_index(tag) {
+        0 => slint::Color::from_argb_u8(26, 139, 92, 246),
+        1 => slint::Color::from_argb_u8(26, 14, 165, 233),
+        2 => slint::Color::from_argb_u8(26, 34, 197, 94),
+        3 => slint::Color::from_argb_u8(26, 244, 63, 94),
+        4 => slint::Color::from_argb_u8(26, 245, 158, 11),
+        _ => slint::Color::from_argb_u8(26, 249, 115, 22),
+    }
+}
+
+fn tag_color_index(tag: &str) -> u32 {
+    let hash = tag.bytes().fold(2_166_136_261_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(16_777_619)
+    });
+    hash % 6
+}
+
+pub(crate) fn set_snippet_editor(
+    open: bool,
+    is_new: bool,
+    title: &str,
+    content: &str,
+    tags: &str,
+    error: &str,
+) {
+    HISTORY.with(|history| {
+        if let Some(component) = history.borrow().as_ref() {
+            component.set_snippet_editor_open(open);
+            component.set_snippet_editor_new(is_new);
+            component.set_snippet_title(title.into());
+            component.set_snippet_content(content.into());
+            component.set_snippet_tags(tags.into());
+            component.set_snippet_editor_error(error.into());
+            if open {
+                SNIPPET_FOCUS_TIMER.with(|timer| {
+                    timer.borrow_mut().start(
+                        slint::TimerMode::SingleShot,
+                        Duration::from_millis(60),
+                        || {
+                            HISTORY.with(|history| {
+                                if let Some(component) = history.borrow().as_ref() {
+                                    component.invoke_focus_snippet_editor();
+                                }
+                            });
+                        },
+                    );
+                });
+            } else {
+                SNIPPET_FOCUS_TIMER.with(|timer| timer.borrow_mut().stop());
+            }
+        }
+    });
+}
+
+pub(crate) fn focus_history_manager() {
+    HISTORY.with(|history| {
+        if let Some(component) = history.borrow().as_ref() {
+            component.invoke_focus_history_manager();
         }
     });
 }
@@ -1220,7 +1693,7 @@ pub(crate) fn selected_entry(profile: crate::shortcuts::ProfileId, index: usize)
 
 #[cfg(test)]
 mod tests {
-    use super::{selected_grid_row, split_keycaps};
+    use super::{selected_grid_row, split_keycaps, tag_color};
 
     #[test]
     fn horizontal_selection_changes_do_not_scroll_to_another_grid_row() {
@@ -1240,5 +1713,11 @@ mod tests {
                 .to_vec()
         );
         assert!(split_keycaps("").is_empty());
+    }
+
+    #[test]
+    fn snippet_tag_colors_are_stable_and_distinguish_common_tags() {
+        assert_eq!(tag_color("work"), tag_color("work"));
+        assert_ne!(tag_color("work"), tag_color("email"));
     }
 }

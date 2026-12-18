@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Restyle the snippet manager with shortcut-matched controls, compact actions
+  and transitions; fix editor focus, Escape navigation, list clipping and
+  right-aligned snippet actions; prevent held or repeated Tab key events from
+  toggling modes twice.
+- Always create a separate snippet from the new-snippet form, expand the manager
+  window and animate row selection and editor entry.
+- Add a persistent, searchable snippet manager with hashtags, create/edit/delete
+  controls and safe paste to the original foreground application.
 - Add a searchable snippet manager to the HTML prototype, with tagged snippet
   creation, editing and deletion, simulated paste, and Tab switching.
 - Show up to four shortcut rows with favorites or five without, keeping rows

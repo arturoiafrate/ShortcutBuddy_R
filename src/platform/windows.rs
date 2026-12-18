@@ -4,8 +4,8 @@ use crate::{
     ui::{self, Overlay},
 };
 use crate::{
-    clipboard,
-    storage::{CatalogProfile, CatalogShortcut, History},
+    clipboard, snippets,
+    storage::{CatalogProfile, CatalogShortcut, History, Snippet},
 };
 use std::{
     cell::RefCell,
@@ -31,14 +31,16 @@ use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_FORMAT,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
-    KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, ToUnicodeEx, VIRTUAL_KEY,
-    VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F2, VK_F3, VK_F11, VK_F12, VK_LCONTROL,
-    VK_LEFT, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_SHIFT, VK_SPACE, VK_UP,
+    KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, SetFocus, ToUnicodeEx,
+    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F2, VK_F3, VK_F11, VK_F12,
+    VK_INSERT, VK_LCONTROL, VK_LEFT, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_SHIFT,
+    VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
@@ -75,6 +77,7 @@ struct Runtime {
     capture_paused: bool,
     capture_toggle: HotkeyState,
     history_hotkey: HotkeyState,
+    history_tab: HotkeyState,
     own_clipboard_sequence: Option<u32>,
     history_visible: bool,
     history_key_up_to_swallow: Option<u32>,
@@ -83,6 +86,15 @@ struct Runtime {
     history_entries: Vec<crate::storage::Entry>,
     history_query: String,
     history_selected: usize,
+    snippet_mode: bool,
+    snippet_entries: Vec<Snippet>,
+    snippet_query: String,
+    snippet_selected: usize,
+    snippet_editor_visible: bool,
+    snippet_editor_mode: SnippetEditorMode,
+    delete_confirmation: bool,
+    pending_snippet_delete: Option<i64>,
+    delete_title: String,
     history_destination: Option<WindowId>,
     pending_history_paste: Option<(WindowId, Instant)>,
     search_query: String,
@@ -164,6 +176,19 @@ struct CatalogDelivery {
     label: String,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SnippetEditorMode {
+    Closed,
+    New,
+    Edit(i64),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SnippetSaveTarget {
+    Create,
+    Update(i64),
+}
+
 #[derive(Default)]
 struct HotkeyState {
     key_down: bool,
@@ -210,7 +235,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         .capture_enabled()
         .map_err(|_| "could not read ShortcutBuddy clipboard capture setting")?;
     let overlay = Overlay::new()?;
-    ui::init_history()?;
+    ui::init_history(handle_history_action)?;
     ui::init_catalog_editor(
         |action, index, first, second| handle_catalog_editor_action(action, index, &first, &second),
         || {
@@ -236,6 +261,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             capture_paused: false,
             capture_toggle: HotkeyState::default(),
             history_hotkey: HotkeyState::default(),
+            history_tab: HotkeyState::default(),
             own_clipboard_sequence: None,
             history_visible: false,
             history_key_up_to_swallow: None,
@@ -244,6 +270,15 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             history_entries: Vec::new(),
             history_query: String::new(),
             history_selected: 0,
+            snippet_mode: false,
+            snippet_entries: Vec::new(),
+            snippet_query: String::new(),
+            snippet_selected: 0,
+            snippet_editor_visible: false,
+            snippet_editor_mode: SnippetEditorMode::Closed,
+            delete_confirmation: false,
+            pending_snippet_delete: None,
+            delete_title: String::new(),
             history_destination: None,
             pending_history_paste: None,
             search_query: String::new(),
@@ -1503,7 +1538,12 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         let up = message == WM_KEYUP || message == WM_SYSKEYUP;
         if down || up {
             let vk = key.vkCode;
-            if with_runtime(|runtime| runtime.catalog_editor_visible) {
+            if with_runtime(|runtime| {
+                runtime.catalog_editor_visible || runtime.snippet_editor_visible
+            }) {
+                if up && vk == VK_TAB.0 as u32 {
+                    with_runtime(|runtime| runtime.history_tab = HotkeyState::default());
+                }
                 return CallNextHookEx(None, code, wparam, lparam);
             }
             if vk == VK_F11.0 as u32 {
@@ -1724,33 +1764,309 @@ fn resume_capture() {
 
 fn open_history() {
     capture_history_destination(window_id(unsafe { GetForegroundWindow() }));
-    let loaded = with_runtime(|runtime| runtime.history.entries());
-    let entries = match loaded {
-        Ok(entries) => entries,
+    let loaded = with_runtime(|runtime| {
+        Ok::<_, rusqlite::Error>((runtime.history.entries()?, runtime.history.snippets()?))
+    });
+    let (entries, snippets) = match loaded {
+        Ok(items) => items,
         Err(_) => {
-            eprintln!("[clipboard] could not load history");
+            eprintln!("[clipboard] could not load manager entries");
             return;
         }
     };
+    eprintln!(
+        "[snippets] manager loaded ids={:?}",
+        snippets
+            .iter()
+            .map(|snippet| snippet.id)
+            .collect::<Vec<_>>()
+    );
     let (action, overlay_hwnd) = with_runtime(|runtime| {
         runtime.history_entries = entries;
+        runtime.snippet_entries = snippets;
         runtime.history_query.clear();
+        runtime.snippet_query.clear();
         runtime.history_selected = initial_history_selection(&runtime.history_entries);
+        runtime.snippet_selected = 0;
+        runtime.snippet_mode = false;
         runtime.history_search_open = false;
         runtime.history_search_focused = false;
+        runtime.history_tab = HotkeyState::default();
+        runtime.history_key_up_to_swallow = None;
+        runtime.snippet_editor_visible = false;
+        runtime.snippet_editor_mode = SnippetEditorMode::Closed;
+        runtime.delete_confirmation = false;
+        runtime.pending_snippet_delete = None;
         runtime.history_visible = true;
         (runtime.session.cancel(), runtime.overlay_hwnd)
     });
     dispatch(action, overlay_hwnd);
+    ui::set_snippet_editor(false, false, "", "", "", "");
     update_history_view();
     if !ui::show_history() {
         with_runtime(|runtime| runtime.history_visible = false);
         eprintln!("[clipboard] could not open history window");
     } else if let Some(hwnd) = ui::history_hwnd() {
         let hwnd = HWND(hwnd as *mut _);
+        focus_history_window();
+        ui::focus_history_manager();
         set_window_icon(hwnd);
         ui::set_history_native_backdrop(set_acrylic_backdrop(hwnd));
     }
+}
+
+fn selected_snippet() -> Option<Snippet> {
+    with_runtime(|runtime| {
+        runtime
+            .snippet_entries
+            .iter()
+            .filter(|snippet| {
+                snippets::matches_query(
+                    &snippet.title,
+                    &snippet.content,
+                    &snippet.tags,
+                    &runtime.snippet_query,
+                )
+            })
+            .nth(runtime.snippet_selected)
+            .cloned()
+    })
+}
+
+fn handle_history_action(
+    action: i32,
+    index: i32,
+    title: slint::SharedString,
+    content: slint::SharedString,
+    tags: slint::SharedString,
+) {
+    if index >= 0 {
+        with_runtime(|runtime| runtime.snippet_selected = index as usize);
+    }
+    match action {
+        0 | 1 => {
+            with_runtime(|runtime| {
+                runtime.snippet_mode = action == 1;
+                runtime.history_search_open = false;
+                runtime.history_search_focused = false;
+                runtime.delete_confirmation = false;
+                runtime.pending_snippet_delete = None;
+                runtime.delete_title.clear();
+            });
+            update_history_view();
+        }
+        2 => {
+            with_runtime(|runtime| {
+                runtime.snippet_mode = true;
+                runtime.snippet_editor_visible = true;
+                runtime.snippet_editor_mode = SnippetEditorMode::New;
+                runtime.delete_confirmation = false;
+                runtime.pending_snippet_delete = None;
+                runtime.delete_title.clear();
+            });
+            ui::set_snippet_editor(true, true, "", "", "", "");
+            update_history_view();
+        }
+        3 => {
+            let Some(snippet) = selected_snippet() else {
+                return;
+            };
+            with_runtime(|runtime| {
+                runtime.snippet_mode = true;
+                runtime.snippet_editor_visible = true;
+                runtime.snippet_editor_mode = SnippetEditorMode::Edit(snippet.id);
+                runtime.delete_confirmation = false;
+            });
+            let tags = snippet
+                .tags
+                .iter()
+                .map(|tag| format!("#{}", tag.name))
+                .collect::<Vec<_>>()
+                .join(", ");
+            ui::set_snippet_editor(true, false, &snippet.title, &snippet.content, &tags, "");
+            update_history_view();
+        }
+        4 => begin_snippet_delete(),
+        5 => save_snippet(&title, &content, &tags),
+        6 => {
+            with_runtime(|runtime| {
+                runtime.snippet_editor_visible = false;
+                runtime.snippet_editor_mode = SnippetEditorMode::Closed;
+            });
+            ui::set_snippet_editor(false, false, "", "", "", "");
+            update_history_view();
+        }
+        7 => confirm_snippet_delete(),
+        8 => {
+            with_runtime(|runtime| {
+                runtime.delete_confirmation = false;
+                runtime.pending_snippet_delete = None;
+                runtime.delete_title.clear();
+            });
+            update_history_view();
+        }
+        9 => close_history(),
+        10 => navigate_history_selection(false),
+        11 => navigate_history_selection(true),
+        _ => {}
+    }
+}
+
+fn save_snippet(title: &str, content: &str, tags: &str) {
+    let editor_mode = with_runtime(|runtime| runtime.snippet_editor_mode);
+    let Some(save_target) = snippet_save_target(editor_mode) else {
+        return;
+    };
+    eprintln!(
+        "[snippets] saving {}",
+        match save_target {
+            SnippetSaveTarget::Create => "new item",
+            SnippetSaveTarget::Update(_) => "edit",
+        }
+    );
+    let Some(draft) = snippets::draft(title, content, tags) else {
+        ui::set_snippet_editor(
+            true,
+            editor_mode == SnippetEditorMode::New,
+            title,
+            content,
+            tags,
+            "Nome e testo sono obbligatori; testo max 1 MiB, max 32 tag da 64 byte.",
+        );
+        return;
+    };
+    let saved = with_runtime(|runtime| match save_target {
+        SnippetSaveTarget::Create => runtime.history.create_snippet(&draft).map(Some),
+        SnippetSaveTarget::Update(id) => runtime
+            .history
+            .update_snippet(id, &draft)
+            .map(|saved| saved.then_some(id)),
+    });
+    match saved {
+        Ok(Some(saved_id)) => {
+            let loaded = with_runtime(|runtime| runtime.history.snippets());
+            match loaded {
+                Ok(entries) => {
+                    eprintln!(
+                        "[snippets] saved id={saved_id}; ids={:?}",
+                        entries.iter().map(|snippet| snippet.id).collect::<Vec<_>>()
+                    );
+                    with_runtime(|runtime| {
+                        runtime.snippet_entries = entries;
+                        runtime.snippet_query.clear();
+                        runtime.snippet_selected = runtime
+                            .snippet_entries
+                            .iter()
+                            .position(|snippet| snippet.id == saved_id)
+                            .unwrap_or(0);
+                        runtime.snippet_mode = true;
+                        runtime.snippet_editor_visible = false;
+                        runtime.snippet_editor_mode = SnippetEditorMode::Closed;
+                        runtime.history_tab = HotkeyState::default();
+                        runtime.history_key_up_to_swallow = None;
+                    });
+                    ui::set_snippet_editor(false, false, "", "", "", "");
+                    update_history_view();
+                }
+                Err(_) => {
+                    eprintln!("[snippets] could not refresh snippet list");
+                    ui::set_snippet_editor(
+                        true,
+                        editor_mode == SnippetEditorMode::New,
+                        title,
+                        content,
+                        tags,
+                        "Impossibile aggiornare la lista.",
+                    );
+                }
+            }
+        }
+        Ok(None) => {
+            ui::set_snippet_editor(
+                true,
+                editor_mode == SnippetEditorMode::New,
+                title,
+                content,
+                tags,
+                "Snippet non trovato.",
+            );
+        }
+        Err(_) => {
+            eprintln!("[snippets] could not save snippet");
+            ui::set_snippet_editor(
+                true,
+                editor_mode == SnippetEditorMode::New,
+                title,
+                content,
+                tags,
+                "Impossibile salvare lo snippet.",
+            );
+        }
+    }
+}
+
+fn focus_history_window() {
+    if let Some(hwnd) = ui::history_hwnd() {
+        let hwnd = HWND(hwnd as *mut _);
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+            let _ = SetFocus(Some(hwnd));
+        }
+    }
+}
+
+fn activate_history_window() {
+    if let Some(hwnd) = ui::history_hwnd() {
+        let hwnd = HWND(hwnd as *mut _);
+        let current_thread = unsafe { GetCurrentThreadId() };
+        let foreground = unsafe { GetForegroundWindow() };
+        let foreground_thread = unsafe { GetWindowThreadProcessId(foreground, None) };
+        let attached = foreground_thread != 0
+            && foreground_thread != current_thread
+            && unsafe { AttachThreadInput(current_thread, foreground_thread, true).as_bool() };
+        let _ = unsafe { SetForegroundWindow(hwnd) };
+        if attached {
+            unsafe {
+                let _ = AttachThreadInput(current_thread, foreground_thread, false);
+            }
+        }
+    }
+}
+
+fn begin_snippet_delete() {
+    let Some(snippet) = selected_snippet() else {
+        return;
+    };
+    with_runtime(|runtime| {
+        runtime.delete_confirmation = true;
+        runtime.pending_snippet_delete = Some(snippet.id);
+        runtime.delete_title = snippet.title;
+    });
+    update_history_view();
+}
+
+fn confirm_snippet_delete() {
+    let id = with_runtime(|runtime| runtime.pending_snippet_delete);
+    let Some(id) = id else {
+        return;
+    };
+    let result = with_runtime(|runtime| runtime.history.delete_snippet(id));
+    match result {
+        Ok(_) => match with_runtime(|runtime| runtime.history.snippets()) {
+            Ok(entries) => with_runtime(|runtime| {
+                runtime.snippet_entries = entries;
+                runtime.snippet_selected = runtime
+                    .snippet_selected
+                    .min(runtime.snippet_entries.len().saturating_sub(1));
+                runtime.delete_confirmation = false;
+                runtime.pending_snippet_delete = None;
+                runtime.delete_title.clear();
+            }),
+            Err(_) => eprintln!("[snippets] could not refresh snippet list"),
+        },
+        Err(_) => eprintln!("[snippets] could not delete snippet"),
+    }
+    update_history_view();
 }
 
 fn close_history() {
@@ -1758,9 +2074,15 @@ fn close_history() {
         let visible = runtime.history_visible;
         runtime.history_visible = false;
         runtime.history_destination = None;
+        runtime.history_tab = HotkeyState::default();
+        runtime.snippet_editor_visible = false;
+        runtime.snippet_editor_mode = SnippetEditorMode::Closed;
+        runtime.delete_confirmation = false;
+        runtime.pending_snippet_delete = None;
         visible
     });
     if was_visible {
+        ui::set_snippet_editor(false, false, "", "", "", "");
         ui::hide_history();
     }
 }
@@ -1787,49 +2109,109 @@ fn capture_history_destination(foreground: Option<WindowId>) {
 }
 
 fn update_history_view() {
-    let (query, selected, search_open, search_focused, pinned_count, pinned, unpinned) =
-        with_runtime(|runtime| {
+    let (
+        query,
+        selected,
+        search_open,
+        search_focused,
+        pinned_count,
+        pinned,
+        entries,
+        snippet_mode,
+        delete_confirmation,
+        delete_title,
+    ) = with_runtime(|runtime| {
+        if runtime.snippet_mode {
+            let filtered = runtime
+                .snippet_entries
+                .iter()
+                .filter(|snippet| {
+                    snippets::matches_query(
+                        &snippet.title,
+                        &snippet.content,
+                        &snippet.tags,
+                        &runtime.snippet_query,
+                    )
+                })
+                .collect::<Vec<_>>();
+            runtime.snippet_selected = runtime
+                .snippet_selected
+                .min(filtered.len().saturating_sub(1));
+            let entries: Vec<ui::HistoryRow> = filtered
+                .iter()
+                .map(|snippet| ui::HistoryRow {
+                    label: history_preview(&snippet.title),
+                    detail: history_preview(&snippet.content),
+                    tags: snippet.tags.clone(),
+                })
+                .collect();
+            (
+                runtime.snippet_query.clone(),
+                runtime.snippet_selected,
+                runtime.history_search_open,
+                runtime.history_search_focused,
+                0,
+                Vec::new(),
+                entries,
+                true,
+                runtime.delete_confirmation,
+                runtime.delete_title.clone(),
+            )
+        } else {
             let filtered = runtime
                 .history_entries
                 .iter()
                 .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
                 .collect::<Vec<_>>();
-            let selected = runtime
+            runtime.history_selected = runtime
                 .history_selected
                 .min(filtered.len().saturating_sub(1));
-            runtime.history_selected = selected;
             let pinned_count = filtered.iter().take_while(|entry| entry.pinned).count();
             let make_rows = |rows: &[&crate::storage::Entry]| {
                 rows.iter()
                     .map(|entry| {
                         (
                             history_preview(&entry.text),
-                            clipboard_entry_type(&entry.text),
+                            clipboard_entry_type(&entry.text).to_owned(),
                         )
                     })
                     .collect::<Vec<_>>()
             };
             let pinned = make_rows(&filtered[..pinned_count]);
-            let unpinned = make_rows(&filtered[pinned_count..]);
+            let entries: Vec<ui::HistoryRow> = make_rows(&filtered[pinned_count..])
+                .into_iter()
+                .map(|(label, detail)| ui::HistoryRow {
+                    label,
+                    detail,
+                    tags: Vec::new(),
+                })
+                .collect();
             (
                 runtime.history_query.clone(),
-                selected,
+                runtime.history_selected,
                 runtime.history_search_open,
                 runtime.history_search_focused,
                 pinned_count,
                 pinned,
-                unpinned,
+                entries,
+                false,
+                false,
+                String::new(),
             )
-        });
-    ui::set_history(
-        &pinned,
-        &unpinned,
+        }
+    });
+    ui::set_history(ui::HistoryView {
+        pinned_entries: &pinned,
+        entries: &entries,
         pinned_count,
-        &query,
-        selected,
+        query: &query,
+        current: selected,
         search_open,
         search_focused,
-    );
+        snippet_mode,
+        delete_confirmation,
+        delete_title: &delete_title,
+    });
 }
 
 fn navigate_history(
@@ -1892,6 +2274,32 @@ fn clipboard_entry_type(text: &str) -> &'static str {
 }
 
 fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
+    if vk == VK_TAB.0 as u32 {
+        let (visible, swallow, toggle) = with_runtime(|runtime| {
+            let visible = runtime.history_visible;
+            let (swallow, toggle) = history_tab_edge(&mut runtime.history_tab, down, visible);
+            if toggle {
+                runtime.snippet_mode = !runtime.snippet_mode;
+                runtime.history_search_open = false;
+                runtime.history_search_focused = false;
+                runtime.delete_confirmation = false;
+                runtime.pending_snippet_delete = None;
+            }
+            (visible, swallow, toggle)
+        });
+        if toggle {
+            update_history_view();
+            eprintln!(
+                "[input] manager mode={}",
+                if with_runtime(|runtime| runtime.snippet_mode) {
+                    "snippet"
+                } else {
+                    "clipboard"
+                }
+            );
+        }
+        return visible && swallow;
+    }
     if !with_runtime(|runtime| runtime.history_visible) {
         return false;
     }
@@ -1904,54 +2312,91 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
     if !down {
         return true;
     }
+    if with_runtime(|runtime| runtime.delete_confirmation)
+        && vk != VK_RETURN.0 as u32
+        && vk != VK_ESCAPE.0 as u32
+    {
+        return true;
+    }
 
     match vk {
         value if value == VK_UP.0 as u32 || value == VK_DOWN.0 as u32 => {
-            with_runtime(|runtime| {
-                let count = runtime
-                    .history_entries
-                    .iter()
-                    .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
-                    .count();
-                navigate_history(
-                    &mut runtime.history_selected,
-                    runtime.history_search_open,
-                    &mut runtime.history_search_focused,
-                    count,
-                    value == VK_DOWN.0 as u32,
-                );
-            });
-            update_history_view();
+            navigate_history_selection(value == VK_DOWN.0 as u32);
         }
         value if value == VK_RETURN.0 as u32 => {
             with_runtime(|runtime| runtime.history_key_up_to_swallow = Some(value));
-            restore_history_selection();
-        }
-        value if value == VK_ESCAPE.0 as u32 => {
-            let search_open = with_runtime(|runtime| {
-                runtime.history_key_up_to_swallow = Some(value);
-                if runtime.history_search_open {
-                    runtime.history_search_open = false;
-                    runtime.history_search_focused = false;
-                    runtime.history_query.clear();
-                    true
-                } else {
-                    false
-                }
-            });
-            if search_open {
-                update_history_view();
+            if with_runtime(|runtime| runtime.delete_confirmation) {
+                confirm_snippet_delete();
+            } else if with_runtime(|runtime| runtime.snippet_mode) {
+                paste_snippet_selection();
             } else {
-                close_history();
+                restore_history_selection();
             }
         }
-        value if value == VK_F2.0 as u32 => toggle_history_pin(),
-        value if value == VK_DELETE.0 as u32 => delete_history_selection(),
+        value if value == VK_ESCAPE.0 as u32 => {
+            let (search_open, cancelled_delete) = with_runtime(|runtime| {
+                runtime.history_key_up_to_swallow = Some(value);
+                if runtime.delete_confirmation {
+                    runtime.delete_confirmation = false;
+                    runtime.pending_snippet_delete = None;
+                    (false, true)
+                } else if runtime.history_search_open {
+                    runtime.history_search_open = false;
+                    runtime.history_search_focused = false;
+                    if runtime.snippet_mode {
+                        runtime.snippet_query.clear();
+                    } else {
+                        runtime.history_query.clear();
+                    }
+                    (true, false)
+                } else {
+                    (false, false)
+                }
+            });
+            if search_open || cancelled_delete {
+                let _ = slint::invoke_from_event_loop(update_history_view);
+            } else {
+                eprintln!("[input] manager closed by Escape");
+                let _ = slint::invoke_from_event_loop(close_history);
+            }
+        }
+        value if value == VK_F2.0 as u32 => {
+            if with_runtime(|runtime| runtime.snippet_mode) {
+                activate_history_window();
+                let _ = slint::invoke_from_event_loop(|| {
+                    handle_history_action(3, -1, "".into(), "".into(), "".into());
+                });
+            } else {
+                toggle_history_pin();
+            }
+        }
+        value if value == VK_INSERT.0 as u32 => {
+            if with_runtime(|runtime| runtime.snippet_mode) {
+                activate_history_window();
+                let _ = slint::invoke_from_event_loop(|| {
+                    handle_history_action(2, -1, "".into(), "".into(), "".into());
+                });
+            }
+        }
+        value if value == VK_DELETE.0 as u32 => {
+            if with_runtime(|runtime| runtime.snippet_mode) {
+                if !with_runtime(|runtime| runtime.delete_confirmation) {
+                    begin_snippet_delete();
+                }
+            } else {
+                delete_history_selection();
+            }
+        }
         value if value == VK_BACK.0 as u32 => {
             with_runtime(|runtime| {
                 if runtime.history_search_open {
-                    runtime.history_query.pop();
-                    runtime.history_selected = 0;
+                    if runtime.snippet_mode {
+                        runtime.snippet_query.pop();
+                        runtime.snippet_selected = 0;
+                    } else {
+                        runtime.history_query.pop();
+                        runtime.history_selected = 0;
+                    }
                     runtime.history_search_focused = true;
                 }
             });
@@ -1965,7 +2410,11 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
                     runtime.history_search_open = true;
                     runtime.history_search_focused = true;
                 } else {
-                    runtime.history_query.push(' ');
+                    if runtime.snippet_mode {
+                        runtime.snippet_query.push(' ');
+                    } else {
+                        runtime.history_query.push(' ');
+                    }
                 }
             });
             update_history_view();
@@ -1979,7 +2428,11 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
             {
                 with_runtime(|runtime| {
                     if runtime.history_search_open {
-                        runtime.history_query.push_str(&text);
+                        if runtime.snippet_mode {
+                            runtime.snippet_query.push_str(&text);
+                        } else {
+                            runtime.history_query.push_str(&text);
+                        }
                         runtime.history_search_focused = true;
                     }
                 });
@@ -1988,6 +2441,46 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
         }
     }
     true
+}
+
+fn navigate_history_selection(down: bool) {
+    with_runtime(|runtime| {
+        if runtime.snippet_mode {
+            let count = runtime
+                .snippet_entries
+                .iter()
+                .filter(|snippet| {
+                    snippets::matches_query(
+                        &snippet.title,
+                        &snippet.content,
+                        &snippet.tags,
+                        &runtime.snippet_query,
+                    )
+                })
+                .count();
+            navigate_history(
+                &mut runtime.snippet_selected,
+                runtime.history_search_open,
+                &mut runtime.history_search_focused,
+                count,
+                down,
+            );
+        } else {
+            let count = runtime
+                .history_entries
+                .iter()
+                .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
+                .count();
+            navigate_history(
+                &mut runtime.history_selected,
+                runtime.history_search_open,
+                &mut runtime.history_search_focused,
+                count,
+                down,
+            );
+        }
+    });
+    update_history_view();
 }
 
 fn history_selection_after_reorder(
@@ -2079,9 +2572,20 @@ fn restore_history_selection() {
             return;
         }
     };
+    paste_selected_text(&entry.text);
+}
+
+fn paste_snippet_selection() {
+    let Some(snippet) = selected_snippet() else {
+        return;
+    };
+    paste_selected_text(&snippet.content);
+}
+
+fn paste_selected_text(text: &str) {
     let destination = with_runtime(|runtime| runtime.history_destination);
-    if set_clipboard_text(&entry.text).is_err() {
-        eprintln!("[clipboard] could not restore history entry");
+    if set_clipboard_text(text).is_err() {
+        eprintln!("[clipboard] could not prepare selected text for paste");
         return;
     }
     close_history();
@@ -2820,8 +3324,10 @@ unsafe extern "system" fn win_event(
     }
     if event == EVENT_SYSTEM_FOREGROUND {
         let history_window = ui::history_hwnd();
+        // Foreground events can arrive late; check the current window, not the event's stale HWND.
+        let foreground = window_id(unsafe { GetForegroundWindow() }).map(|id| id.0);
         let should_close_history = with_runtime(|runtime| {
-            runtime.history_visible && window_id(hwnd).map(|id| id.0) != history_window
+            history_should_close(runtime.history_visible, history_window, foreground)
         });
         if should_close_history {
             close_history();
@@ -2850,6 +3356,14 @@ unsafe extern "system" fn win_event(
         stop_preview_timer();
     }
     dispatch(action, overlay_hwnd);
+}
+
+fn history_should_close(
+    history_visible: bool,
+    history_window: Option<isize>,
+    foreground_window: Option<isize>,
+) -> bool {
+    history_visible && foreground_window != history_window
 }
 
 fn timer_fired() {
@@ -3358,6 +3872,19 @@ fn hotkey_edge(state: &mut HotkeyState, down: bool, chord_down: bool) -> (bool, 
     }
 }
 
+fn history_tab_edge(state: &mut HotkeyState, down: bool, manager_visible: bool) -> (bool, bool) {
+    let (swallow, toggle) = hotkey_edge(state, down, manager_visible);
+    (swallow, toggle && manager_visible)
+}
+
+fn snippet_save_target(mode: SnippetEditorMode) -> Option<SnippetSaveTarget> {
+    match mode {
+        SnippetEditorMode::Closed => None,
+        SnippetEditorMode::New => Some(SnippetSaveTarget::Create),
+        SnippetEditorMode::Edit(id) => Some(SnippetSaveTarget::Update(id)),
+    }
+}
+
 unsafe fn ctrl_shift_down() -> bool {
     unsafe {
         GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0
@@ -3369,6 +3896,13 @@ unsafe fn ctrl_shift_down() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_ignores_stale_foreground_events_after_activation() {
+        assert!(!history_should_close(true, Some(10), Some(10)));
+        assert!(history_should_close(true, Some(10), Some(20)));
+        assert!(!history_should_close(false, Some(10), Some(20)));
+    }
 
     #[test]
     fn shortcut_overlay_uses_two_thirds_of_negative_origin_work_area() {
@@ -3682,6 +4216,29 @@ mod tests {
         assert_eq!(hotkey_edge(&mut state, true, false), (false, false));
         assert_eq!(hotkey_edge(&mut state, true, true), (false, false));
         assert_eq!(hotkey_edge(&mut state, false, false), (false, false));
+    }
+
+    #[test]
+    fn history_tab_switches_once_per_press_and_passes_through_outside_manager() {
+        let mut state = HotkeyState::default();
+        assert_eq!(history_tab_edge(&mut state, true, true), (true, true));
+        assert_eq!(history_tab_edge(&mut state, true, true), (true, false));
+        assert_eq!(history_tab_edge(&mut state, false, true), (true, false));
+        assert_eq!(history_tab_edge(&mut state, true, false), (false, false));
+        assert_eq!(history_tab_edge(&mut state, false, false), (false, false));
+    }
+
+    #[test]
+    fn new_and_edit_snippet_modes_use_distinct_save_targets() {
+        assert_eq!(
+            snippet_save_target(SnippetEditorMode::New),
+            Some(SnippetSaveTarget::Create)
+        );
+        assert_eq!(
+            snippet_save_target(SnippetEditorMode::Edit(12)),
+            Some(SnippetSaveTarget::Update(12))
+        );
+        assert_eq!(snippet_save_target(SnippetEditorMode::Closed), None);
     }
 
     #[test]

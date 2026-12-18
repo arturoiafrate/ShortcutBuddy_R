@@ -48,6 +48,16 @@ clipboard for a manual paste.
 Press **Ctrl+Space** or **Arrow Up** from the first result to focus the search
 bar.
 
+Press **Tab** in the history window to switch between Clipboard and Snippet.
+Snippets are stored in the same local, unencrypted database, but do not expire
+and are not affected by clipboard capture being off. Search matches the title,
+text and tags. Select a snippet with the arrows and press **Enter** to paste it
+to the app that opened the manager. Use **Insert** or **+ Nuovo snippet** to add
+one, **F2** or **Modifica** to edit it, and **Delete** or **Elimina** to request
+deletion; press Enter to confirm or Esc to cancel. A snippet requires a title
+and text. Text is limited to 1 MiB. Add comma-separated hashtags, up to 32 tags
+of 64 bytes each.
+
 Choose **Modifica catalogo** from the tray menu to edit application profiles
 and shortcuts. A profile is matched by a unique executable file name (for
 example, `myapp.exe`). Select a profile or shortcut, edit its fields, and use

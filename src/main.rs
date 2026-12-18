@@ -6,6 +6,8 @@ mod clipboard;
 mod platform;
 mod shortcuts;
 #[cfg(any(windows, test))]
+mod snippets;
+#[cfg(any(windows, test))]
 mod storage;
 #[cfg(windows)]
 mod ui;

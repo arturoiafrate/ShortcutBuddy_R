@@ -7,10 +7,13 @@ use std::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::clipboard::{MAX_ENTRIES, MAX_HISTORY_BYTES, expiration_cutoff, should_capture};
+use crate::snippets::{Draft, Tag};
 
 const TIMESTAMP_SCHEMA_VERSION: i64 = 4;
 const PINNED_SCHEMA_VERSION: i64 = 5;
-const SCHEMA_VERSION: i64 = PINNED_SCHEMA_VERSION;
+const SNIPPET_SCHEMA_VERSION: i64 = 6;
+const SNIPPET_CREATED_AT_SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = SNIPPET_CREATED_AT_SCHEMA_VERSION;
 
 pub(crate) struct History {
     connection: Connection,
@@ -21,6 +24,16 @@ pub(crate) struct Entry {
     pub(crate) id: i64,
     pub(crate) text: String,
     pub(crate) pinned: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Snippet {
+    pub(crate) id: i64,
+    pub(crate) title: String,
+    pub(crate) content: String,
+    pub(crate) created_at: i64,
+    pub(crate) updated_at: i64,
+    pub(crate) tags: Vec<Tag>,
 }
 
 #[derive(Clone, Debug)]
@@ -44,6 +57,7 @@ pub(crate) struct CatalogShortcut {
 impl History {
     pub(crate) fn open(path: impl AsRef<Path>) -> rusqlite::Result<Self> {
         let connection = Connection::open(path)?;
+        connection.pragma_update(None, "foreign_keys", "ON")?;
         let now = unix_time_seconds()?;
         let schema_version: i64 =
             connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -105,6 +119,30 @@ impl History {
                 "ALTER TABLE clipboard_history
                  ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0",
                 [],
+            )?;
+        }
+        if schema_version < SNIPPET_SCHEMA_VERSION {
+            connection.execute_batch(
+                "CREATE TABLE snippets (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE snippet_tags (
+                    snippet_id INTEGER NOT NULL REFERENCES snippets(id) ON DELETE CASCADE,
+                    tag TEXT NOT NULL,
+                    normalized_tag TEXT NOT NULL,
+                    PRIMARY KEY (snippet_id, normalized_tag)
+                 );
+                 CREATE INDEX idx_snippets_updated_at
+                    ON snippets(updated_at DESC, id DESC);",
+            )?;
+        }
+        if schema_version < SNIPPET_CREATED_AT_SCHEMA_VERSION {
+            connection.execute_batch(
+                "ALTER TABLE snippets ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+                 UPDATE snippets SET created_at = updated_at WHERE created_at = 0;",
             )?;
         }
         connection.execute_batch(&format!(
@@ -564,6 +602,104 @@ impl History {
             .execute("DELETE FROM clipboard_history WHERE id = ?1", [id])?
             != 0)
     }
+
+    pub(crate) fn snippets(&self) -> rusqlite::Result<Vec<Snippet>> {
+        let mut statement = self.connection.prepare(
+            "SELECT s.id, s.title, s.content, s.created_at, s.updated_at,
+                    t.tag, t.normalized_tag
+             FROM snippets s
+             LEFT JOIN snippet_tags t ON t.snippet_id = s.id
+             ORDER BY s.updated_at DESC, s.id DESC, t.normalized_tag",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+            ))
+        })?;
+        let mut snippets: Vec<Snippet> = Vec::new();
+        for row in rows {
+            let (id, title, content, created_at, updated_at, tag_name, normalized_tag) = row?;
+            if snippets.last().is_none_or(|snippet| snippet.id != id) {
+                snippets.push(Snippet {
+                    id,
+                    title,
+                    content,
+                    created_at,
+                    updated_at,
+                    tags: Vec::new(),
+                });
+            }
+            if let (Some(name), Some(normalized)) = (tag_name, normalized_tag) {
+                snippets
+                    .last_mut()
+                    .unwrap()
+                    .tags
+                    .push(Tag { name, normalized });
+            }
+        }
+        Ok(snippets)
+    }
+
+    pub(crate) fn create_snippet(&mut self, draft: &Draft) -> rusqlite::Result<i64> {
+        self.save_snippet_at(None, draft, unix_time_millis()?)?
+            .ok_or(rusqlite::Error::InvalidQuery)
+    }
+
+    pub(crate) fn update_snippet(&mut self, id: i64, draft: &Draft) -> rusqlite::Result<bool> {
+        self.save_snippet_at(Some(id), draft, unix_time_millis()?)
+            .map(|saved| saved.is_some())
+    }
+
+    fn save_snippet_at(
+        &mut self,
+        id: Option<i64>,
+        draft: &Draft,
+        now: i64,
+    ) -> rusqlite::Result<Option<i64>> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let snippet_id = if let Some(id) = id {
+            if transaction.execute(
+                "UPDATE snippets SET title = ?1, content = ?2, updated_at = ?3 WHERE id = ?4",
+                params![draft.title, draft.content, now, id],
+            )? == 0
+            {
+                return Ok(None);
+            }
+            transaction.execute("DELETE FROM snippet_tags WHERE snippet_id = ?1", [id])?;
+            id
+        } else {
+            transaction.execute(
+                "INSERT INTO snippets (title, content, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?3)",
+                params![draft.title, draft.content, now],
+            )?;
+            transaction.last_insert_rowid()
+        };
+        for tag in &draft.tags {
+            transaction.execute(
+                "INSERT INTO snippet_tags (snippet_id, tag, normalized_tag)
+                 VALUES (?1, ?2, ?3)",
+                params![snippet_id, tag.name, tag.normalized],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(Some(snippet_id))
+    }
+
+    pub(crate) fn delete_snippet(&self, id: i64) -> rusqlite::Result<bool> {
+        Ok(self
+            .connection
+            .execute("DELETE FROM snippets WHERE id = ?1", [id])?
+            != 0)
+    }
 }
 
 fn unix_time_seconds() -> rusqlite::Result<i64> {
@@ -572,6 +708,14 @@ fn unix_time_seconds() -> rusqlite::Result<i64> {
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?
         .as_secs();
     i64::try_from(seconds).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+}
+
+fn unix_time_millis() -> rusqlite::Result<i64> {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?
+        .as_millis();
+    i64::try_from(millis).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
 }
 
 fn seed_default_catalog(connection: &Connection) -> rusqlite::Result<()> {
@@ -1483,5 +1627,184 @@ mod tests {
         );
         assert!(history.remove_catalog_profile(profile_id).unwrap());
         assert!(history.catalog_profile("custom.exe").unwrap().is_none());
+    }
+
+    #[test]
+    fn snippets_create_edit_search_order_and_delete_with_tags() {
+        let db = TempDb::new();
+        let mut history = History::open(&db.0).unwrap();
+        let first = crate::snippets::draft("First", "First content", "#Work, #Email").unwrap();
+        let second = crate::snippets::draft("Second", "Second content", "#home").unwrap();
+        let first_id = history.save_snippet_at(None, &first, 10).unwrap().unwrap();
+        let second_id = history.save_snippet_at(None, &second, 20).unwrap().unwrap();
+        let edited = crate::snippets::draft("Updated", "Changed content", "#Work, #work").unwrap();
+        history
+            .save_snippet_at(Some(first_id), &edited, 30)
+            .unwrap()
+            .unwrap();
+
+        let snippets = history.snippets().unwrap();
+        assert_eq!(snippets[0].id, first_id);
+        assert_eq!(snippets[0].title, "Updated");
+        assert_eq!(snippets[0].tags.len(), 1);
+        assert_eq!(snippets[0].tags[0].normalized, "work");
+        assert_eq!(snippets[0].created_at, 10);
+        assert_eq!(snippets[0].updated_at, 30);
+        assert_eq!(snippets[1].id, second_id);
+
+        let matches = snippets
+            .iter()
+            .filter(|snippet| {
+                crate::snippets::matches_query(
+                    &snippet.title,
+                    &snippet.content,
+                    &snippet.tags,
+                    "HOME",
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].id, second_id);
+
+        assert!(history.delete_snippet(first_id).unwrap());
+        assert!(!history.delete_snippet(first_id).unwrap());
+        assert_eq!(history.snippets().unwrap().len(), 1);
+        let orphan_tags: i64 = history
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM snippet_tags WHERE snippet_id = ?1",
+                [first_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(orphan_tags, 0);
+    }
+
+    #[test]
+    fn schema_v5_migration_adds_snippet_tables_without_changing_clipboard_data() {
+        let db = TempDb::new();
+        Connection::open(&db.0)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE clipboard_history (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     text TEXT NOT NULL UNIQUE,
+                     byte_len INTEGER NOT NULL CHECK (byte_len > 0),
+                     captured_at INTEGER NOT NULL DEFAULT 0,
+                     is_pinned INTEGER NOT NULL DEFAULT 0
+                 );
+                 INSERT INTO clipboard_history (text, byte_len, captured_at, is_pinned)
+                 VALUES ('keep existing', 13, 2000000000, 1);
+                 CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO preferences VALUES ('clipboard_capture_enabled', '1');
+                 PRAGMA user_version = 5;",
+            )
+            .unwrap();
+
+        let history = History::open(&db.0).unwrap();
+        assert_eq!(history.entries().unwrap()[0].text, "keep existing");
+        assert!(history.capture_enabled().unwrap());
+        assert!(history.snippets().unwrap().is_empty());
+        assert_eq!(
+            history
+                .connection
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            SCHEMA_VERSION
+        );
+    }
+
+    #[test]
+    fn schema_v6_migration_preserves_snippets_and_uses_updated_time_as_created_time() {
+        let db = TempDb::new();
+        Connection::open(&db.0)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE clipboard_history (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     text TEXT NOT NULL UNIQUE,
+                     byte_len INTEGER NOT NULL CHECK (byte_len > 0),
+                     captured_at INTEGER NOT NULL DEFAULT 0,
+                     is_pinned INTEGER NOT NULL DEFAULT 0
+                 );
+                 CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 CREATE TABLE applications (
+                     id INTEGER PRIMARY KEY, app_name TEXT NOT NULL UNIQUE,
+                     display_name TEXT NOT NULL, description TEXT,
+                     user_defined INTEGER NOT NULL DEFAULT 0,
+                     usage_count INTEGER NOT NULL DEFAULT 0, legacy_id INTEGER
+                 );
+                 CREATE TABLE shortcuts (
+                     id INTEGER PRIMARY KEY,
+                     app_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+                     keys_storage TEXT NOT NULL, description TEXT NOT NULL, category TEXT,
+                     user_defined INTEGER NOT NULL DEFAULT 0, default_keys TEXT NOT NULL,
+                     usage_count INTEGER NOT NULL DEFAULT 0, starred INTEGER NOT NULL DEFAULT 0,
+                     legacy_id INTEGER, UNIQUE (app_id, legacy_id)
+                 );
+                 CREATE TABLE snippets (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     title TEXT NOT NULL, content TEXT NOT NULL, updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE snippet_tags (
+                     snippet_id INTEGER NOT NULL REFERENCES snippets(id) ON DELETE CASCADE,
+                     tag TEXT NOT NULL, normalized_tag TEXT NOT NULL,
+                     PRIMARY KEY (snippet_id, normalized_tag)
+                 );
+                 INSERT INTO snippets (title, content, updated_at)
+                 VALUES ('Existing', 'Preserve me', 12345);
+                 PRAGMA user_version = 6;",
+            )
+            .unwrap();
+
+        let history = History::open(&db.0).unwrap();
+        let snippet = history.snippets().unwrap().remove(0);
+        assert_eq!(snippet.title, "Existing");
+        assert_eq!(snippet.content, "Preserve me");
+        assert_eq!(snippet.created_at, 12345);
+        assert_eq!(snippet.updated_at, 12345);
+    }
+
+    #[test]
+    fn failed_snippet_edit_keeps_the_existing_text_and_tags() {
+        let db = TempDb::new();
+        let mut history = History::open(&db.0).unwrap();
+        let original = crate::snippets::draft("Original", "Keep this", "#safe").unwrap();
+        let id = history
+            .save_snippet_at(None, &original, 10)
+            .unwrap()
+            .unwrap();
+        history
+            .connection
+            .execute_batch(
+                "CREATE TRIGGER reject_snippet_tag BEFORE INSERT ON snippet_tags
+                 BEGIN SELECT RAISE(ABORT, 'test failure'); END;",
+            )
+            .unwrap();
+
+        let changed = crate::snippets::draft("Changed", "Do not lose this", "#new").unwrap();
+        assert!(history.save_snippet_at(Some(id), &changed, 20).is_err());
+        let snippet = history.snippets().unwrap().remove(0);
+        assert_eq!(snippet.title, "Original");
+        assert_eq!(snippet.content, "Keep this");
+        assert_eq!(snippet.tags[0].normalized, "safe");
+    }
+
+    #[test]
+    fn create_snippet_inserts_without_replacing_existing_records() {
+        let db = TempDb::new();
+        let mut history = History::open(&db.0).unwrap();
+        let first = crate::snippets::draft("First", "Keep first", "").unwrap();
+        let second = crate::snippets::draft("Second", "Keep second", "").unwrap();
+
+        let first_id = history.create_snippet(&first).unwrap();
+        let second_id = history.create_snippet(&second).unwrap();
+
+        assert_ne!(first_id, second_id);
+        assert_eq!(history.snippets().unwrap().len(), 2);
+        assert!(history.update_snippet(first_id, &second).unwrap());
+        let snippets = history.snippets().unwrap();
+        assert_eq!(snippets.len(), 2);
+        assert!(snippets.iter().any(|snippet| snippet.id == second_id));
     }
 }
