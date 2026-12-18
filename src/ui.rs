@@ -6,6 +6,7 @@ use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
 thread_local! {
     static OVERLAY: RefCell<Option<slint::Weak<ShortcutOverlay>>> =
         const { RefCell::new(None) };
+    static SPLASH: RefCell<Option<SplashScreen>> = const { RefCell::new(None) };
     static HISTORY: RefCell<Option<ClipboardHistory>> =
         const { RefCell::new(None) };
     static CATALOG_EDITOR: RefCell<Option<CatalogEditor>> =
@@ -15,6 +16,22 @@ thread_local! {
 slint::slint! {
     #[edition = "1.19"]
     import { Button, ScrollView } from "std-widgets.slint";
+
+    export component SplashScreen inherits Window {
+        title: "ShortcutBuddy";
+        no-frame: true;
+        always-on-top: true;
+        preferred-width: 720px;
+        preferred-height: 405px;
+        background: #202026;
+
+        Image {
+            width: 100%;
+            height: 100%;
+            source: @image-url("../resources/assets/splashscreen_16_9.jpg");
+            image-fit: contain;
+        }
+    }
 
     export component ShortcutOverlay inherits Window {
         title: "ShortcutBuddy";
@@ -399,6 +416,33 @@ pub(crate) struct CatalogEditorView {
 
 pub(crate) struct Overlay(ShortcutOverlay);
 
+pub(crate) fn show_splash() -> Result<(), slint::PlatformError> {
+    let component = SplashScreen::new()?;
+    component.window().show()?;
+    SPLASH.with(|splash| *splash.borrow_mut() = Some(component));
+    Ok(())
+}
+
+pub(crate) fn hide_splash() {
+    SPLASH.with(|splash| {
+        if let Some(component) = splash.borrow_mut().take() {
+            let _ = component.window().hide();
+        }
+    });
+}
+
+pub(crate) fn splash_hwnd() -> Option<isize> {
+    SPLASH.with(|splash| splash.borrow().as_ref().and_then(hwnd_for_splash))
+}
+
+fn hwnd_for_splash(component: &SplashScreen) -> Option<isize> {
+    let handle = component.window().window_handle();
+    match handle.window_handle().ok()?.as_raw() {
+        raw_window_handle::RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
+
 impl Overlay {
     pub(crate) fn new() -> Result<Self, slint::PlatformError> {
         let component = ShortcutOverlay::new()?;
@@ -542,7 +586,19 @@ pub(crate) fn history_hwnd() -> Option<isize> {
     HISTORY.with(|history| history.borrow().as_ref().and_then(hwnd_for_history))
 }
 
+pub(crate) fn catalog_editor_hwnd() -> Option<isize> {
+    CATALOG_EDITOR.with(|editor| editor.borrow().as_ref().and_then(hwnd_for_editor))
+}
+
 fn hwnd_for_history(component: &ClipboardHistory) -> Option<isize> {
+    let handle = component.window().window_handle();
+    match handle.window_handle().ok()?.as_raw() {
+        raw_window_handle::RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
+
+fn hwnd_for_editor(component: &CatalogEditor) -> Option<isize> {
     let handle = component.window().window_handle();
     match handle.window_handle().ok()?.as_raw() {
         raw_window_handle::RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
