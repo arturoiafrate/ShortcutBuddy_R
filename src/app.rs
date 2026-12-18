@@ -191,19 +191,6 @@ impl Session {
         None
     }
 
-    pub(crate) fn navigate(&mut self, delta: isize, item_count: usize) -> Option<usize> {
-        let preview = self.preview.as_mut()?;
-        if item_count == 0 {
-            return None;
-        }
-        preview.engaged = true;
-        preview.selected = preview
-            .selected
-            .saturating_add_signed(delta)
-            .min(item_count - 1);
-        Some(preview.selected)
-    }
-
     pub(crate) fn selected(&self) -> Option<usize> {
         self.preview.map(|preview| preview.selected)
     }
@@ -226,6 +213,17 @@ impl Session {
         preview.engaged = true;
         preview.searching = true;
         preview.selected = 0;
+        true
+    }
+
+    pub(crate) fn stop_search(&mut self) -> bool {
+        let Some(preview) = self.preview.as_mut() else {
+            return false;
+        };
+        if !preview.searching {
+            return false;
+        }
+        preview.searching = false;
         true
     }
 
@@ -395,7 +393,7 @@ mod tests {
                 profile: ProfileId::Generic
             })
         );
-        assert_eq!(session.navigate(1, 5), Some(1));
+        assert_eq!(session.set_selected(1, 5), Some(1));
         assert_eq!(session.key_up(Key::LeftControl), None);
         assert_eq!(
             session.confirm(Some(A), true),
@@ -419,13 +417,35 @@ mod tests {
                 profile: ProfileId::Chrome
             })
         );
-        assert_eq!(session.navigate(2, 5), Some(2));
+        assert_eq!(session.set_selected(2, 5), Some(2));
         assert!(session.start_search());
         assert!(session.is_searching());
         assert_eq!(session.key_up(Key::LeftControl), None);
         assert!(session.is_visible());
         assert_eq!(session.destination(), Some(A));
         assert_eq!(session.profile(), Some(ProfileId::Chrome));
+        assert_eq!(
+            session.confirm(Some(A), true),
+            Some(Action::Confirm {
+                destination: A,
+                profile: ProfileId::Chrome,
+                selected: 0
+            })
+        );
+    }
+
+    #[test]
+    fn stopping_search_keeps_the_engaged_preview_open_for_escape_or_confirmation() {
+        let mut session = Session::default();
+        let _ = session.key_down(Key::LeftControl, T0, Some(A));
+        let _ = session.timer(T300, Some(A), true, ProfileId::Chrome);
+        assert!(session.start_search());
+
+        assert!(session.stop_search());
+        assert!(!session.is_searching());
+        assert!(session.is_visible());
+        assert_eq!(session.key_up(Key::LeftControl), None);
+        assert!(session.is_visible());
         assert_eq!(
             session.confirm(Some(A), true),
             Some(Action::Confirm {
@@ -497,12 +517,12 @@ mod tests {
             })
         );
         assert_eq!(session.profile(), Some(ProfileId::Chrome));
-        assert_eq!(session.navigate(-1, 5), Some(0));
-        assert_eq!(session.navigate(1, 5), Some(1));
-        assert_eq!(session.navigate(1, 5), Some(2));
-        assert_eq!(session.navigate(1, 5), Some(3));
-        assert_eq!(session.navigate(1, 5), Some(4));
-        assert_eq!(session.navigate(1, 5), Some(4));
+        assert_eq!(session.set_selected(0, 5), Some(0));
+        assert_eq!(session.set_selected(1, 5), Some(1));
+        assert_eq!(session.set_selected(2, 5), Some(2));
+        assert_eq!(session.set_selected(3, 5), Some(3));
+        assert_eq!(session.set_selected(4, 5), Some(4));
+        assert_eq!(session.set_selected(5, 5), Some(4));
         assert_eq!(
             session.confirm(Some(A), true),
             Some(Action::Confirm {

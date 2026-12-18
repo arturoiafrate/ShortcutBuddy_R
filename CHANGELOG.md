@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Expand the shortcut overlay to the target monitor's usable area, show up to
+  five favorites before a three-column shortcut grid, and navigate spatially
+  with all arrow keys. Space opens search; Esc closes search before cancelling.
 - Center the shortcut suggestion overlay on the work area of the original
   destination window's monitor.
 - Hide the console window in Windows release builds while keeping it available

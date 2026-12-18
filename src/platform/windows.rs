@@ -38,7 +38,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
     KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, ToUnicodeEx, VIRTUAL_KEY,
     VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F2, VK_F3, VK_F11, VK_F12, VK_LCONTROL,
-    VK_RCONTROL, VK_RETURN, VK_RMENU, VK_SHIFT, VK_SPACE, VK_UP,
+    VK_LEFT, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_SHIFT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
@@ -47,15 +47,15 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, EnableMenuItem, GWL_EXSTYLE,
-    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
-    HC_ACTION, HHOOK, HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IsWindow,
-    KBDLLHOOKSTRUCT, LoadIconW, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_STRING, OBJID_WINDOW,
-    SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
-    ShowWindow, TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
-    WM_KEYDOWN, WM_KEYUP, WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW,
-    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HC_ACTION,
+    HHOOK, HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT,
+    LoadIconW, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_STRING, OBJID_WINDOW, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
+    TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP,
+    WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_APPWINDOW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 const PREVIEW_DELAY_MS: u32 = 300;
@@ -128,7 +128,7 @@ struct PendingCatalogRestore {
     shortcut_id: i64,
 }
 
-type RefreshedCatalogView = Option<(Vec<String>, usize, String, bool)>;
+type RefreshedCatalogView = Option<(Vec<String>, Vec<bool>, usize, usize, String, bool)>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CatalogKeyAction {
@@ -1513,19 +1513,14 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
             }
 
             if down {
-                let handled = if vk == VK_UP.0 as u32 || vk == VK_DOWN.0 as u32 {
-                    with_runtime(|runtime| {
-                        if !runtime.session.is_visible() {
-                            return false;
-                        }
-                        let delta = if vk == VK_UP.0 as u32 { -1 } else { 1 };
-                        let item_count = runtime.visible_indices.len();
-                        if let Some(index) = runtime.session.navigate(delta, item_count) {
-                            ui::set_current(index);
-                            eprintln!("[input] selected catalog entry {index}");
-                        }
-                        true
-                    })
+                let handled = if matches!(
+                    vk,
+                    value if value == VK_UP.0 as u32
+                        || value == VK_DOWN.0 as u32
+                        || value == VK_LEFT.0 as u32
+                        || value == VK_RIGHT.0 as u32
+                ) {
+                    navigate_shortcut_grid(vk)
                 } else if vk == VK_RETURN.0 as u32 {
                     confirm_selection(false)
                 } else if vk == VK_ESCAPE.0 as u32 {
@@ -2168,6 +2163,81 @@ fn is_modifier_key(vk: u32) -> bool {
     )
 }
 
+fn navigate_shortcut_grid(vk: u32) -> bool {
+    let (handled, selected) = with_runtime(|runtime| {
+        if !runtime.session.is_visible() {
+            return (false, None);
+        }
+        let count = runtime.visible_indices.len();
+        let current = runtime.session.selected().unwrap_or(0);
+        let favorite_count = runtime
+            .active_catalog
+            .as_ref()
+            .map(|catalog| visible_catalog_favorite_count(catalog, &runtime.visible_indices))
+            .unwrap_or(0);
+        let selected = grid_neighbor(current, count, favorite_count, vk).unwrap_or(current);
+        (true, runtime.session.set_selected(selected, count))
+    });
+    if let Some(selected) = selected {
+        ui::set_current(selected);
+    }
+    handled
+}
+
+fn grid_neighbor(current: usize, count: usize, favorite_count: usize, key: u32) -> Option<usize> {
+    if count == 0 || current >= count {
+        return None;
+    }
+    let favorite_count = favorite_count.min(5).min(count);
+    if current < favorite_count {
+        return match key {
+            value if value == VK_LEFT.0 as u32 => current.checked_sub(1),
+            value if value == VK_RIGHT.0 as u32 => {
+                (current + 1 < favorite_count).then_some(current + 1)
+            }
+            value if value == VK_DOWN.0 as u32 => {
+                let grid_count = count - favorite_count;
+                if grid_count > 0 {
+                    Some(favorite_count + current.min(2).min(grid_count - 1))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+    }
+
+    let grid_index = current - favorite_count;
+    let column = grid_index % 3;
+    let row_start = favorite_count + grid_index / 3 * 3;
+    let row_end = (row_start + 3).min(count);
+    match key {
+        value if value == VK_LEFT.0 as u32 => (current > row_start).then_some(current - 1),
+        value if value == VK_RIGHT.0 as u32 => (current + 1 < row_end).then_some(current + 1),
+        value if value == VK_UP.0 as u32 => {
+            if grid_index < 3 {
+                if favorite_count > 0 {
+                    Some(column.min(favorite_count - 1))
+                } else {
+                    None
+                }
+            } else {
+                Some(current - 3)
+            }
+        }
+        value if value == VK_DOWN.0 as u32 => {
+            let next_row_start = row_start + 3;
+            let next_row_count = count.saturating_sub(next_row_start).min(3);
+            if next_row_count > 0 {
+                Some(next_row_start + column.min(next_row_count - 1))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 fn selected_catalog_shortcut(runtime: &Runtime) -> Option<(i64, CatalogShortcut, usize)> {
     let catalog = runtime.active_catalog.as_ref()?;
     let selected = runtime.session.selected()?;
@@ -2263,23 +2333,25 @@ fn refresh_catalog_view(selected_shortcut_id: i64) {
             .session
             .set_selected(selected, indices.len())
             .unwrap_or(0);
-        let labels = visible_catalog_labels(&catalog_labels(&profile), &indices);
+        let (labels, favorites, favorite_count) = visible_catalog_view(&profile, &indices);
         runtime.visible_indices = indices;
         runtime.active_catalog = Some(profile);
         Ok(Some((
             labels,
+            favorites,
+            favorite_count,
             selected,
             query,
             runtime.session.is_searching(),
         )))
     });
     match refreshed {
-        Ok(Some((labels, selected, query, searching))) => {
-            ui::set_entry_labels(&labels);
+        Ok(Some((labels, favorites, _favorite_count, selected, query, searching))) => {
+            ui::set_entry_labels(&labels, &favorites);
             ui::set_search(&query, searching);
             ui::set_current(selected);
         }
-        Ok(None) => ui::set_entry_labels(&[]),
+        Ok(None) => ui::set_entry_labels(&[], &[]),
         Err(error) => eprintln!("[catalog] could not refresh shortcuts: {error}"),
     }
 }
@@ -2301,16 +2373,12 @@ fn handle_search_key(vk: u32, scan_code: u32, down: bool) -> Option<bool> {
     }
 
     match vk {
-        v if v == VK_UP.0 as u32 || v == VK_DOWN.0 as u32 => {
-            with_runtime(|runtime| {
-                let delta = if v == VK_UP.0 as u32 { -1 } else { 1 };
-                if let Some(index) = runtime
-                    .session
-                    .navigate(delta, runtime.visible_indices.len())
-                {
-                    ui::set_current(index);
-                }
-            });
+        v if v == VK_UP.0 as u32
+            || v == VK_DOWN.0 as u32
+            || v == VK_LEFT.0 as u32
+            || v == VK_RIGHT.0 as u32 =>
+        {
+            let _ = navigate_shortcut_grid(v);
         }
         v if v == VK_RETURN.0 as u32 => {
             let _ = confirm_selection(true);
@@ -2341,16 +2409,18 @@ fn start_search() -> bool {
             .as_ref()
             .map(|catalog| matching_catalog_indices(catalog, ""))
             .unwrap_or_else(|| shortcuts::matching_indices(profile, ""));
-        let labels = runtime.active_catalog.as_ref().map(catalog_labels);
+        let labels = runtime
+            .active_catalog
+            .as_ref()
+            .map(|catalog| visible_catalog_view(catalog, &indices));
         runtime.visible_indices = indices.clone();
         Some((profile, indices, labels))
     });
     let Some((profile, indices, labels)) = started else {
         return false;
     };
-    if let Some(labels) = labels {
-        let labels = visible_catalog_labels(&labels, &indices);
-        ui::set_entry_labels(&labels);
+    if let Some((labels, favorites, _)) = labels {
+        ui::set_entry_labels(&labels, &favorites);
     } else {
         ui::set_entries(shortcuts::profile(profile), &indices);
     }
@@ -2386,14 +2456,16 @@ fn change_search_query(change: impl FnOnce(&mut String)) {
             .as_ref()
             .map(|catalog| matching_catalog_indices(catalog, &query))
             .unwrap_or_else(|| shortcuts::matching_indices(profile, &query));
-        let labels = runtime.active_catalog.as_ref().map(catalog_labels);
+        let labels = runtime
+            .active_catalog
+            .as_ref()
+            .map(|catalog| visible_catalog_view(catalog, &indices));
         runtime.visible_indices = indices.clone();
         Some((profile, query, indices, labels))
     });
     if let Some((profile, query, indices, labels)) = updated {
-        if let Some(labels) = labels {
-            let labels = visible_catalog_labels(&labels, &indices);
-            ui::set_entry_labels(&labels);
+        if let Some((labels, favorites, _)) = labels {
+            ui::set_entry_labels(&labels, &favorites);
         } else {
             ui::set_entries(shortcuts::profile(profile), &indices);
         }
@@ -2403,12 +2475,52 @@ fn change_search_query(change: impl FnOnce(&mut String)) {
 }
 
 fn clear_search_or_cancel() {
-    if !with_runtime(|runtime| runtime.search_query.is_empty()) {
-        change_search_query(String::clear);
-        return;
+    let (closed_search, action, hwnd) = with_runtime(|runtime| {
+        if runtime.session.stop_search() {
+            runtime.search_query.clear();
+            let Some(profile) = runtime.session.profile() else {
+                return (None, None, runtime.overlay_hwnd);
+            };
+            let indices = runtime
+                .active_catalog
+                .as_ref()
+                .map(|catalog| matching_catalog_indices(catalog, ""))
+                .unwrap_or_else(|| shortcuts::matching_indices(profile, ""));
+            let labels = runtime
+                .active_catalog
+                .as_ref()
+                .map(|catalog| visible_catalog_view(catalog, &indices));
+            runtime.visible_indices = indices.clone();
+            runtime.session.set_selected(0, indices.len());
+            (Some((profile, indices, labels)), None, runtime.overlay_hwnd)
+        } else {
+            (None, runtime.session.cancel(), runtime.overlay_hwnd)
+        }
+    });
+    if let Some((profile, indices, labels)) = closed_search {
+        if let Some((labels, favorites, _)) = labels {
+            ui::set_entry_labels(&labels, &favorites);
+        } else {
+            ui::set_entries(shortcuts::profile(profile), &indices);
+        }
+        ui::set_search("", false);
+        ui::set_current(0);
+        let status = with_runtime(|runtime| {
+            runtime
+                .active_catalog
+                .as_ref()
+                .map(|catalog| catalog_action_status(&catalog.name))
+                .unwrap_or_else(|| {
+                    format!(
+                        "{} · Space to search · release Ctrl to cancel",
+                        shortcuts::profile(profile).name
+                    )
+                })
+        });
+        ui::set_status(&status);
+    } else {
+        dispatch(action, hwnd);
     }
-    let (action, hwnd) = with_runtime(|runtime| (runtime.session.cancel(), runtime.overlay_hwnd));
-    dispatch(action, hwnd);
 }
 
 fn confirm_selection(search_only: bool) -> bool {
@@ -2505,6 +2617,35 @@ fn visible_catalog_labels(labels: &[String], indices: &[usize]) -> Vec<String> {
         .iter()
         .filter_map(|index| labels.get(*index).cloned())
         .collect()
+}
+
+fn visible_catalog_view(
+    catalog: &CatalogProfile,
+    indices: &[usize],
+) -> (Vec<String>, Vec<bool>, usize) {
+    let labels = catalog_labels(catalog);
+    (
+        visible_catalog_labels(&labels, indices),
+        indices
+            .iter()
+            .filter_map(|index| catalog.shortcuts.get(*index))
+            .map(|shortcut| shortcut.starred)
+            .collect::<Vec<_>>(),
+        visible_catalog_favorite_count(catalog, indices),
+    )
+}
+
+fn visible_catalog_favorite_count(catalog: &CatalogProfile, indices: &[usize]) -> usize {
+    indices
+        .iter()
+        .take_while(|index| {
+            catalog
+                .shortcuts
+                .get(**index)
+                .is_some_and(|shortcut| shortcut.starred)
+        })
+        .take(5)
+        .count()
 }
 
 fn catalog_label(shortcut: &CatalogShortcut) -> String {
@@ -2672,7 +2813,9 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
                 .as_ref()
                 .map(|catalog| matching_catalog_indices(catalog, ""))
                 .unwrap_or_else(|| (0..selected_profile.shortcuts.len()).collect());
-            let labels = catalog.as_ref().map(catalog_labels);
+            let labels = catalog
+                .as_ref()
+                .map(|catalog| visible_catalog_view(catalog, &indices));
             let profile_name = catalog
                 .as_ref()
                 .map(|catalog| catalog.name.as_str())
@@ -2685,9 +2828,8 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
                 runtime.active_catalog = catalog;
                 runtime.pending_catalog_restore = None;
             });
-            if let Some(labels) = labels {
-                let labels = visible_catalog_labels(&labels, &indices);
-                ui::set_entry_labels(&labels);
+            if let Some((labels, favorites, _)) = labels {
+                ui::set_entry_labels(&labels, &favorites);
             } else {
                 ui::set_entries(selected_profile, &indices);
             }
@@ -3014,18 +3156,34 @@ fn executable_for_window(hwnd: HWND) -> Option<String> {
 
 fn show_overlay(hwnd: isize, destination: WindowId) {
     let hwnd = HWND(hwnd as *mut _);
-    let position = centered_overlay_position(hwnd, HWND(destination.0 as *mut _));
+    let bounds = shortcut_overlay_bounds_for_window(HWND(destination.0 as *mut _));
     unsafe {
+        if let Some(bounds) = bounds {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                bounds.left,
+                bounds.top,
+                bounds.right - bounds.left,
+                bounds.bottom - bounds.top,
+                SWP_NOACTIVATE,
+            );
+        } else {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        let (x, y, flags) = position.map_or(
-            (0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE),
-            |(x, y)| (x, y, SWP_NOSIZE | SWP_NOACTIVATE),
-        );
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, 0, 0, flags);
     }
 }
 
-fn centered_overlay_position(hwnd: HWND, destination: HWND) -> Option<(i32, i32)> {
+fn shortcut_overlay_bounds_for_window(destination: HWND) -> Option<RECT> {
     let monitor = unsafe { MonitorFromWindow(destination, MONITOR_DEFAULTTONEAREST) };
     if monitor.0.is_null() {
         return None;
@@ -3039,22 +3197,22 @@ fn centered_overlay_position(hwnd: HWND, destination: HWND) -> Option<(i32, i32)
         return None;
     }
 
-    let mut window_rect = RECT::default();
-    unsafe { GetWindowRect(hwnd, &mut window_rect) }.ok()?;
-    Some(centered_position(info.rcWork, window_rect))
+    Some(shortcut_overlay_bounds(info.rcWork))
 }
 
-fn centered_position(work_area: RECT, window: RECT) -> (i32, i32) {
-    let width = window.right - window.left;
-    let height = window.bottom - window.top;
-    let max_x = (work_area.right - width).max(work_area.left);
-    let max_y = (work_area.bottom - height).max(work_area.top);
-    (
-        (work_area.left + (work_area.right - work_area.left - width) / 2)
-            .clamp(work_area.left, max_x),
-        (work_area.top + (work_area.bottom - work_area.top - height) / 2)
-            .clamp(work_area.top, max_y),
-    )
+fn shortcut_overlay_bounds(work_area: RECT) -> RECT {
+    let work_width = (work_area.right - work_area.left).max(1);
+    let work_height = (work_area.bottom - work_area.top).max(1);
+    let width = (work_width * 68 / 100).clamp(1, work_width);
+    let height = (work_height * 70 / 100).clamp(1, work_height);
+    let left = work_area.left + (work_width - width) / 2;
+    let top = work_area.top + (work_height - height) / 2;
+    RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    }
 }
 
 fn hide_overlay(hwnd: isize) {
@@ -3104,39 +3262,85 @@ mod tests {
     use super::*;
 
     #[test]
-    fn overlay_position_centers_in_monitor_work_area_including_negative_coordinates() {
+    fn shortcut_overlay_uses_two_thirds_of_negative_origin_work_area() {
         let work_area = RECT {
             left: -1920,
             top: 40,
             right: 0,
             bottom: 1040,
         };
-        let window = RECT {
-            left: 0,
-            top: 0,
-            right: 460,
-            bottom: 320,
-        };
-
-        assert_eq!(centered_position(work_area, window), (-1190, 380));
+        let bounds = shortcut_overlay_bounds(work_area);
+        assert_eq!(
+            (bounds.left, bounds.top, bounds.right, bounds.bottom),
+            (-1613, 190, -308, 890)
+        );
     }
 
     #[test]
-    fn overlay_position_stays_within_work_area_when_window_is_too_large() {
+    fn shortcut_overlay_bounds_scale_to_small_work_area() {
         let work_area = RECT {
             left: 100,
             top: 50,
             right: 900,
             bottom: 650,
         };
-        let window = RECT {
-            left: 0,
-            top: 0,
-            right: 1000,
-            bottom: 700,
-        };
+        let bounds = shortcut_overlay_bounds(work_area);
+        assert_eq!(
+            (bounds.left, bounds.top, bounds.right, bounds.bottom),
+            (228, 140, 772, 560)
+        );
+    }
 
-        assert_eq!(centered_position(work_area, window), (100, 50));
+    #[test]
+    fn shortcut_grid_navigation_uses_five_favorites_and_three_columns() {
+        assert_eq!(grid_neighbor(0, 14, 5, VK_LEFT.0 as u32), None);
+        assert_eq!(grid_neighbor(0, 14, 5, VK_RIGHT.0 as u32), Some(1));
+        assert_eq!(grid_neighbor(4, 14, 5, VK_DOWN.0 as u32), Some(7));
+        assert_eq!(grid_neighbor(6, 14, 5, VK_UP.0 as u32), Some(1));
+        assert_eq!(grid_neighbor(6, 14, 5, VK_DOWN.0 as u32), Some(9));
+        assert_eq!(grid_neighbor(7, 14, 5, VK_RIGHT.0 as u32), None);
+        assert_eq!(grid_neighbor(13, 14, 5, VK_DOWN.0 as u32), None);
+    }
+
+    #[test]
+    fn shortcut_grid_navigation_handles_no_favorites_and_incomplete_rows() {
+        assert_eq!(grid_neighbor(0, 8, 0, VK_UP.0 as u32), None);
+        assert_eq!(grid_neighbor(0, 8, 0, VK_DOWN.0 as u32), Some(3));
+        assert_eq!(grid_neighbor(4, 8, 0, VK_DOWN.0 as u32), Some(7));
+        assert_eq!(grid_neighbor(5, 8, 0, VK_DOWN.0 as u32), Some(7));
+        assert_eq!(grid_neighbor(7, 8, 0, VK_DOWN.0 as u32), None);
+        assert_eq!(grid_neighbor(0, 0, 0, VK_RIGHT.0 as u32), None);
+    }
+
+    #[test]
+    fn favorites_row_caps_at_five_and_keeps_non_favorites_out_of_it() {
+        let catalog = CatalogProfile {
+            id: 1,
+            app_name: "test.exe".into(),
+            name: "Test".into(),
+            user_defined: false,
+            shortcuts: (0..7)
+                .map(|id| CatalogShortcut {
+                    id,
+                    keys_storage: "[]".into(),
+                    description: String::new(),
+                    starred: true,
+                    user_defined: false,
+                })
+                .chain([CatalogShortcut {
+                    id: 8,
+                    keys_storage: "[]".into(),
+                    description: String::new(),
+                    starred: false,
+                    user_defined: false,
+                }])
+                .collect(),
+        };
+        assert_eq!(
+            visible_catalog_favorite_count(&catalog, &(0..8).collect::<Vec<_>>()),
+            5
+        );
+        assert_eq!(visible_catalog_favorite_count(&catalog, &[7]), 0);
     }
 
     #[test]

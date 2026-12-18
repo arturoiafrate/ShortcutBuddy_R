@@ -6,18 +6,23 @@ ShortcutBuddy_R is a Windows-first Rust rewrite of [ShortcutBuddy](https://githu
 The Windows executable
 shows a Slint overlay with shortcuts for Chrome or Notepad, detected from the
 foreground process. Other apps use a generic shortcut list. Hold Ctrl for
-300 ms, use the arrow keys to select, press Enter to send, or Esc to cancel.
+300 ms to show the overlay. It fills about 68% of the target monitor's usable
+width and 70% of its usable height. Favorites appear first (up to five), then
+the other shortcuts appear in a three-column grid. Use the arrow keys to select,
+press Enter to send, or Esc to cancel.
 Enter closes the overlay, waits for Ctrl to be released, then sends the selected
 shortcut only if the original window is still in the foreground. Releasing Ctrl
-without using an arrow key closes the overlay.
+without using an arrow key or opening search closes the overlay.
 
-Press Space in the visible overlay to search the current app profile; release
-Ctrl and type to filter its shortcuts. Ctrl+Shift+F12 pauses the shortcut
+Press Space in the visible overlay to show search; type to filter the current
+app profile's shortcuts. Esc closes search and clears the filter; press Esc
+again to cancel the overlay. Ctrl+Shift+F12 pauses the shortcut
 reminder monitor without closing the app. Clipboard controls remain independent.
 Use the tray menu to resume, pause, or exit. US keyboard-layout and mixed-DPI
-verification remain deferred until before adopting Slint for the editors.
-In a catalog overlay, F2 toggles the selected shortcut's favorite and F3 starts
-a default-key restore; press Enter to confirm or Esc to cancel.
+behavior still require verification on a Windows desktop.
+In a catalog overlay, F2 toggles the selected shortcut's favorite and updates
+the favorites row. F3 starts a default-key restore; press Enter to confirm or
+Esc to cancel.
 
 Clipboard capture is off on first launch. Press **Ctrl+Shift+F11** or use the
 tray menu to enable or disable it; that choice persists across restarts. The

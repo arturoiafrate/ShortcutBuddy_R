@@ -33,75 +33,198 @@ slint::slint! {
         }
     }
 
+    component ShortcutCard inherits Rectangle {
+        in property<string> label;
+        in property<string> keys;
+        in property<bool> selected;
+        in property<bool> favorite;
+
+        background: selected ? #292e43 : #191c25;
+        border-width: selected ? 1px : 0px;
+        border-color: #6879b6;
+        border-radius: 9px;
+
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+            Text {
+                text: root.label;
+                color: root.selected ? #f3f4fb : #c4c9d8;
+                font-size: 13px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle {
+                    visible: root.keys != "";
+                    width: 112px;
+                    height: 23px;
+                    background: #11141d;
+                    border-width: 1px;
+                    border-color: #353b4d;
+                    border-radius: 6px;
+                    Text {
+                        text: root.keys;
+                        color: #cbd1e5;
+                        font-size: 10px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle { width: 100%; }
+                Text {
+                    visible: root.favorite;
+                    text: "★";
+                    color: #f5cb79;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
     export component ShortcutOverlay inherits Window {
         title: "ShortcutBuddy";
         no-frame: true;
         always-on-top: true;
-        preferred-width: 460px;
-        preferred-height: 320px;
-        background: #202026;
+        preferred-width: 900px;
+        preferred-height: 600px;
+        background: #11131a;
 
         in-out property<int> current;
         in-out property<string> status;
         in property<[string]> entries;
+        in property<[string]> key-combinations;
+        in property<[string]> favorites;
+        in property<[string]> favorite-key-combinations;
+        in property<[bool]> remaining-favorites;
+        in property<int> favorite-count;
+        in property<int> entry-count;
         in property<string> query;
         in property<bool> searching;
         in property<bool> has-entries;
 
         VerticalLayout {
-            padding: 12px;
-            spacing: 6px;
-            Text {
-                text: "ShortcutBuddy — " + status;
-                color: #8fb8ff;
-                font-size: 12px;
+            padding: 20px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 10px;
+                Rectangle {
+                    width: 38px;
+                    height: 38px;
+                    background: #25283a;
+                    border-radius: 10px;
+                    Text {
+                        text: "⌘";
+                        color: #a9baff;
+                        font-size: 20px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                VerticalLayout {
+                    spacing: 1px;
+                    Text {
+                        text: "Shortcuts";
+                        color: #f0f1f8;
+                        font-size: 17px;
+                    }
+                    Text {
+                        text: root.status;
+                        color: #9298ac;
+                        font-size: 11px;
+                    }
+                }
+                Rectangle { width: 100%; }
+                Rectangle {
+                    width: 46px;
+                    height: 24px;
+                    background: #202332;
+                    border-radius: 12px;
+                    Text {
+                        text: "LIVE";
+                        color: #a9baff;
+                        font-size: 10px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
             }
             Rectangle {
                 visible: root.searching;
-                height: 28px;
-                background: #292932;
-                Text {
-                    x: 8px;
-                    text: root.query == "" ? "Type to search…" : root.query;
-                    color: #e8e8ee;
-                    vertical-alignment: center;
+                height: 38px;
+                background: #1b1e29;
+                border-radius: 9px;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    spacing: 8px;
+                    Text { text: "⌕"; color: #8c96b1; font-size: 18px; vertical-alignment: center; }
+                    Text {
+                        text: root.query == "" ? "Search shortcuts…" : root.query;
+                        color: root.query == "" ? #737b91 : #edf0fb;
+                        vertical-alignment: center;
+                    }
                 }
             }
+            Text {
+                visible: root.favorite-count > 0;
+                text: "FAVORITES";
+                color: #747d95;
+                font-size: 10px;
+            }
+            HorizontalLayout {
+                visible: root.favorite-count > 0;
+                height: 92px;
+                spacing: 8px;
+                for entry[idx] in favorites: ShortcutCard {
+                    width: 19%;
+                    height: 92px;
+                    label: entry;
+                    keys: favorite-key-combinations[idx];
+                    selected: idx == root.current;
+                    favorite: true;
+                }
+            }
+            Text {
+                visible: root.entry-count > 0;
+                text: "ALL SHORTCUTS";
+                color: #747d95;
+                font-size: 10px;
+            }
             ScrollView {
-                height: 170px;
-                content-height: entries.length * 34px;
-                content-y: min(0px, 136px - root.current * 34px);
+                visible: root.entry-count > 0;
+                height: 100%;
+                content-height: ((root.entries.length + 2) / 3) * 102px;
+                content-y: min(0px, 90px - (max(root.current - root.favorite-count, 0) / 3) * 102px);
                 VerticalLayout {
-                    height: entries.length * 34px;
-                    for entry[idx] in entries: Rectangle {
-                        height: 34px;
-                        Rectangle {
-                            x: 0;
-                            y: 0;
-                            width: 100%;
-                            height: 100%;
-                            background: idx == root.current ? #3d3d5c : transparent;
-                        }
-                        Text {
-                            text: entry;
-                            color: #e8e8ee;
-                            vertical-alignment: center;
+                    height: ((root.entries.length + 2) / 3) * 102px;
+                    spacing: 8px;
+                    for row in ((root.entries.length + 2) / 3): HorizontalLayout {
+                        height: 94px;
+                        spacing: 8px;
+                        for column in 3: ShortcutCard {
+                            width: 31%;
+                            height: 94px;
+                            visible: row * 3 + column < root.entry-count;
+                            label: root.entries[row * 3 + column];
+                            keys: root.key-combinations[row * 3 + column];
+                            selected: root.favorite-count + row * 3 + column == root.current;
+                            favorite: root.remaining-favorites[row * 3 + column];
                         }
                     }
                 }
             }
             Text {
-                visible: root.searching && !root.has-entries;
+                visible: !root.has-entries;
+                height: 100%;
                 text: "No shortcuts found";
-                color: #aaa;
+                color: #858da2;
                 vertical-alignment: center;
             }
-            Rectangle { height: 100%; }
             Text {
-                text: root.searching
-                    ? "↑/↓ select · Enter select · Esc clear/cancel"
-                    : "Space search · ↑/↓ select · Enter select · Esc cancel";
-                color: #777;
+                text: "← → ↑ ↓ Navigate    ·    Enter Select    ·    Space Search    ·    Esc Close search / cancel";
+                color: #858ca0;
                 font-size: 10px;
             }
         }
@@ -640,15 +763,10 @@ pub(crate) fn set_entries(profile: &crate::shortcuts::Profile, indices: &[usize]
     });
 }
 
-pub(crate) fn set_entry_labels(labels: &[String]) {
+pub(crate) fn set_entry_labels(labels: &[String], entry_favorites: &[bool]) {
     OVERLAY.with(|overlay| {
         if let Some(component) = overlay.borrow().as_ref().and_then(slint::Weak::upgrade) {
-            component.set_entries(ModelRc::from(Rc::new(VecModel::from(
-                labels
-                    .iter()
-                    .map(Into::into)
-                    .collect::<Vec<slint::SharedString>>(),
-            ))));
+            set_entry_models(&component, labels, entry_favorites);
             component.set_has_entries(!labels.is_empty());
         }
     });
@@ -659,14 +777,64 @@ fn set_entries_on(
     profile: &crate::shortcuts::Profile,
     indices: &[usize],
 ) {
-    component.set_entries(ModelRc::from(Rc::new(VecModel::from(
-        indices
-            .iter()
-            .filter_map(|index| profile.shortcuts.get(*index))
-            .map(|shortcut| shortcut.label.into())
-            .collect::<Vec<_>>(),
-    ))));
+    let labels = indices
+        .iter()
+        .filter_map(|index| profile.shortcuts.get(*index))
+        .map(|shortcut| shortcut.label.to_owned())
+        .collect::<Vec<_>>();
+    set_entry_models(component, &labels, &vec![false; labels.len()]);
     component.set_has_entries(!indices.is_empty());
+}
+
+fn set_entry_models(component: &ShortcutOverlay, labels: &[String], entry_favorites: &[bool]) {
+    let favorite_count = entry_favorites
+        .iter()
+        .take_while(|favorite| **favorite)
+        .take(5)
+        .count()
+        .min(labels.len());
+    let mut favorite_labels = Vec::with_capacity(favorite_count);
+    let mut favorite_combinations = Vec::with_capacity(favorite_count);
+    let mut descriptions = Vec::with_capacity(labels.len() - favorite_count);
+    let mut combinations = Vec::with_capacity(labels.len() - favorite_count);
+    let mut favorites = Vec::with_capacity(labels.len() - favorite_count);
+    for (index, label) in labels.iter().enumerate() {
+        let favorite = entry_favorites.get(index).copied().unwrap_or(false);
+        let label = if favorite {
+            label.strip_prefix("★ ").unwrap_or(label)
+        } else {
+            label.as_str()
+        };
+        let (combination, description) = label
+            .split_once(" — ")
+            .map_or(("", label), |(combination, description)| {
+                (combination, description)
+            });
+        if index < favorite_count {
+            favorite_labels.push(description.into());
+            favorite_combinations.push(combination.into());
+        } else {
+            descriptions.push(description.into());
+            combinations.push(combination.into());
+            favorites.push(favorite);
+        }
+    }
+    let entry_count = descriptions.len();
+    while descriptions.len() % 3 != 0 && !descriptions.is_empty() {
+        descriptions.push("".into());
+        combinations.push("".into());
+        favorites.push(false);
+    }
+
+    component.set_entries(ModelRc::from(Rc::new(VecModel::from(descriptions))));
+    component.set_key_combinations(ModelRc::from(Rc::new(VecModel::from(combinations))));
+    component.set_favorites(ModelRc::from(Rc::new(VecModel::from(favorite_labels))));
+    component.set_favorite_key_combinations(ModelRc::from(Rc::new(VecModel::from(
+        favorite_combinations,
+    ))));
+    component.set_remaining_favorites(ModelRc::from(Rc::new(VecModel::from(favorites))));
+    component.set_favorite_count(favorite_count as i32);
+    component.set_entry_count(entry_count as i32);
 }
 
 pub(crate) fn set_search(query: &str, searching: bool) {
