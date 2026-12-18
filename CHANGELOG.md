@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Center the shortcut suggestion overlay on the work area of the original
+  destination window's monitor.
 - Hide the console window in Windows release builds while keeping it available
   for debug diagnostics.
 - Show the original Java splash image during startup, and use its logo for the
