@@ -35,7 +35,7 @@ slint::slint! {
 
     component ShortcutCard inherits Rectangle {
         in property<string> label;
-        in property<string> keys;
+        in property<[string]> keys;
         in property<bool> selected;
         in property<bool> favorite;
 
@@ -49,42 +49,53 @@ slint::slint! {
         }
 
         VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
             padding: 10px;
             spacing: 8px;
             Text {
                 text: root.label;
+                width: root.width - 34px;
                 color: root.selected ? #ffffff : #d1d5e2;
                 font-size: 13px;
+                font-weight: 600;
                 vertical-alignment: center;
                 overflow: elide;
             }
             HorizontalLayout {
-                spacing: 6px;
-                Rectangle {
-                    visible: root.keys != "";
-                    width: 112px;
+                spacing: 4px;
+                for key in root.keys: Rectangle {
+                    width: 56px;
                     height: 23px;
                     background: #121621dd;
                     border-width: 1px;
                     border-color: #ffffff20;
                     border-radius: 7px;
                     Text {
-                        text: root.keys;
+                        text: key;
                         color: #cbd1e5;
-                        font-size: 10px;
+                        font-size: 9px;
+                        font-weight: 600;
                         horizontal-alignment: center;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
-                Rectangle { width: 100%; }
-                Text {
-                    visible: root.favorite;
-                    text: "★";
-                    color: #f5cb79;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                }
             }
+        }
+        Text {
+            visible: root.favorite;
+            x: root.width - 26px;
+            y: 8px;
+            width: 16px;
+            height: 18px;
+            text: "★";
+            color: #f5cb79;
+            font-size: 12px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
 
@@ -101,12 +112,13 @@ slint::slint! {
         in-out property<int> current;
         in-out property<string> status;
         in property<[string]> entries;
-        in property<[string]> key-combinations;
+        in property<[[string]]> key-combinations;
         in property<[string]> favorites;
-        in property<[string]> favorite-key-combinations;
+        in property<[[string]]> favorite-key-combinations;
         in property<[bool]> remaining-favorites;
         in property<int> favorite-count;
         in property<int> entry-count;
+        in property<int> scroll-row;
         in property<string> query;
         in property<bool> searching;
         in property<bool> has-entries;
@@ -181,15 +193,27 @@ slint::slint! {
                 drop-shadow-color: #7188fa22;
                 drop-shadow-blur: 14px;
                 drop-shadow-offset-y: 2px;
-                HorizontalLayout {
-                    padding-left: 12px;
-                    spacing: 8px;
-                    Text { text: "⌕"; color: #8c96b1; font-size: 18px; vertical-alignment: center; }
-                    Text {
-                        text: root.query == "" ? "Search shortcuts…" : root.query;
-                        color: root.query == "" ? #737b91 : #edf0fb;
-                        vertical-alignment: center;
-                    }
+                Text {
+                    x: 12px;
+                    y: 0px;
+                    width: 22px;
+                    height: 100%;
+                    text: "⌕";
+                    color: #8c96b1;
+                    font-size: 18px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                Text {
+                    x: 42px;
+                    y: 0px;
+                    width: root.width - 80px;
+                    height: 100%;
+                    text: root.query == "" ? "Search shortcuts…" : root.query;
+                    color: root.query == "" ? #737b91 : #edf0fb;
+                    horizontal-alignment: left;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
             }
             if root.favorite-count > 0: VerticalLayout {
@@ -222,7 +246,7 @@ slint::slint! {
                 visible: root.entry-count > 0;
                 height: 100%;
                 content-height: ((root.entries.length + 2) / 3) * 102px;
-                content-y: min(0px, 90px - (max(root.current - root.favorite-count, 0) / 3) * 102px);
+                content-y: min(0px, 90px - root.scroll-row * 102px);
                 animate content-y { duration: 160ms; easing: ease-out; }
                 VerticalLayout {
                     height: ((root.entries.length + 2) / 3) * 102px;
@@ -262,55 +286,228 @@ slint::slint! {
         title: "ShortcutBuddy — Clipboard";
         no-frame: true;
         always-on-top: true;
-        preferred-width: 520px;
-        preferred-height: 420px;
-        background: #202026;
+        preferred-width: 540px;
+        preferred-height: 470px;
+        background: #11141df5;
 
         in property<int> current;
         in property<string> query;
+        in property<bool> search-open;
         in property<bool> search-focused;
+        in property<[string]> pinned-entries;
+        in property<[string]> pinned-types;
         in property<[string]> entries;
+        in property<[string]> entry-types;
+        in property<int> pinned-current;
+        in property<int> entry-current;
 
         VerticalLayout {
-            padding: 14px;
-            spacing: 8px;
-            Text {
-                text: "Clipboard history";
-                color: #8fb8ff;
-                font-size: 16px;
-            }
-            Rectangle {
-                height: 30px;
-                background: root.search-focused ? #3d3d5c : #292932;
-                Text {
-                    x: 8px;
-                    text: root.query == "" ? "Type to search…" : root.query;
-                    color: #e8e8ee;
-                    vertical-alignment: center;
+            width: 100%;
+            height: root.height - 32px;
+            alignment: start;
+            padding: 12px;
+            spacing: 0px;
+            HorizontalLayout {
+                width: 100%;
+                height: 56px;
+                spacing: 12px;
+                Rectangle {
+                    width: 38px;
+                    height: 38px;
+                    background: #778afa18;
+                    border-width: 1px;
+                    border-color: #aebcff22;
+                    border-radius: 12px;
+                    Text {
+                        x: 0px;
+                        y: 0px;
+                        width: 100%;
+                        height: 100%;
+                        text: "▣";
+                        color: #aebcff;
+                        font-size: 20px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text { text: "Clipboard"; color: #f0f2f8; font-size: 15px; font-weight: 600; }
+                    Text { text: "Elementi copiati di recente"; color: #8c93a8; font-size: 11px; }
+                }
+                Rectangle { width: 100%; }
+                Rectangle {
+                    width: 110px;
+                    height: 27px;
+                    background: #ffffff05;
+                    border-width: 1px;
+                    border-color: #292e3d;
+                    border-radius: 8px;
+                    Text {
+                        x: 0px;
+                        y: 0px;
+                        width: 100%;
+                        height: 100%;
+                        text: "Ctrl + Shift + V";
+                        color: #c6cce0;
+                        font-size: 10px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
             }
-            for entry[idx] in entries: Rectangle {
-                height: 42px;
-                background: idx == root.current ? #3d3d5c : #292932;
+            Rectangle {
+                height: root.search-open ? 39px : 0px;
+                opacity: root.search-open ? 1 : 0;
+                background: #10131b;
+                border-width: 1px;
+                border-color: root.search-focused ? #8296ff88 : #292e3d;
+                border-radius: 10px;
+                animate height, opacity { duration: 140ms; easing: ease-out; }
                 Text {
-                    x: 8px;
-                    text: entry;
-                    color: #e8e8ee;
+                    x: 11px;
+                    y: 0px;
+                    width: 22px;
+                    height: 100%;
+                    text: "⌕";
+                    color: #60687c;
+                    font-size: 17px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    x: 40px;
+                    y: 0px;
+                    width: root.width - 115px;
+                    height: 100%;
+                    text: root.query == "" ? "Cerca nella cronologia…" : root.query;
+                    color: root.query == "" ? #60687c : #f0f2f8;
                     vertical-alignment: center;
                     overflow: elide;
                 }
             }
-            if entries.length == 0: Text {
-                text: root.query == "" ? "Clipboard history is empty" : "No results";
-                color: #aaa;
+            if pinned-entries.length > 0: VerticalLayout {
+                width: 100%;
+                alignment: start;
+                spacing: 5px;
+                Text {
+                    width: 100%;
+                    text: "FISSATI";
+                    color: #60687c;
+                    font-size: 9px;
+                    font-weight: 700;
+                    letter-spacing: 1px;
+                    horizontal-alignment: left;
+                }
+                ScrollView {
+                    width: 100%;
+                    height: min(pinned-entries.length * 53px, 120px);
+                    content-height: pinned-entries.length * 53px;
+                    content-y: min(0px, 120px - (root.pinned-current + 1) * 53px);
+                    animate content-y { duration: 140ms; easing: ease-out; }
+                    VerticalLayout {
+                        width: 100%;
+                        alignment: start;
+                        spacing: 5px;
+                        for entry[idx] in pinned-entries: Rectangle {
+                            width: 100%;
+                            height: 48px;
+                            background: idx == root.pinned-current ? #7188fa18 : #ffffff04;
+                            border-width: idx == root.pinned-current ? 1px : 0px;
+                            border-color: #94a6ff45;
+                            border-radius: 10px;
+                            animate background, border-color { duration: 110ms; easing: ease-out; }
+                            HorizontalLayout {
+                                width: 100%;
+                                padding-left: 2px;
+                                spacing: 10px;
+                                Text { width: 30px; text: "★"; color: #f5cb79; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: entry; color: #f0f2f8; font-size: 12px; font-weight: 600; overflow: elide; }
+                                    Text { text: root.pinned-types[idx]; color: #60687c; font-size: 10px; }
+                                }
+                                Rectangle { width: 100%; }
+                            }
+                        }
+                    }
+                }
+            }
+            if entries.length > 0: VerticalLayout {
+                width: 100%;
+                alignment: start;
+                vertical-stretch: 1;
+                spacing: 5px;
+                HorizontalLayout {
+                    width: 100%;
+                    Text {
+                        text: "RECENTI";
+                        color: #60687c;
+                        font-size: 9px;
+                        font-weight: 700;
+                        letter-spacing: 1px;
+                        horizontal-alignment: left;
+                    }
+                    Rectangle { width: 100%; }
+                    Text {
+                        text: "· " + root.entries.length + " elementi";
+                        color: #60687c;
+                        font-size: 9px;
+                    }
+                }
+                ScrollView {
+                    width: 100%;
+                    vertical-stretch: 1;
+                    content-height: entries.length * 53px;
+                    content-y: min(0px, 180px - (root.entry-current + 1) * 53px);
+                    animate content-y { duration: 140ms; easing: ease-out; }
+                    VerticalLayout {
+                        width: 100%;
+                        alignment: start;
+                        spacing: 5px;
+                        for entry[idx] in entries: Rectangle {
+                            width: 100%;
+                            height: 48px;
+                            background: root.pinned-entries.length + idx == root.current ? #7188fa18 : #ffffff04;
+                            border-width: root.pinned-entries.length + idx == root.current ? 1px : 0px;
+                            border-color: #94a6ff45;
+                            border-radius: 10px;
+                            animate background, border-color { duration: 110ms; easing: ease-out; }
+                            HorizontalLayout {
+                                width: 100%;
+                                padding-left: 2px;
+                                spacing: 10px;
+                                Text { width: 30px; text: "☆"; color: #7d8499; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text { text: entry; color: #f0f2f8; font-size: 12px; font-weight: 600; overflow: elide; }
+                                    Text { text: root.entry-types[idx]; color: #60687c; font-size: 10px; }
+                                }
+                                Rectangle { width: 100%; }
+                            }
+                        }
+                    }
+                }
+            }
+            if pinned-entries.length + entries.length == 0: Text {
+                vertical-stretch: 1;
+                text: root.query == "" ? "La cronologia è vuota" : "Nessun elemento trovato";
+                color: #8c93a8;
+                horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            Rectangle { height: 100%; }
-            Text {
-                text: "F2 pin/unpin · ↑/↓ select · Enter restore · Del remove · Esc close";
-                color: #777;
-                font-size: 10px;
-            }
+        }
+        Text {
+            x: 12px;
+            y: root.height - 24px;
+            width: root.width - 24px;
+            height: 14px;
+            text: "↑ ↓ naviga    ·    F2 fissa    ·    Invio ripristina    ·    Del elimina    ·    Spazio cerca    ·    Esc ricerca/chiudi";
+            color: #858ca0;
+            font-size: 10px;
+            font-weight: 600;
         }
     }
 
@@ -717,17 +914,48 @@ pub(crate) fn hide_history() {
     });
 }
 
-pub(crate) fn set_history(entries: &[String], query: &str, current: usize, search_focused: bool) {
+pub(crate) fn set_history(
+    pinned_entries: &[(String, &'static str)],
+    entries: &[(String, &'static str)],
+    pinned_count: usize,
+    query: &str,
+    current: usize,
+    search_open: bool,
+    search_focused: bool,
+) {
     HISTORY.with(|history| {
         if let Some(component) = history.borrow().as_ref() {
-            component.set_entries(ModelRc::from(Rc::new(VecModel::from(
-                entries
-                    .iter()
-                    .map(Into::into)
-                    .collect::<Vec<slint::SharedString>>(),
-            ))));
+            let labels = |rows: &[(String, &'static str)]| {
+                ModelRc::from(Rc::new(VecModel::from(
+                    rows.iter()
+                        .map(|(text, _)| text.as_str().into())
+                        .collect::<Vec<slint::SharedString>>(),
+                )))
+            };
+            let types = |rows: &[(String, &'static str)]| {
+                ModelRc::from(Rc::new(VecModel::from(
+                    rows.iter()
+                        .map(|(_, kind)| (*kind).into())
+                        .collect::<Vec<slint::SharedString>>(),
+                )))
+            };
+            component.set_pinned_entries(labels(pinned_entries));
+            component.set_pinned_types(types(pinned_entries));
+            component.set_entries(labels(entries));
+            component.set_entry_types(types(entries));
+            component.set_pinned_current(if current < pinned_count {
+                current as i32
+            } else {
+                -1
+            });
+            component.set_entry_current(if current >= pinned_count {
+                (current - pinned_count) as i32
+            } else {
+                -1
+            });
             component.set_query(query.into());
             component.set_current(current as i32);
+            component.set_search_open(search_open);
             component.set_search_focused(search_focused);
         }
     });
@@ -779,8 +1007,16 @@ pub(crate) fn set_current(index: usize) {
     OVERLAY.with(|overlay| {
         if let Some(component) = overlay.borrow().as_ref().and_then(slint::Weak::upgrade) {
             component.set_current(index as i32);
+            component.set_scroll_row(selected_grid_row(
+                index,
+                component.get_favorite_count().max(0) as usize,
+            ) as i32);
         }
     });
+}
+
+fn selected_grid_row(index: usize, favorite_count: usize) -> usize {
+    index.saturating_sub(favorite_count) / 3
 }
 
 pub(crate) fn set_overlay_open(open: bool) {
@@ -848,29 +1084,43 @@ fn set_entry_models(component: &ShortcutOverlay, labels: &[String], entry_favori
             });
         if index < favorite_count {
             favorite_labels.push(description.into());
-            favorite_combinations.push(combination.into());
+            favorite_combinations.push(split_keycaps(combination));
         } else {
             descriptions.push(description.into());
-            combinations.push(combination.into());
+            combinations.push(split_keycaps(combination));
             favorites.push(favorite);
         }
     }
     let entry_count = descriptions.len();
     while descriptions.len() % 3 != 0 && !descriptions.is_empty() {
         descriptions.push("".into());
-        combinations.push("".into());
+        combinations.push(Vec::new());
         favorites.push(false);
     }
 
     component.set_entries(ModelRc::from(Rc::new(VecModel::from(descriptions))));
-    component.set_key_combinations(ModelRc::from(Rc::new(VecModel::from(combinations))));
+    let keycap_models = |combinations: Vec<Vec<slint::SharedString>>| {
+        ModelRc::from(Rc::new(VecModel::from(
+            combinations
+                .into_iter()
+                .map(|keys| ModelRc::from(Rc::new(VecModel::from(keys))))
+                .collect::<Vec<_>>(),
+        )))
+    };
+    component.set_key_combinations(keycap_models(combinations));
     component.set_favorites(ModelRc::from(Rc::new(VecModel::from(favorite_labels))));
-    component.set_favorite_key_combinations(ModelRc::from(Rc::new(VecModel::from(
-        favorite_combinations,
-    ))));
+    component.set_favorite_key_combinations(keycap_models(favorite_combinations));
     component.set_remaining_favorites(ModelRc::from(Rc::new(VecModel::from(favorites))));
     component.set_favorite_count(favorite_count as i32);
     component.set_entry_count(entry_count as i32);
+}
+
+fn split_keycaps(combination: &str) -> Vec<slint::SharedString> {
+    combination
+        .split('+')
+        .filter(|key| !key.is_empty())
+        .map(Into::into)
+        .collect()
 }
 
 pub(crate) fn set_native_backdrop(enabled: bool) {
@@ -901,4 +1151,29 @@ pub(crate) fn set_status(status: &str) {
 pub(crate) fn selected_entry(profile: crate::shortcuts::ProfileId, index: usize) -> &'static str {
     let shortcuts = crate::shortcuts::profile(profile).shortcuts;
     shortcuts[index.min(shortcuts.len() - 1)].label
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{selected_grid_row, split_keycaps};
+
+    #[test]
+    fn horizontal_selection_changes_do_not_scroll_to_another_grid_row() {
+        assert_eq!(selected_grid_row(5, 5), selected_grid_row(6, 5));
+        assert_eq!(selected_grid_row(6, 5), selected_grid_row(7, 5));
+        assert_eq!(selected_grid_row(7, 5), 0);
+        assert_eq!(selected_grid_row(8, 5), 1);
+        assert_eq!(selected_grid_row(0, 5), 0);
+    }
+
+    #[test]
+    fn shortcut_chords_are_rendered_as_individual_keycaps() {
+        assert_eq!(
+            split_keycaps("Ctrl+Shift+T"),
+            ["Ctrl", "Shift", "T"]
+                .map(slint::SharedString::from)
+                .to_vec()
+        );
+        assert!(split_keycaps("").is_empty());
+    }
 }

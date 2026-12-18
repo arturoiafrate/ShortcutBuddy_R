@@ -60,7 +60,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const PREVIEW_DELAY_MS: u32 = 300;
 const TO_UNICODE_NO_STATE_CHANGE: u32 = 4;
-const HISTORY_VISIBLE_ROWS: usize = 6;
 const CF_UNICODETEXT: u32 = 13;
 
 struct Runtime {
@@ -79,6 +78,7 @@ struct Runtime {
     own_clipboard_sequence: Option<u32>,
     history_visible: bool,
     history_key_up_to_swallow: Option<u32>,
+    history_search_open: bool,
     history_search_focused: bool,
     history_entries: Vec<crate::storage::Entry>,
     history_query: String,
@@ -239,6 +239,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             own_clipboard_sequence: None,
             history_visible: false,
             history_key_up_to_swallow: None,
+            history_search_open: false,
             history_search_focused: false,
             history_entries: Vec::new(),
             history_query: String::new(),
@@ -1734,7 +1735,8 @@ fn open_history() {
     let (action, overlay_hwnd) = with_runtime(|runtime| {
         runtime.history_entries = entries;
         runtime.history_query.clear();
-        runtime.history_selected = 0;
+        runtime.history_selected = initial_history_selection(&runtime.history_entries);
+        runtime.history_search_open = false;
         runtime.history_search_focused = false;
         runtime.history_visible = true;
         (runtime.session.cancel(), runtime.overlay_hwnd)
@@ -1761,6 +1763,10 @@ fn close_history() {
     }
 }
 
+fn initial_history_selection(entries: &[crate::storage::Entry]) -> usize {
+    entries.iter().position(|entry| !entry.pinned).unwrap_or(0)
+}
+
 fn capture_history_destination(foreground: Option<WindowId>) {
     let history_hwnd = ui::history_hwnd();
     let overlay_hwnd = ui::hwnd();
@@ -1779,44 +1785,54 @@ fn capture_history_destination(foreground: Option<WindowId>) {
 }
 
 fn update_history_view() {
-    let (query, selected, search_focused, rows) = with_runtime(|runtime| {
-        let filtered = runtime
-            .history_entries
-            .iter()
-            .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
-            .collect::<Vec<_>>();
-        let selected = runtime
-            .history_selected
-            .min(filtered.len().saturating_sub(1));
-        runtime.history_selected = selected;
-        let (range, selected) = history_window(filtered.len(), selected);
-        let rows = filtered
-            .get(range)
-            .unwrap_or_default()
-            .iter()
-            .map(|entry| history_preview(&entry.text, entry.pinned))
-            .collect::<Vec<_>>();
-        (
-            runtime.history_query.clone(),
-            selected,
-            runtime.history_search_focused,
-            rows,
-        )
-    });
-    ui::set_history(&rows, &query, selected, search_focused);
-}
-
-fn history_window(length: usize, selected: usize) -> (std::ops::Range<usize>, usize) {
-    let selected = selected.min(length.saturating_sub(1));
-    let start = selected
-        .saturating_sub(HISTORY_VISIBLE_ROWS / 2)
-        .min(length.saturating_sub(HISTORY_VISIBLE_ROWS));
-    let end = (start + HISTORY_VISIBLE_ROWS).min(length);
-    (start..end, selected - start)
+    let (query, selected, search_open, search_focused, pinned_count, pinned, unpinned) =
+        with_runtime(|runtime| {
+            let filtered = runtime
+                .history_entries
+                .iter()
+                .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
+                .collect::<Vec<_>>();
+            let selected = runtime
+                .history_selected
+                .min(filtered.len().saturating_sub(1));
+            runtime.history_selected = selected;
+            let pinned_count = filtered.iter().take_while(|entry| entry.pinned).count();
+            let make_rows = |rows: &[&crate::storage::Entry]| {
+                rows.iter()
+                    .map(|entry| {
+                        (
+                            history_preview(&entry.text),
+                            clipboard_entry_type(&entry.text),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let pinned = make_rows(&filtered[..pinned_count]);
+            let unpinned = make_rows(&filtered[pinned_count..]);
+            (
+                runtime.history_query.clone(),
+                selected,
+                runtime.history_search_open,
+                runtime.history_search_focused,
+                pinned_count,
+                pinned,
+                unpinned,
+            )
+        });
+    ui::set_history(
+        &pinned,
+        &unpinned,
+        pinned_count,
+        &query,
+        selected,
+        search_open,
+        search_focused,
+    );
 }
 
 fn navigate_history(
     selected: &mut usize,
+    search_open: bool,
     search_focused: &mut bool,
     result_count: usize,
     down: bool,
@@ -1832,15 +1848,15 @@ fn navigate_history(
             *selected = (*selected + 1).min(result_count - 1);
         }
     } else if !*search_focused {
-        if *selected == 0 {
+        if search_open && *selected == 0 {
             *search_focused = true;
-        } else {
+        } else if *selected > 0 {
             *selected -= 1;
         }
     }
 }
 
-fn history_preview(text: &str, pinned: bool) -> String {
+fn history_preview(text: &str) -> String {
     let mut characters = text.chars();
     let preview = characters
         .by_ref()
@@ -1853,15 +1869,23 @@ fn history_preview(text: &str, pinned: bool) -> String {
             }
         })
         .collect::<String>();
-    let preview = if characters.next().is_some() {
+    if characters.next().is_some() {
         format!("{preview}…")
     } else {
         preview
-    };
-    if pinned {
-        format!("[PIN] {preview}")
+    }
+}
+
+fn clipboard_entry_type(text: &str) -> &'static str {
+    // shortcut: infer only plain-text links/emails; extend when capture supports richer formats.
+    let trimmed = text.trim();
+    let lowercase = trimmed.to_ascii_lowercase();
+    if lowercase.starts_with("https://") || lowercase.starts_with("http://") {
+        "Link · testo"
+    } else if trimmed.contains('@') && trimmed.rsplit_once('.').is_some() {
+        "Indirizzo email · testo"
     } else {
-        preview
+        "Testo"
     }
 }
 
@@ -1889,6 +1913,7 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
                     .count();
                 navigate_history(
                     &mut runtime.history_selected,
+                    runtime.history_search_open,
                     &mut runtime.history_search_focused,
                     count,
                     value == VK_DOWN.0 as u32,
@@ -1901,16 +1926,32 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
             restore_history_selection();
         }
         value if value == VK_ESCAPE.0 as u32 => {
-            with_runtime(|runtime| runtime.history_key_up_to_swallow = Some(value));
-            close_history();
+            let search_open = with_runtime(|runtime| {
+                runtime.history_key_up_to_swallow = Some(value);
+                if runtime.history_search_open {
+                    runtime.history_search_open = false;
+                    runtime.history_search_focused = false;
+                    runtime.history_query.clear();
+                    true
+                } else {
+                    false
+                }
+            });
+            if search_open {
+                update_history_view();
+            } else {
+                close_history();
+            }
         }
         value if value == VK_F2.0 as u32 => toggle_history_pin(),
         value if value == VK_DELETE.0 as u32 => delete_history_selection(),
         value if value == VK_BACK.0 as u32 => {
             with_runtime(|runtime| {
-                runtime.history_query.pop();
-                runtime.history_selected = 0;
-                runtime.history_search_focused = true;
+                if runtime.history_search_open {
+                    runtime.history_query.pop();
+                    runtime.history_selected = 0;
+                    runtime.history_search_focused = true;
+                }
             });
             update_history_view();
         }
@@ -1918,11 +1959,11 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
             let control_down =
                 unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0;
             with_runtime(|runtime| {
-                if control_down {
+                if !runtime.history_search_open || control_down {
+                    runtime.history_search_open = true;
                     runtime.history_search_focused = true;
                 } else {
                     runtime.history_query.push(' ');
-                    runtime.history_search_focused = true;
                 }
             });
             update_history_view();
@@ -1935,8 +1976,10 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
                     translate_search_key_for_window(unsafe { GetForegroundWindow() }, vk, scan_code)
             {
                 with_runtime(|runtime| {
-                    runtime.history_query.push_str(&text);
-                    runtime.history_search_focused = true;
+                    if runtime.history_search_open {
+                        runtime.history_query.push_str(&text);
+                        runtime.history_search_focused = true;
+                    }
                 });
                 update_history_view();
             }
@@ -3530,15 +3573,6 @@ mod tests {
     }
 
     #[test]
-    fn history_window_keeps_selection_visible_at_both_ends() {
-        assert_eq!(history_window(0, 0), (0..0, 0));
-        assert_eq!(history_window(3, 2), (0..3, 2));
-        assert_eq!(history_window(20, 0), (0..6, 0));
-        assert_eq!(history_window(20, 19), (14..20, 5));
-        assert_eq!(history_window(20, 10), (7..13, 3));
-    }
-
-    #[test]
     fn pin_reordering_keeps_the_same_filtered_history_item_selected() {
         let entries = [
             crate::storage::Entry {
@@ -3561,33 +3595,78 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_history_initially_selects_the_first_recent_entry() {
+        let entries = [
+            crate::storage::Entry {
+                id: 1,
+                text: "favorite".into(),
+                pinned: true,
+            },
+            crate::storage::Entry {
+                id: 2,
+                text: "recent".into(),
+                pinned: false,
+            },
+        ];
+        assert_eq!(initial_history_selection(&entries), 1);
+        assert_eq!(initial_history_selection(&entries[..1]), 0);
+        assert_eq!(initial_history_selection(&[]), 0);
+    }
+
+    #[test]
     fn up_from_first_result_focuses_search_and_down_returns_to_results() {
         let mut selected = 0;
         let mut search_focused = false;
-        navigate_history(&mut selected, &mut search_focused, 3, false);
+        navigate_history(&mut selected, true, &mut search_focused, 3, false);
         assert!(search_focused);
         assert_eq!(selected, 0);
 
-        navigate_history(&mut selected, &mut search_focused, 3, true);
+        navigate_history(&mut selected, true, &mut search_focused, 3, true);
         assert!(!search_focused);
         assert_eq!(selected, 0);
 
         selected = 2;
-        navigate_history(&mut selected, &mut search_focused, 3, false);
+        navigate_history(&mut selected, true, &mut search_focused, 3, false);
         assert_eq!(selected, 1);
-        navigate_history(&mut selected, &mut search_focused, 0, true);
+        navigate_history(&mut selected, true, &mut search_focused, 0, true);
         assert_eq!(selected, 1);
     }
 
     #[test]
+    fn up_does_not_open_the_hidden_search() {
+        let mut selected = 0;
+        let mut search_focused = false;
+        navigate_history(&mut selected, false, &mut search_focused, 3, false);
+        assert_eq!(selected, 0);
+        assert!(!search_focused);
+    }
+
+    #[test]
+    fn arrow_navigation_crosses_from_recent_entries_to_pinned_entries() {
+        let mut selected = 2;
+        let mut search_focused = false;
+        navigate_history(&mut selected, false, &mut search_focused, 4, false);
+        assert_eq!(selected, 1);
+        navigate_history(&mut selected, false, &mut search_focused, 4, true);
+        assert_eq!(selected, 2);
+    }
+
+    #[test]
     fn history_preview_replaces_controls_and_limits_display_length() {
-        assert_eq!(history_preview("one\ntwo", false), "one two");
-        assert_eq!(history_preview("one\ntwo", true), "[PIN] one two");
+        assert_eq!(history_preview("one\ntwo"), "one two");
         let long = "x".repeat(120);
+        assert_eq!(history_preview(&long), format!("{}…", "x".repeat(100)));
+    }
+
+    #[test]
+    fn clipboard_entry_type_identifies_links_and_email_addresses() {
+        assert_eq!(clipboard_entry_type("https://example.com"), "Link · testo");
+        assert_eq!(clipboard_entry_type("HTTPS://EXAMPLE.COM"), "Link · testo");
         assert_eq!(
-            history_preview(&long, false),
-            format!("{}…", "x".repeat(100))
+            clipboard_entry_type("person@example.com"),
+            "Indirizzo email · testo"
         );
+        assert_eq!(clipboard_entry_type("plain text"), "Testo");
     }
 
     #[test]

@@ -2,8 +2,14 @@
 
 ## Unreleased
 
+- Restyle the clipboard history window to match the prototype, including
+  separate scrollable pinned/recent sections, content-type labels, Space-to-open
+  search, Escape-to-close search and subtle list transitions.
 - Animate shortcut-overlay entry and selected-item scrolling with short,
   low-motion transitions.
+- Keep horizontal navigation on its current grid row and make favorite stars
+  visible on shortcut cards.
+- Render shortcut labels in semibold and left-align search text.
 - Polish the shortcut overlay with subtle translucency, soft card shadows and a
   brighter selected-state glow.
 - Add the Windows Acrylic backdrop, with blur fallback, and collapse the
