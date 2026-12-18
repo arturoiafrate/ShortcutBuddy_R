@@ -39,7 +39,7 @@ slint::slint! {
         in property<bool> selected;
         in property<bool> favorite;
 
-        background: root.selected ? #343d5a : (root.favorite ? #29271f : #1d212d);
+        background: root.selected ? #343d5add : (root.favorite ? #29271fcc : #1d212dcc);
         border-width: 1px;
         border-color: root.selected ? #a6b5ff : (root.favorite ? #62543a : #33394a);
         border-radius: 11px;
@@ -64,7 +64,7 @@ slint::slint! {
                     visible: root.keys != "";
                     width: 112px;
                     height: 23px;
-                    background: #121621;
+                    background: #121621dd;
                     border-width: 1px;
                     border-color: #ffffff20;
                     border-radius: 7px;
@@ -97,8 +97,9 @@ slint::slint! {
         always-on-top: true;
         preferred-width: 900px;
         preferred-height: 600px;
-        background: #11131af5;
+        background: root.native-backdrop ? transparent : #11131af5;
 
+        in property<bool> native-backdrop;
         in-out property<int> current;
         in-out property<string> status;
         in property<[string]> entries;
@@ -186,23 +187,24 @@ slint::slint! {
                     }
                 }
             }
-            Text {
-                visible: root.favorite-count > 0;
-                text: "FAVORITES";
-                color: #747d95;
-                font-size: 10px;
-            }
-            HorizontalLayout {
-                visible: root.favorite-count > 0;
-                height: 92px;
-                spacing: 8px;
-                for entry[idx] in favorites: ShortcutCard {
-                    width: 19%;
+            if root.favorite-count > 0: VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "FAVORITES";
+                    color: #747d95;
+                    font-size: 10px;
+                }
+                HorizontalLayout {
                     height: 92px;
-                    label: entry;
-                    keys: favorite-key-combinations[idx];
-                    selected: idx == root.current;
-                    favorite: true;
+                    spacing: 8px;
+                    for entry[idx] in favorites: ShortcutCard {
+                        width: 19%;
+                        height: 92px;
+                        label: entry;
+                        keys: favorite-key-combinations[idx];
+                        selected: idx == root.current;
+                        favorite: true;
+                    }
                 }
             }
             Text {
@@ -854,6 +856,14 @@ fn set_entry_models(component: &ShortcutOverlay, labels: &[String], entry_favori
     component.set_remaining_favorites(ModelRc::from(Rc::new(VecModel::from(favorites))));
     component.set_favorite_count(favorite_count as i32);
     component.set_entry_count(entry_count as i32);
+}
+
+pub(crate) fn set_native_backdrop(enabled: bool) {
+    OVERLAY.with(|overlay| {
+        if let Some(component) = overlay.borrow().as_ref().and_then(slint::Weak::upgrade) {
+            component.set_native_backdrop(enabled);
+        }
+    });
 }
 
 pub(crate) fn set_search(query: &str, searching: bool) {

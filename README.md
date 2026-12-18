@@ -10,7 +10,8 @@ foreground process. Other apps use a generic shortcut list. Hold Ctrl for
 width and 70% of its usable height. Favorites appear first (up to five), then
 the other shortcuts appear in a three-column grid. Use the arrow keys to select,
 press Enter to send, or Esc to cancel. The overlay uses a subtle translucent
-surface with soft shadows and a brighter glow around the selected shortcut.
+acrylic surface with soft shadows and a brighter glow around the selected
+shortcut. It falls back to blur on Windows versions without Acrylic support.
 Enter closes the overlay, waits for Ctrl to be released, then sends the selected
 shortcut only if the original window is still in the foreground. Releasing Ctrl
 without using an arrow key or opening search closes the overlay.

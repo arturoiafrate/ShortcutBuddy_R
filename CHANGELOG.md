@@ -4,6 +4,8 @@
 
 - Polish the shortcut overlay with subtle translucency, soft card shadows and a
   brighter selected-state glow.
+- Add the Windows Acrylic backdrop, with blur fallback, and collapse the
+  favorites section completely when there are no favorites.
 - Expand the shortcut overlay to the target monitor's usable area, show up to
   five favorites before a three-column shortcut grid, and navigate spatially
   with all arrow keys. Space opens search; Esc closes search before cancelling.

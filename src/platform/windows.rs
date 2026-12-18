@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::Win32::Foundation::{
-    COLORREF, CloseHandle, GetLastError, GlobalFree, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT,
+    CloseHandle, GetLastError, GlobalFree, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT,
     SetLastError, WIN32_ERROR, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
@@ -26,7 +26,7 @@ use windows::Win32::System::DataExchange::{
     GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
     RemoveClipboardFormatListener, SetClipboardData,
 };
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
@@ -49,13 +49,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, EnableMenuItem, GWL_EXSTYLE,
     GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HC_ACTION,
     HHOOK, HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT,
-    LWA_ALPHA, LoadIconW, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_STRING, OBJID_WINDOW, SW_HIDE,
+    LoadIconW, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_STRING, OBJID_WINDOW, SW_HIDE,
     SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW,
-    SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-    SetWindowsHookExW, ShowWindow, TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx,
-    WH_KEYBOARD_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
-    WM_APP, WM_KEYDOWN, WM_KEYUP, WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP,
-    WNDCLASSW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
+    TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP,
+    WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_APPWINDOW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 const PREVIEW_DELAY_MS: u32 = 300;
@@ -127,6 +127,24 @@ struct PendingCatalogRestore {
     app_id: i64,
     shortcut_id: i64,
 }
+
+#[repr(C)]
+struct AccentPolicy {
+    state: u32,
+    flags: u32,
+    gradient_color: u32,
+    animation_id: u32,
+}
+
+#[repr(C)]
+struct WindowCompositionAttributeData {
+    attribute: u32,
+    data: *mut core::ffi::c_void,
+    size: usize,
+}
+
+type SetWindowCompositionAttributeFn =
+    unsafe extern "system" fn(HWND, *mut WindowCompositionAttributeData) -> i32;
 
 type RefreshedCatalogView = Option<(Vec<String>, Vec<bool>, usize, usize, String, bool)>;
 
@@ -319,8 +337,8 @@ fn initialize_native_and_hooks() -> Result<(), String> {
         if previous == 0 && GetLastError() != WIN32_ERROR(0) {
             return Err(windows::core::Error::from_thread().to_string());
         }
-        SetLayeredWindowAttributes(native, COLORREF(0), 246, LWA_ALPHA)
-            .map_err(|error| error.to_string())?;
+        let backdrop_enabled = set_acrylic_backdrop(native);
+        ui::set_native_backdrop(backdrop_enabled);
         SetWindowPos(
             native,
             Some(HWND_TOPMOST),
@@ -383,6 +401,39 @@ fn initialize_native_and_hooks() -> Result<(), String> {
     eprintln!("ShortcutBuddy input monitor ready; Ctrl+Shift+F12 pauses it.");
     eprintln!("Hold Ctrl for 300 ms; arrows select, Enter selects, Esc cancels.");
     Ok(())
+}
+
+fn set_acrylic_backdrop(hwnd: HWND) -> bool {
+    // Windows does not publish this composition API in its supported import library.
+    let Some(module) = (unsafe { GetModuleHandleW(windows::core::w!("user32.dll")).ok() }) else {
+        return false;
+    };
+    let Some(function) =
+        (unsafe { GetProcAddress(module, windows::core::s!("SetWindowCompositionAttribute")) })
+    else {
+        return false;
+    };
+    // SAFETY: user32 exports this function with the declared Win32 ABI.
+    let set_attribute: SetWindowCompositionAttributeFn = unsafe { std::mem::transmute(function) };
+
+    let apply = |state| {
+        let mut policy = AccentPolicy {
+            state,
+            flags: 0,
+            // Acrylic tint in ABGR: a translucent dark blue-gray.
+            gradient_color: 0xCC1A1311,
+            animation_id: 0,
+        };
+        let mut data = WindowCompositionAttributeData {
+            attribute: 19, // WCA_ACCENT_POLICY
+            data: (&mut policy as *mut AccentPolicy).cast(),
+            size: std::mem::size_of::<AccentPolicy>(),
+        };
+        // SAFETY: both structures remain alive for the duration of this call.
+        unsafe { set_attribute(hwnd, &mut data) != 0 }
+    };
+
+    apply(4) || apply(3) // Acrylic, then blur on Windows versions without Acrylic.
 }
 
 fn unhook() {
