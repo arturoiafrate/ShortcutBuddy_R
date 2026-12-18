@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, GlobalFree, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT,
+    COLORREF, CloseHandle, GetLastError, GlobalFree, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT,
     SetLastError, WIN32_ERROR, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
@@ -49,13 +49,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, EnableMenuItem, GWL_EXSTYLE,
     GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HC_ACTION,
     HHOOK, HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT,
-    LoadIconW, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_STRING, OBJID_WINDOW, SW_HIDE,
+    LWA_ALPHA, LoadIconW, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_STRING, OBJID_WINDOW, SW_HIDE,
     SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
-    TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP,
-    WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_APPWINDOW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+    SetWindowsHookExW, ShowWindow, TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx,
+    WH_KEYBOARD_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    WM_APP, WM_KEYDOWN, WM_KEYUP, WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WNDCLASSW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 const PREVIEW_DELAY_MS: u32 = 300;
@@ -312,12 +312,15 @@ fn initialize_native_and_hooks() -> Result<(), String> {
     unsafe {
         let ex = GetWindowLongPtrW(native, GWL_EXSTYLE);
         let new_ex = (ex & !(WS_EX_APPWINDOW.0 as isize))
-            | (WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0) as isize;
+            | (WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0 | WS_EX_LAYERED.0)
+                as isize;
         SetLastError(WIN32_ERROR(0));
         let previous = SetWindowLongPtrW(native, GWL_EXSTYLE, new_ex);
         if previous == 0 && GetLastError() != WIN32_ERROR(0) {
             return Err(windows::core::Error::from_thread().to_string());
         }
+        SetLayeredWindowAttributes(native, COLORREF(0), 246, LWA_ALPHA)
+            .map_err(|error| error.to_string())?;
         SetWindowPos(
             native,
             Some(HWND_TOPMOST),

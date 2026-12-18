@@ -39,17 +39,21 @@ slint::slint! {
         in property<bool> selected;
         in property<bool> favorite;
 
-        background: selected ? #292e43 : #191c25;
-        border-width: selected ? 1px : 0px;
-        border-color: #6879b6;
-        border-radius: 9px;
+        background: root.selected ? #343d5a : (root.favorite ? #29271f : #1d212d);
+        border-width: 1px;
+        border-color: root.selected ? #a6b5ff : (root.favorite ? #62543a : #33394a);
+        border-radius: 11px;
+        drop-shadow-color: root.selected ? #8198ff66 : #00000055;
+        drop-shadow-blur: root.selected ? 16px : 8px;
+        drop-shadow-offset-y: 3px;
+        animate drop-shadow-blur { duration: 130ms; easing: ease; }
 
         VerticalLayout {
             padding: 10px;
             spacing: 8px;
             Text {
                 text: root.label;
-                color: root.selected ? #f3f4fb : #c4c9d8;
+                color: root.selected ? #ffffff : #d1d5e2;
                 font-size: 13px;
                 vertical-alignment: center;
                 overflow: elide;
@@ -60,10 +64,13 @@ slint::slint! {
                     visible: root.keys != "";
                     width: 112px;
                     height: 23px;
-                    background: #11141d;
+                    background: #121621;
                     border-width: 1px;
-                    border-color: #353b4d;
-                    border-radius: 6px;
+                    border-color: #ffffff20;
+                    border-radius: 7px;
+                    drop-shadow-color: #00000055;
+                    drop-shadow-blur: 4px;
+                    drop-shadow-offset-y: 2px;
                     Text {
                         text: root.keys;
                         color: #cbd1e5;
@@ -90,7 +97,7 @@ slint::slint! {
         always-on-top: true;
         preferred-width: 900px;
         preferred-height: 600px;
-        background: #11131a;
+        background: #11131af5;
 
         in-out property<int> current;
         in-out property<string> status;
@@ -113,8 +120,13 @@ slint::slint! {
                 Rectangle {
                     width: 38px;
                     height: 38px;
-                    background: #25283a;
-                    border-radius: 10px;
+                    background: #8296ff20;
+                    border-width: 1px;
+                    border-color: #aab8ff3b;
+                    border-radius: 12px;
+                    drop-shadow-color: #8198ff33;
+                    drop-shadow-blur: 14px;
+                    drop-shadow-offset-y: 2px;
                     Text {
                         text: "⌘";
                         color: #a9baff;
@@ -140,7 +152,9 @@ slint::slint! {
                 Rectangle {
                     width: 46px;
                     height: 24px;
-                    background: #202332;
+                    background: #84d9b214;
+                    border-width: 1px;
+                    border-color: #84d9b237;
                     border-radius: 12px;
                     Text {
                         text: "LIVE";
@@ -154,8 +168,13 @@ slint::slint! {
             Rectangle {
                 visible: root.searching;
                 height: 38px;
-                background: #1b1e29;
-                border-radius: 9px;
+                background: #0c0f17ee;
+                border-width: 1px;
+                border-color: #a4b3ff4a;
+                border-radius: 11px;
+                drop-shadow-color: #7188fa22;
+                drop-shadow-blur: 14px;
+                drop-shadow-offset-y: 2px;
                 HorizontalLayout {
                     padding-left: 12px;
                     spacing: 8px;
