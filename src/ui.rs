@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use raw_window_handle::HasWindowHandle;
-use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
 
 thread_local! {
     static OVERLAY: RefCell<Option<slint::Weak<ShortcutOverlay>>> =
@@ -684,24 +684,6 @@ pub(crate) fn set_status(status: &str) {
             component.set_status(status.into());
         }
     });
-}
-
-pub(crate) fn set_position(x: f32, y: f32) {
-    OVERLAY.with(|overlay| {
-        if let Some(component) = overlay.borrow().as_ref().and_then(slint::Weak::upgrade) {
-            component.window().set_position(LogicalPosition::new(x, y));
-        }
-    });
-}
-
-pub(crate) fn scale_factor() -> Option<f32> {
-    OVERLAY.with(|overlay| {
-        overlay
-            .borrow()
-            .as_ref()
-            .and_then(slint::Weak::upgrade)
-            .map(|component| component.window().scale_factor())
-    })
 }
 
 pub(crate) fn selected_entry(profile: crate::shortcuts::ProfileId, index: usize) -> &'static str {

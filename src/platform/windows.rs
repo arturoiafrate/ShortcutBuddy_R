@@ -15,8 +15,11 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, GlobalFree, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SetLastError,
-    WIN32_ERROR, WPARAM,
+    CloseHandle, GetLastError, GlobalFree, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT,
+    SetLastError, WIN32_ERROR, WPARAM,
+};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
@@ -44,15 +47,15 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, EnableMenuItem, GWL_EXSTYLE,
-    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HC_ACTION,
-    HHOOK, HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT,
-    LoadIconW, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_STRING, OBJID_WINDOW, SW_HIDE,
-    SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
-    TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP,
-    WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_APPWINDOW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+    HC_ACTION, HHOOK, HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IsWindow,
+    KBDLLHOOKSTRUCT, LoadIconW, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_STRING, OBJID_WINDOW,
+    SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
+    ShowWindow, TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
+    WM_KEYDOWN, WM_KEYUP, WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW,
+    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 const PREVIEW_DELAY_MS: u32 = 300;
@@ -2698,7 +2701,7 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
                     profile_name
                 )
             });
-            show_overlay(hwnd);
+            show_overlay(hwnd, destination);
             eprintln!(
                 "[session] preview ready; destination HWND={:#x}",
                 destination.0
@@ -3009,25 +3012,49 @@ fn executable_for_window(hwnd: HWND) -> Option<String> {
     Some(String::from_utf16_lossy(&image_path[..length as usize]))
 }
 
-fn show_overlay(hwnd: isize) {
-    let mut cursor = POINT::default();
-    if unsafe { GetCursorPos(&mut cursor) }.is_ok() {
-        let scale = ui::scale_factor().unwrap_or(1.0);
-        ui::set_position(cursor.x as f32 / scale, cursor.y as f32 / scale);
-    }
+fn show_overlay(hwnd: isize, destination: WindowId) {
     let hwnd = HWND(hwnd as *mut _);
+    let position = centered_overlay_position(hwnd, HWND(destination.0 as *mut _));
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        let (x, y, flags) = position.map_or(
+            (0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE),
+            |(x, y)| (x, y, SWP_NOSIZE | SWP_NOACTIVATE),
         );
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, 0, 0, flags);
     }
+}
+
+fn centered_overlay_position(hwnd: HWND, destination: HWND) -> Option<(i32, i32)> {
+    let monitor = unsafe { MonitorFromWindow(destination, MONITOR_DEFAULTTONEAREST) };
+    if monitor.0.is_null() {
+        return None;
+    }
+
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        return None;
+    }
+
+    let mut window_rect = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut window_rect) }.ok()?;
+    Some(centered_position(info.rcWork, window_rect))
+}
+
+fn centered_position(work_area: RECT, window: RECT) -> (i32, i32) {
+    let width = window.right - window.left;
+    let height = window.bottom - window.top;
+    let max_x = (work_area.right - width).max(work_area.left);
+    let max_y = (work_area.bottom - height).max(work_area.top);
+    (
+        (work_area.left + (work_area.right - work_area.left - width) / 2)
+            .clamp(work_area.left, max_x),
+        (work_area.top + (work_area.bottom - work_area.top - height) / 2)
+            .clamp(work_area.top, max_y),
+    )
 }
 
 fn hide_overlay(hwnd: isize) {
@@ -3075,6 +3102,42 @@ unsafe fn ctrl_shift_down() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_position_centers_in_monitor_work_area_including_negative_coordinates() {
+        let work_area = RECT {
+            left: -1920,
+            top: 40,
+            right: 0,
+            bottom: 1040,
+        };
+        let window = RECT {
+            left: 0,
+            top: 0,
+            right: 460,
+            bottom: 320,
+        };
+
+        assert_eq!(centered_position(work_area, window), (-1190, 380));
+    }
+
+    #[test]
+    fn overlay_position_stays_within_work_area_when_window_is_too_large() {
+        let work_area = RECT {
+            left: 100,
+            top: 50,
+            right: 900,
+            bottom: 650,
+        };
+        let window = RECT {
+            left: 0,
+            top: 0,
+            right: 1000,
+            bottom: 700,
+        };
+
+        assert_eq!(centered_position(work_area, window), (100, 50));
+    }
 
     #[test]
     fn virtual_key_translation_matches_profile_keys() {
