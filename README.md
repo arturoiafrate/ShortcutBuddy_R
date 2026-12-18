@@ -52,6 +52,10 @@ The Java catalog is seeded automatically in ShortcutBuddy's database from the
 pinned Java project defaults (17 applications and 526 shortcuts). Personal
 Java database changes are not imported.
 
+ShortcutBuddy shows the original Java splash image while it starts. The
+original logo is used for the Windows executable, tray and application
+windows. Both assets are bundled under `resources/assets`.
+
 ## Build on Windows
 
 Install [stable Rust](https://rustup.rs/) with the MSVC toolchain and the Visual Studio C++ Build Tools, including a Windows SDK. From the repository root, run:
@@ -59,6 +63,10 @@ Install [stable Rust](https://rustup.rs/) with the MSVC toolchain and the Visual
 ```powershell
 cargo run --locked
 ```
+
+Debug builds keep the console for diagnostics. To create a Windows executable
+without a console window, run `cargo build --release --locked` and launch
+`target\release\shortcutbuddy-r.exe`.
 
 The shortcut monitor starts active. Ctrl itself is not swallowed. Clipboard
 contents are not read while capture is disabled or paused.

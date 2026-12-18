@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Hide the console window in Windows release builds while keeping it available
+  for debug diagnostics.
+- Show the original Java splash image during startup, and use its logo for the
+  Windows executable, tray and application windows.
 - Seed the Java default catalog (17 applications, 526 shortcuts) and use its
   app-specific shortcuts in the overlay.
 - Filter catalog entries while searching, and keep long shortcut lists in a

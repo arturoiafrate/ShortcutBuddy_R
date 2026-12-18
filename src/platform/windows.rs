@@ -45,13 +45,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, EnableMenuItem, GWL_EXSTYLE,
     GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HC_ACTION,
-    HHOOK, HICON, HWND_TOPMOST, IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT, LoadIconW,
-    MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_STRING, OBJID_WINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, TPM_RETURNCMD, TrackPopupMenu,
-    UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_NULL, WM_RBUTTONUP, WM_SYSKEYDOWN,
-    WM_SYSKEYUP, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    HHOOK, HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT,
+    LoadIconW, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_STRING, OBJID_WINDOW, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
+    TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP,
+    WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_APPWINDOW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 const PREVIEW_DELAY_MS: u32 = 300;
@@ -199,6 +200,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     overlay
         .show_to_create_hwnd()
         .map_err(|error| format!("showing Slint window failed: {error:?}"))?;
+    ui::show_splash()?;
     RUNTIME.get_or_init(|| {
         Mutex::new(Runtime {
             session: Session::default(),
@@ -276,8 +278,14 @@ fn history_database_path() -> Result<PathBuf, String> {
 }
 
 fn initialize() {
-    let result = create_tray().and_then(|()| initialize_native_and_hooks());
+    let result = create_tray().and_then(|()| {
+        if let Some(hwnd) = ui::splash_hwnd() {
+            set_window_icon(HWND(hwnd as *mut _));
+        }
+        initialize_native_and_hooks()
+    });
     if let Err(error) = result {
+        ui::hide_splash();
         if let Some(hwnd) = ui::hwnd() {
             hide_overlay(hwnd);
         }
@@ -290,12 +298,14 @@ fn initialize() {
             let _ = runtime.monitor.resume();
         });
         update_tray();
+        ui::hide_splash();
     }
 }
 
 fn initialize_native_and_hooks() -> Result<(), String> {
     let hwnd = ui::hwnd().ok_or("Slint did not expose a Win32 window handle")?;
     let native = HWND(hwnd as *mut _);
+    set_window_icon(native);
     unsafe {
         let ex = GetWindowLongPtrW(native, GWL_EXSTYLE);
         let new_ex = (ex & !(WS_EX_APPWINDOW.0 as isize))
@@ -418,7 +428,7 @@ fn create_tray() -> Result<(), String> {
         let _ = unsafe { DestroyWindow(hwnd) };
         return Err("Windows could not monitor clipboard updates".into());
     }
-    let icon = match unsafe { LoadIconW(None, IDI_APPLICATION) } {
+    let icon = match unsafe { LoadIconW(Some(HINSTANCE(instance.0)), IDI_APPLICATION) } {
         Ok(icon) => icon,
         Err(error) => {
             let _ = unsafe { DestroyWindow(hwnd) };
@@ -433,6 +443,27 @@ fn create_tray() -> Result<(), String> {
     }
     TRAY.with(|tray| *tray.borrow_mut() = Some(Tray { hwnd, icon }));
     Ok(())
+}
+
+fn set_window_icon(hwnd: HWND) {
+    TRAY.with(|tray| {
+        if let Some(icon) = tray.borrow().as_ref().map(|tray| tray.icon) {
+            unsafe {
+                SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(ICON_BIG as usize)),
+                    Some(LPARAM(icon.0 as isize)),
+                );
+                SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(ICON_SMALL as usize)),
+                    Some(LPARAM(icon.0 as isize)),
+                );
+            }
+        }
+    });
 }
 
 fn tray_data(hwnd: HWND, icon: HICON, tip: &str) -> NOTIFYICONDATAW {
@@ -710,6 +741,8 @@ fn open_catalog_editor() {
     if !ui::show_catalog_editor() {
         close_catalog_editor();
         eprintln!("[catalog] could not open editor window");
+    } else if let Some(hwnd) = ui::catalog_editor_hwnd() {
+        set_window_icon(HWND(hwnd as *mut _));
     }
 }
 
@@ -1651,6 +1684,8 @@ fn open_history() {
     if !ui::show_history() {
         with_runtime(|runtime| runtime.history_visible = false);
         eprintln!("[clipboard] could not open history window");
+    } else if let Some(hwnd) = ui::history_hwnd() {
+        set_window_icon(HWND(hwnd as *mut _));
     }
 }
 
