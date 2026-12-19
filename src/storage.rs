@@ -7,8 +7,9 @@ use std::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::clipboard::{
-    ClipboardRules, ContentKind, EditTextError, LimitImpact, LimitKind, dedup_key, detect_kind,
-    expiration_cutoff, should_capture, validate_edit_text,
+    ClipboardRules, ContentKind, EditTextError, ImageInfo, LimitImpact, LimitKind, dedup_key,
+    detect_kind, expiration_cutoff, image_info, should_capture, should_capture_image,
+    validate_edit_text,
 };
 use crate::crypto::{self, Cipher};
 use crate::snippets::{Draft, Tag};
@@ -20,7 +21,8 @@ const SNIPPET_CREATED_AT_SCHEMA_VERSION: i64 = 7;
 const CONTENT_KIND_SCHEMA_VERSION: i64 = 8;
 const ENCRYPTED_SCHEMA_VERSION: i64 = 9;
 const ICONS_SCHEMA_VERSION: i64 = 10;
-const SCHEMA_VERSION: i64 = ICONS_SCHEMA_VERSION;
+const IMAGE_SCHEMA_VERSION: i64 = 11;
+const SCHEMA_VERSION: i64 = IMAGE_SCHEMA_VERSION;
 const SCRUB_PENDING_KEY: &str = "encryption_scrub_pending";
 
 pub(crate) const fn encrypted_schema_version() -> i64 {
@@ -47,8 +49,10 @@ fn crypto_error(error: crypto::CryptoError) -> rusqlite::Error {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Entry {
     pub(crate) id: i64,
+    /// Empty for image entries; use `image` to tell payloads apart.
     pub(crate) text: String,
     pub(crate) kind: ContentKind,
+    pub(crate) image: Option<ImageInfo>,
     pub(crate) pinned: bool,
     pub(crate) captured_at: i64,
 }
@@ -117,6 +121,22 @@ pub(crate) struct CatalogShortcut {
     pub(crate) user_defined: bool,
     pub(crate) default_keys: String,
     pub(crate) usage_count: i64,
+}
+
+struct CapturePayload {
+    kind: ContentKind,
+    payload_kind: &'static str,
+    sealed: Vec<u8>,
+    byte_len: usize,
+    image: Option<ImageInfo>,
+    dedup: DedupKey,
+    text: String,
+    now: i64,
+}
+
+enum DedupKey {
+    Text(String),
+    Image(Vec<u8>),
 }
 
 impl History {
@@ -236,6 +256,27 @@ impl History {
                     revision INTEGER NOT NULL DEFAULT 1,
                     updated_at INTEGER NOT NULL
                  );",
+            )?;
+        }
+        if schema_version < IMAGE_SCHEMA_VERSION {
+            connection.execute_batch(
+                "CREATE TABLE clipboard_history_v11 (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     payload_kind TEXT NOT NULL DEFAULT 'text',
+                     payload_cipher BLOB NOT NULL,
+                     byte_len INTEGER NOT NULL CHECK (byte_len > 0),
+                     captured_at INTEGER NOT NULL DEFAULT 0,
+                     is_pinned INTEGER NOT NULL DEFAULT 0,
+                     content_kind TEXT NOT NULL DEFAULT 'text',
+                     image_width INTEGER,
+                     image_height INTEGER
+                 );
+                 INSERT INTO clipboard_history_v11
+                     (id, payload_kind, payload_cipher, byte_len, captured_at, is_pinned, content_kind)
+                     SELECT id, 'text', text_cipher, byte_len, captured_at, is_pinned, content_kind
+                     FROM clipboard_history;
+                 DROP TABLE clipboard_history;
+                 ALTER TABLE clipboard_history_v11 RENAME TO clipboard_history;",
             )?;
         }
         connection.execute_batch(&format!(
@@ -906,27 +947,83 @@ impl History {
             .cipher
             .seal(text, crypto::CLIPBOARD_TEXT)
             .map_err(crypto_error)?;
+        self.capture_payload_at(CapturePayload {
+            kind,
+            payload_kind: "text",
+            sealed,
+            byte_len: text.len(),
+            image: None,
+            dedup: DedupKey::Text(dedup_key(text)),
+            text: text.to_owned(),
+            now,
+        })
+    }
 
+    #[cfg(test)]
+    pub(crate) fn save_image(&mut self, png: &[u8]) -> rusqlite::Result<bool> {
+        Ok(self.capture_image(png)?.is_some())
+    }
+
+    fn capture_image_at(&mut self, png: &[u8], now: i64) -> rusqlite::Result<Option<SavedCapture>> {
+        let Some(info) = image_info(png) else {
+            return Ok(None);
+        };
+        let sealed = self
+            .cipher
+            .seal_bytes(png, crypto::CLIPBOARD_IMAGE)
+            .map_err(crypto_error)?;
+        self.capture_payload_at(CapturePayload {
+            kind: ContentKind::PlainText,
+            payload_kind: "image",
+            sealed,
+            byte_len: png.len(),
+            image: Some(info),
+            dedup: DedupKey::Image(png.to_vec()),
+            text: String::new(),
+            now,
+        })
+    }
+
+    pub(crate) fn capture_image(&mut self, png: &[u8]) -> rusqlite::Result<Option<SavedCapture>> {
+        if !should_capture_image(true, false, png) {
+            return Ok(None);
+        }
+        self.capture_image_at(png, unix_time_seconds()?)
+    }
+
+    fn capture_payload_at(
+        &mut self,
+        payload: CapturePayload,
+    ) -> rusqlite::Result<Option<SavedCapture>> {
+        let CapturePayload {
+            kind,
+            payload_kind,
+            sealed,
+            byte_len,
+            image,
+            dedup,
+            text,
+            now,
+        } = payload;
         let mut removed_ids =
             Self::expired_ids(&self.connection, now, self.rules.retention_seconds)?;
         Self::prune_expired_at(&self.connection, now, self.rules.retention_seconds)?;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let key = dedup_key(text);
         let existing = {
-            let cipher = &self.cipher;
-            let mut statement =
-                transaction.prepare("SELECT id, text_cipher, is_pinned FROM clipboard_history")?;
+            let mut statement = transaction.prepare(
+                "SELECT id, payload_kind, payload_cipher, is_pinned, byte_len
+                 FROM clipboard_history",
+            )?;
             statement
                 .query_map([], |row| {
-                    let sealed: Vec<u8> = row.get(1)?;
                     Ok((
                         row.get::<_, i64>(0)?,
-                        cipher
-                            .open(&sealed, crypto::CLIPBOARD_TEXT)
-                            .map_err(crypto_error)?,
-                        row.get::<_, i64>(2)? != 0,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Vec<u8>>(2)?,
+                        row.get::<_, i64>(3)? != 0,
+                        row.get::<_, i64>(4)?,
                     ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?
@@ -935,17 +1032,36 @@ impl History {
         let mut pinned = false;
         let mut pinned_count = 0i64;
         let mut pinned_bytes = 0i64;
-        for (id, existing_text, existing_pinned) in existing {
-            if dedup_key(&existing_text) == key {
+        for (id, existing_kind, existing_sealed, existing_pinned, existing_bytes) in existing {
+            let matches = match (&dedup, existing_kind.as_str()) {
+                (DedupKey::Text(key), "text") => {
+                    let existing_text = self
+                        .cipher
+                        .open(&existing_sealed, crypto::CLIPBOARD_TEXT)
+                        .map_err(crypto_error)?;
+                    dedup_key(&existing_text) == key.as_str()
+                }
+                (DedupKey::Image(bytes), "image") => {
+                    existing_bytes == bytes.len() as i64
+                        && self
+                            .cipher
+                            .open_bytes(&existing_sealed, crypto::CLIPBOARD_IMAGE)
+                            .map_err(crypto_error)?
+                            .as_slice()
+                            == bytes.as_slice()
+                }
+                _ => false,
+            };
+            if matches {
                 matching_ids.push(id);
                 pinned |= existing_pinned;
             } else if existing_pinned {
                 pinned_count += 1;
-                pinned_bytes += existing_text.len() as i64;
+                pinned_bytes += existing_bytes;
             }
         }
         if pinned_count + 1 > self.rules.max_entries as i64
-            || pinned_bytes + text.len() as i64 > self.rules.max_history_bytes as i64
+            || pinned_bytes + byte_len as i64 > self.rules.max_history_bytes as i64
         {
             return Ok(None);
         }
@@ -955,9 +1071,19 @@ impl History {
         removed_ids.extend(matching_ids);
         transaction.execute(
             "INSERT INTO clipboard_history
-             (text_cipher, byte_len, captured_at, is_pinned, content_kind)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![sealed, text.len() as i64, now, pinned, kind.storage_key()],
+             (payload_kind, payload_cipher, byte_len, captured_at, is_pinned, content_kind,
+              image_width, image_height)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                payload_kind,
+                sealed,
+                byte_len as i64,
+                now,
+                pinned,
+                kind.storage_key(),
+                image.map(|info| i64::from(info.width)),
+                image.map(|info| i64::from(info.height)),
+            ],
         )?;
         let id = transaction.last_insert_rowid();
 
@@ -1019,13 +1145,33 @@ impl History {
         Ok(Some(SavedCapture {
             entry: Entry {
                 id,
-                text: text.to_owned(),
+                text,
                 kind,
+                image,
                 pinned,
                 captured_at: now,
             },
             removed_ids,
         }))
+    }
+
+    pub(crate) fn image_png(&self, id: i64) -> rusqlite::Result<Option<Vec<u8>>> {
+        let sealed = self
+            .connection
+            .query_row(
+                "SELECT payload_cipher FROM clipboard_history
+                 WHERE id = ?1 AND payload_kind = 'image'",
+                [id],
+                |row| row.get::<_, Vec<u8>>(0),
+            )
+            .optional()?;
+        sealed
+            .map(|sealed| {
+                self.cipher
+                    .open_bytes(&sealed, crypto::CLIPBOARD_IMAGE)
+                    .map_err(crypto_error)
+            })
+            .transpose()
     }
 
     pub(crate) fn entries(&self) -> rusqlite::Result<Vec<Entry>> {
@@ -1035,23 +1181,12 @@ impl History {
     fn entries_at(&self, now: i64) -> rusqlite::Result<Vec<Entry>> {
         Self::prune_expired_at(&self.connection, now, self.rules.retention_seconds)?;
         let cipher = &self.cipher;
-        let mut statement = self.connection.prepare(
-            "SELECT id, text_cipher, is_pinned, content_kind, captured_at FROM clipboard_history
-                 ORDER BY is_pinned DESC, id DESC",
-        )?;
+        let mut statement = self.connection.prepare(&format!(
+            "SELECT {ENTRY_COLUMNS} FROM clipboard_history
+             ORDER BY is_pinned DESC, id DESC"
+        ))?;
         statement
-            .query_map([], |row| {
-                let sealed: Vec<u8> = row.get(1)?;
-                Ok(Entry {
-                    id: row.get(0)?,
-                    text: cipher
-                        .open(&sealed, crypto::CLIPBOARD_TEXT)
-                        .map_err(crypto_error)?,
-                    kind: stored_content_kind(row, 3)?,
-                    pinned: row.get::<_, i64>(2)? != 0,
-                    captured_at: row.get(4)?,
-                })
-            })?
+            .query_map([], |row| stored_entry(cipher, row))?
             .collect()
     }
 
@@ -1066,21 +1201,9 @@ impl History {
         let cipher = &self.cipher;
         self.connection
             .query_row(
-                "SELECT id, text_cipher, is_pinned, content_kind, captured_at
-                 FROM clipboard_history WHERE id = ?1",
+                &format!("SELECT {ENTRY_COLUMNS} FROM clipboard_history WHERE id = ?1"),
                 [id],
-                |row| {
-                    let sealed: Vec<u8> = row.get(1)?;
-                    Ok(Entry {
-                        id: row.get(0)?,
-                        text: cipher
-                            .open(&sealed, crypto::CLIPBOARD_TEXT)
-                            .map_err(crypto_error)?,
-                        kind: stored_content_kind(row, 3)?,
-                        pinned: row.get::<_, i64>(2)? != 0,
-                        captured_at: row.get(4)?,
-                    })
-                },
+                |row| stored_entry(cipher, row),
             )
             .optional()
     }
@@ -1149,17 +1272,28 @@ impl History {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let target = transaction
             .query_row(
-                "SELECT is_pinned, captured_at FROM clipboard_history WHERE id = ?1",
+                "SELECT payload_kind, is_pinned, captured_at FROM clipboard_history WHERE id = ?1",
                 [id],
-                |row| Ok((row.get::<_, i64>(0)? != 0, row.get::<_, i64>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)? != 0,
+                        row.get::<_, i64>(2)?,
+                    ))
+                },
             )
             .optional()?;
-        let Some((pinned, captured_at)) = target else {
+        let Some((payload_kind, pinned, captured_at)) = target else {
             return Ok(UpdateEntryOutcome::NotFound);
         };
+        if payload_kind != "text" {
+            return Ok(UpdateEntryOutcome::Invalid);
+        }
         let others = {
-            let mut statement = transaction
-                .prepare("SELECT id, text_cipher FROM clipboard_history WHERE id != ?1")?;
+            let mut statement = transaction.prepare(
+                "SELECT id, payload_cipher FROM clipboard_history
+                 WHERE id != ?1 AND payload_kind = 'text'",
+            )?;
             statement
                 .query_map([id], |row| {
                     Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
@@ -1186,7 +1320,7 @@ impl History {
         }
         transaction.execute(
             "UPDATE clipboard_history
-             SET text_cipher = ?1, byte_len = ?2, content_kind = ?3
+             SET payload_cipher = ?1, byte_len = ?2, content_kind = ?3
              WHERE id = ?4",
             params![sealed, text.len() as i64, kind.storage_key(), id],
         )?;
@@ -1195,6 +1329,7 @@ impl History {
             id,
             text: text.to_owned(),
             kind,
+            image: None,
             pinned,
             captured_at,
         }))
@@ -1228,26 +1363,36 @@ impl History {
     }
 
     fn merge_duplicate_history(connection: &Connection, cipher: &Cipher) -> rusqlite::Result<()> {
-        let mut seen: HashMap<String, (i64, bool)> = HashMap::new();
+        let mut seen: HashMap<HistoryKey, (i64, bool)> = HashMap::new();
         let mut deletes = Vec::new();
         let mut pin_ids = Vec::new();
         {
             let mut statement = connection.prepare(
-                "SELECT id, text_cipher, is_pinned FROM clipboard_history ORDER BY id DESC",
+                "SELECT id, payload_kind, payload_cipher, is_pinned FROM clipboard_history
+                 ORDER BY id DESC",
             )?;
             let rows = statement.query_map([], |row| {
-                let sealed: Vec<u8> = row.get(1)?;
                 Ok((
                     row.get::<_, i64>(0)?,
-                    cipher
-                        .open(&sealed, crypto::CLIPBOARD_TEXT)
-                        .map_err(crypto_error)?,
-                    row.get::<_, i64>(2)? != 0,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Vec<u8>>(2)?,
+                    row.get::<_, i64>(3)? != 0,
                 ))
             })?;
             for row in rows {
-                let (id, text, pinned) = row?;
-                let key = dedup_key(&text);
+                let (id, payload_kind, sealed, pinned) = row?;
+                let key = if payload_kind == "image" {
+                    HistoryKey::Image(
+                        cipher
+                            .open_bytes(&sealed, crypto::CLIPBOARD_IMAGE)
+                            .map_err(crypto_error)?,
+                    )
+                } else {
+                    let text = cipher
+                        .open(&sealed, crypto::CLIPBOARD_TEXT)
+                        .map_err(crypto_error)?;
+                    HistoryKey::Text(dedup_key(&text))
+                };
                 if let Some((kept_id, kept_pinned)) = seen.get_mut(&key) {
                     if pinned && !*kept_pinned {
                         *kept_pinned = true;
@@ -1444,6 +1589,48 @@ impl History {
 fn stored_content_kind(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<ContentKind> {
     let key: String = row.get(index)?;
     Ok(ContentKind::from_storage_key(&key).unwrap_or(ContentKind::PlainText))
+}
+
+#[derive(Eq, Hash, PartialEq)]
+enum HistoryKey {
+    Text(String),
+    Image(Vec<u8>),
+}
+
+const ENTRY_COLUMNS: &str = "id, payload_kind, payload_cipher, is_pinned, content_kind,
+    captured_at, image_width, image_height, byte_len";
+
+fn stored_entry(cipher: &Cipher, row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
+    let payload_kind: String = row.get(1)?;
+    let image = if payload_kind == "image" {
+        Some(ImageInfo {
+            width: row.get::<_, Option<i64>>(6)?.unwrap_or(0).max(0) as u32,
+            height: row.get::<_, Option<i64>>(7)?.unwrap_or(0).max(0) as u32,
+            byte_len: row.get::<_, i64>(8)?.max(0) as usize,
+        })
+    } else {
+        None
+    };
+    let text = if image.is_none() {
+        let sealed: Vec<u8> = row.get(2)?;
+        cipher
+            .open(&sealed, crypto::CLIPBOARD_TEXT)
+            .map_err(crypto_error)?
+    } else {
+        String::new()
+    };
+    Ok(Entry {
+        id: row.get(0)?,
+        text,
+        kind: if image.is_some() {
+            ContentKind::PlainText
+        } else {
+            stored_content_kind(row, 4)?
+        },
+        image,
+        pinned: row.get::<_, i64>(3)? != 0,
+        captured_at: row.get(5)?,
+    })
 }
 
 fn backfill_content_kinds(connection: &Connection) -> rusqlite::Result<()> {
@@ -1834,8 +2021,8 @@ mod tests {
             .connection
             .execute(
                 "INSERT INTO clipboard_history
-                 (text_cipher, byte_len, captured_at, is_pinned, content_kind)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                 (payload_kind, payload_cipher, byte_len, captured_at, is_pinned, content_kind)
+                 VALUES ('text', ?1, ?2, ?3, ?4, ?5)",
                 params![
                     sealed,
                     text.len() as i64,
@@ -3218,7 +3405,19 @@ mod tests {
 
         Connection::open(&db.0)
             .unwrap()
-            .execute_batch("DROP TABLE application_icons; PRAGMA user_version = 9;")
+            .execute_batch(
+                "DROP TABLE application_icons;
+                 DROP TABLE clipboard_history;
+                 CREATE TABLE clipboard_history (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     text_cipher BLOB NOT NULL,
+                     byte_len INTEGER NOT NULL CHECK (byte_len > 0),
+                     captured_at INTEGER NOT NULL DEFAULT 0,
+                     is_pinned INTEGER NOT NULL DEFAULT 0,
+                     content_kind TEXT NOT NULL DEFAULT 'text'
+                 );
+                 PRAGMA user_version = 9;",
+            )
             .unwrap();
 
         let migrated = open(&db.0);
@@ -3252,14 +3451,14 @@ mod tests {
         history.save_text("authentic").unwrap();
         let mut sealed: Vec<u8> = history
             .connection
-            .query_row("SELECT text_cipher FROM clipboard_history", [], |row| {
+            .query_row("SELECT payload_cipher FROM clipboard_history", [], |row| {
                 row.get(0)
             })
             .unwrap();
         *sealed.last_mut().unwrap() ^= 1;
         history
             .connection
-            .execute("UPDATE clipboard_history SET text_cipher = ?1", [sealed])
+            .execute("UPDATE clipboard_history SET payload_cipher = ?1", [sealed])
             .unwrap();
 
         assert!(history.entries().is_err());
@@ -3512,6 +3711,241 @@ mod tests {
                 .preferences()
                 .unwrap()
                 .contains_key("clipboard_max_entries")
+        );
+    }
+
+    fn header_png(width: u32, height: u32, len: usize) -> Vec<u8> {
+        let mut png = vec![0u8; len.max(24)];
+        png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        png[8..12].copy_from_slice(&13u32.to_be_bytes());
+        png[12..16].copy_from_slice(b"IHDR");
+        png[16..20].copy_from_slice(&width.to_be_bytes());
+        png[20..24].copy_from_slice(&height.to_be_bytes());
+        png
+    }
+
+    #[test]
+    fn image_entries_persist_encrypted_png_and_metadata() {
+        let db = TempDb::new();
+        let mut history = open(&db.0);
+        assert!(history.save_text("text before").unwrap());
+        let png = header_png(320, 200, 96);
+        let saved = history.capture_image(&png).unwrap().unwrap();
+        let info = saved.entry.image.unwrap();
+        assert_eq!((info.width, info.height, info.byte_len), (320, 200, 96));
+        assert_eq!(saved.entry.text, "");
+        assert_eq!(saved.entry.kind, ContentKind::PlainText);
+
+        let entries = history.entries().unwrap();
+        assert_eq!(entries[0].id, saved.entry.id);
+        assert_eq!(entries[0].image, Some(info));
+        assert_eq!(entries[1].text, "text before");
+        assert!(entries[1].image.is_none());
+        assert_eq!(history.image_png(saved.entry.id).unwrap().unwrap(), png);
+        assert_eq!(history.image_png(entries[1].id).unwrap(), None);
+        let stored: Vec<u8> = history
+            .connection
+            .query_row(
+                "SELECT payload_cipher FROM clipboard_history WHERE id = ?1",
+                [saved.entry.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_ne!(stored, png);
+        assert_eq!(
+            history.get(entries[1].id).unwrap().unwrap().text,
+            "text before"
+        );
+
+        drop(history);
+        let history = open(&db.0);
+        assert_eq!(history.image_png(saved.entry.id).unwrap().unwrap(), png);
+        let entries = history.entries().unwrap();
+        assert_eq!(entries[0].image, Some(info));
+        assert_eq!(entries[1].text, "text before");
+    }
+
+    #[test]
+    fn duplicate_images_dedupe_preserve_pin_and_reject_text_edits() {
+        const NOW: i64 = 2_000_000_000;
+        let db = TempDb::new();
+        let mut history = open(&db.0);
+        let first = header_png(64, 64, 48);
+        let second = header_png(64, 64, 60);
+        history.save_text_at("keep", NOW).unwrap();
+        let saved = history.capture_image_at(&first, NOW + 1).unwrap().unwrap();
+        let id = saved.entry.id;
+        assert_eq!(history.toggle_pin_at(id, NOW + 2).unwrap(), Some(true));
+        history.capture_image_at(&second, NOW + 3).unwrap().unwrap();
+        let saved = history.capture_image_at(&first, NOW + 4).unwrap().unwrap();
+        assert!(saved.entry.pinned);
+        assert!(saved.removed_ids.contains(&id));
+
+        let entries = history.entries_at(NOW + 5).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(
+            entries.iter().filter(|entry| entry.image.is_some()).count(),
+            2
+        );
+        assert_eq!(entries[0].id, saved.entry.id);
+        assert!(entries[0].pinned);
+        assert_eq!(
+            history
+                .update_entry_text(saved.entry.id, "replacement")
+                .unwrap(),
+            UpdateEntryOutcome::Invalid
+        );
+        assert_eq!(history.image_png(saved.entry.id).unwrap().unwrap(), first);
+        // Same byte length as an image must not make a text capture collide with it.
+        let same_len_text = "x".repeat(first.len());
+        assert!(history.capture_text_at(&same_len_text, NOW + 5).is_ok());
+    }
+
+    #[test]
+    fn image_capture_enforces_item_budget_pin_caps_and_limits() {
+        const NOW: i64 = 2_000_000_000;
+        let db = TempDb::new();
+        let mut history = open(&db.0);
+        history.set_rules(ClipboardRules {
+            max_entries: 3,
+            max_history_bytes: 500,
+            retention_seconds: HISTORY_RETENTION_SECONDS,
+        });
+        assert!(
+            history
+                .capture_image_at(
+                    &header_png(10, 10, crate::clipboard::MAX_IMAGE_BYTES + 1),
+                    NOW
+                )
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            history
+                .capture_image_at(b"not a png", NOW)
+                .unwrap()
+                .is_none()
+        );
+
+        let pinned = history
+            .capture_image_at(&header_png(10, 10, 200), NOW + 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            history.toggle_pin_at(pinned.entry.id, NOW + 2).unwrap(),
+            Some(true)
+        );
+        assert!(
+            history
+                .capture_image_at(&header_png(11, 11, 150), NOW + 3)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            history
+                .capture_image_at(&header_png(12, 12, 100), NOW + 4)
+                .unwrap()
+                .is_some()
+        );
+        let saved = history
+            .capture_image_at(&header_png(13, 13, 100), NOW + 5)
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.removed_ids.len(), 1);
+        let entries = history.entries_at(NOW + 6).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.id == pinned.entry.id && entry.pinned)
+        );
+        let total: i64 = history
+            .connection
+            .query_row("SELECT SUM(byte_len) FROM clipboard_history", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert!(total <= 500);
+
+        // Pinned bytes count against the budget, so another capture that would exceed it is dropped.
+        assert!(
+            history
+                .capture_image_at(&header_png(20, 20, 350), NOW + 7)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(history.entries_at(NOW + 8).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn expired_images_are_pruned_and_blobs_are_no_longer_readable() {
+        let db = TempDb::new();
+        let mut history = open(&db.0);
+        let saved = history
+            .capture_image_at(&header_png(8, 8, 40), 0)
+            .unwrap()
+            .unwrap();
+        assert!(history.entries().unwrap().is_empty());
+        assert_eq!(history.image_png(saved.entry.id).unwrap(), None);
+    }
+
+    #[test]
+    fn schema_v10_migration_preserves_encrypted_text_entries() {
+        let db = TempDb::new();
+        let cipher = test_cipher();
+        let sealed = cipher
+            .seal("migrated text", crypto::CLIPBOARD_TEXT)
+            .unwrap();
+        let connection = Connection::open(&db.0).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE clipboard_history (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     text_cipher BLOB NOT NULL,
+                     byte_len INTEGER NOT NULL CHECK (byte_len > 0),
+                     captured_at INTEGER NOT NULL DEFAULT 0,
+                     is_pinned INTEGER NOT NULL DEFAULT 0,
+                     content_kind TEXT NOT NULL DEFAULT 'text'
+                 );
+                 CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 PRAGMA user_version = 10;",
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO clipboard_history
+                 (id, text_cipher, byte_len, captured_at, is_pinned, content_kind)
+                 VALUES (7, ?1, ?2, 2000000000, 1, 'text')",
+                params![sealed, "migrated text".len() as i64],
+            )
+            .unwrap();
+        drop(connection);
+
+        let mut history = open(&db.0);
+        let entries = history.entries().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, 7);
+        assert_eq!(entries[0].text, "migrated text");
+        assert_eq!(entries[0].image, None);
+        assert!(entries[0].pinned);
+        let version: i64 = history
+            .connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        let png = header_png(16, 16, 32);
+        assert!(history.save_image(&png).unwrap());
+        assert_eq!(history.image_png(8).unwrap().unwrap(), png);
+        let entries = history.entries().unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .find(|entry| entry.image.is_some())
+                .unwrap()
+                .image
+                .unwrap()
+                .width,
+            16
         );
     }
 }

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Capture clipboard images in the history manager. When the clipboard has no
+  text, ShortcutBuddy stores an encrypted PNG snapshot (preferring the
+  registered `PNG` format and converting `CF_DIB`/`CF_DIBV5` bitmaps) in schema
+  v11, which migrates existing text databases without touching their entries.
+  Images are limited to 8 MiB, 16384 px per side and 16 MP and share entry,
+  byte, retention, dedupe, pin and exclusion rules with text. History rows show
+  dimensions and size, the preview panel renders the selected image, and
+  editing (F2) and quick actions are unavailable for images; text search only
+  returns images with an empty query. Restoring writes the PNG plus a 24-bit
+  `CF_DIB` fallback and uses the existing synthetic paste or keep-copied flow.
+  The debug driver stages synthetic images in simulated and `--real-io` modes
+  (including DIB-only input), and the acceptance script covers image capture,
+  preview, dedupe, limits, pause, persistence and real clipboard formats.
 - Add an **Esclusioni** section to Settings with two independent lists:
   **Scorciatoie escluse** and **Appunti esclusi**. Entries accept a manual
   `.exe` name or a file-dialog selection, are stored normalized without paths

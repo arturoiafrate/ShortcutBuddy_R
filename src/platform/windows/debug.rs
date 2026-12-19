@@ -92,13 +92,60 @@ pub(crate) struct Delivery {
     events: Vec<String>,
 }
 
+#[derive(Clone)]
+pub(crate) enum MockClipboard {
+    Empty,
+    Text(String),
+    Image {
+        png: Vec<u8>,
+        width: u32,
+        height: u32,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct MockImageMeta {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) bytes: usize,
+}
+
+impl MockClipboard {
+    pub(crate) fn as_text(&self) -> Option<String> {
+        match self {
+            Self::Empty => Some(String::new()),
+            Self::Text(text) => Some(text.clone()),
+            Self::Image { .. } => None,
+        }
+    }
+
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::Empty => "empty",
+            Self::Text(_) => "text",
+            Self::Image { .. } => "image",
+        }
+    }
+
+    pub(crate) fn image(&self) -> Option<MockImageMeta> {
+        match self {
+            Self::Image { png, width, height } => Some(MockImageMeta {
+                width: *width,
+                height: *height,
+                bytes: png.len(),
+            }),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) struct Runtime {
     pub(crate) real_io: bool,
     pub(crate) foreground: Option<WindowId>,
     pub(crate) windows: HashMap<isize, String>,
     pub(crate) next_window: isize,
     pub(crate) held_keys: HashSet<u32>,
-    pub(crate) clipboard: String,
+    pub(crate) clipboard: MockClipboard,
     pub(crate) delivered: Vec<Delivery>,
     pub(crate) opened: Vec<String>,
     pub(crate) real_target: Option<isize>,
@@ -112,7 +159,7 @@ impl Runtime {
             windows: HashMap::new(),
             next_window: 1,
             held_keys: HashSet::new(),
-            clipboard: String::new(),
+            clipboard: MockClipboard::Empty,
             delivered: Vec::new(),
             opened: Vec::new(),
             real_target: None,
@@ -399,7 +446,7 @@ fn run_command(request: Value) -> Value {
         "foreground" => command_foreground(&request),
         "close-window" => command_close_window(&request),
         "clipboard-set" => command_clipboard_set(&request),
-        "clipboard-get" => ok_with(json!({"text": app_clipboard_read()})),
+        "clipboard-get" => ok_with(clipboard_status()),
         "action" => match run_action(&request) {
             Ok(result) => ok_with(result),
             Err(error) => json!({"ok": false, "error": error}),
@@ -651,7 +698,109 @@ fn command_type(request: &Value) -> Value {
     ok_with(json!({"target": target, "typed": text}))
 }
 
+fn clipboard_status() -> Value {
+    let virtual_state = with_runtime(|runtime| {
+        runtime
+            .debug
+            .as_ref()
+            .filter(|debug| !debug.real_io)
+            .map(|debug| (debug.clipboard.kind(), debug.clipboard.image()))
+    });
+    if let Some((kind, image)) = virtual_state {
+        return json!({
+            "text": app_clipboard_read(),
+            "kind": kind,
+            "image": image.map(|info| json!({
+                "width": info.width,
+                "height": info.height,
+                "bytes": info.bytes,
+            })),
+        });
+    }
+    let text = app_clipboard_read();
+    json!({
+        "kind": if text.is_some() { "text" } else { "empty" },
+        "text": text,
+        "image": Value::Null,
+    })
+}
+
+fn synthetic_image(request: &Value) -> Result<(Vec<u8>, u32, u32), String> {
+    let width = request["width"].as_u64().unwrap_or(64);
+    let height = request["height"].as_u64().unwrap_or(64);
+    if request["header_only"].as_bool().unwrap_or(false) {
+        let width = u32::try_from(width).map_err(|_| "width out of range")?;
+        let height = u32::try_from(height).map_err(|_| "height out of range")?;
+        let mut png = vec![0u8; 24];
+        png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        png[8..12].copy_from_slice(&13u32.to_be_bytes());
+        png[12..16].copy_from_slice(b"IHDR");
+        png[16..20].copy_from_slice(&width.to_be_bytes());
+        png[20..24].copy_from_slice(&height.to_be_bytes());
+        return Ok((png, width, height));
+    }
+    if width == 0
+        || height == 0
+        || width > 4096
+        || height > 4096
+        || width * height > 4 * 1024 * 1024
+    {
+        return Err("synthetic image dimensions must fit 1..=4096 and at most 4 MP".into());
+    }
+    let (width, height) = (width as u32, height as u32);
+    let seed = request["seed"].as_u64().unwrap_or(0) as u8;
+    let image = image::RgbaImage::from_fn(width, height, |x, y| {
+        image::Rgba([
+            (x as u8).wrapping_add(seed),
+            (y as u8).wrapping_mul(3).wrapping_add(seed),
+            ((x + y) as u8).wrapping_add(seed.wrapping_mul(7)),
+            if (x + y) % 2 == 0 { 255 } else { 128 },
+        ])
+    });
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(image)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|error| format!("could not encode synthetic PNG: {error}"))?;
+    Ok((png, width, height))
+}
+
 fn command_clipboard_set(request: &Value) -> Value {
+    if let Some(image_request) = request.get("image") {
+        let real_io =
+            with_runtime(|runtime| runtime.debug.as_ref().is_some_and(|debug| debug.real_io));
+        let (png, width, height) = match synthetic_image(image_request) {
+            Ok(image) => image,
+            Err(error) => return json!({"ok": false, "error": error}),
+        };
+        if real_io {
+            let written = if image_request["dib_only"].as_bool().unwrap_or(false) {
+                images::png_to_dib(&png)
+                    .ok_or(())
+                    .and_then(|dib| write_dib_only_to_clipboard(&dib))
+            } else {
+                set_clipboard_image(&png)
+            };
+            if written.is_err() {
+                return json!({"ok": false, "error": "could not write the real clipboard image"});
+            }
+            if let Some(raw) = read_clipboard_image(None) {
+                capture_clipboard_raw_image(raw, clipboard_source_excluded(app_foreground()));
+            }
+            return ok_with(Value::Null);
+        }
+        #[cfg(debug_assertions)]
+        with_runtime(|runtime| {
+            if let Some(debug) = runtime.debug.as_mut() {
+                debug.clipboard = MockClipboard::Image {
+                    png: png.clone(),
+                    width,
+                    height,
+                };
+            }
+        });
+        capture_clipboard_image(png, clipboard_source_excluded(app_foreground()));
+        return ok_with(Value::Null);
+    }
     let Some(text) = request["text"].as_str() else {
         return json!({"ok": false, "error": "missing text"});
     };
@@ -667,7 +816,7 @@ fn command_clipboard_set(request: &Value) -> Value {
         if let Some(debug) = runtime.debug.as_mut()
             && !debug.real_io
         {
-            debug.clipboard = text.to_owned();
+            debug.clipboard = MockClipboard::Text(text.to_owned());
         }
     });
     capture_clipboard_text(text.to_owned(), clipboard_source_excluded(app_foreground()));
@@ -996,7 +1145,17 @@ fn snapshot() -> Value {
                 "foreground": if debug.real_io { None } else { debug.foreground.map(|window| window.0) },
                 "windows": windows,
                 "held_keys": held,
-                "clipboard": if debug.real_io { None } else { Some(debug.clipboard.clone()) },
+                "clipboard": if debug.real_io { None } else { debug.clipboard.as_text() },
+                "clipboard_kind": if debug.real_io { None } else { Some(debug.clipboard.kind()) },
+                "clipboard_image": if debug.real_io || debug.clipboard.image().is_none() {
+                    None
+                } else {
+                    debug.clipboard.image().map(|info| json!({
+                        "width": info.width,
+                        "height": info.height,
+                        "bytes": info.bytes,
+                    }))
+                },
                 "opened": debug.opened,
                 "delivered": debug.delivered.iter().map(|delivery| json!({
                     "destination": delivery.destination.map(|window| window.0),
@@ -1035,6 +1194,9 @@ struct TargetLog {
     keys: Vec<u32>,
     text: String,
     ctrl_down: bool,
+    image: Option<clipboard::ImageInfo>,
+    png_format: bool,
+    dib_format: bool,
 }
 
 fn target_log() -> &'static Mutex<TargetLog> {
@@ -1047,6 +1209,9 @@ fn reset_target_log() {
         log.keys.clear();
         log.text.clear();
         log.ctrl_down = false;
+        log.image = None;
+        log.png_format = false;
+        log.dib_format = false;
     }
 }
 
@@ -1057,6 +1222,15 @@ fn target_snapshot() -> Value {
     json!({
         "keys": log.keys.iter().map(|vk| format!("{vk:#x}")).collect::<Vec<_>>(),
         "text": log.text,
+        "image": log.image.map(|info| json!({
+            "width": info.width,
+            "height": info.height,
+            "bytes": info.byte_len,
+        })),
+        "clipboard_formats": {
+            "png": log.png_format,
+            "dib": log.dib_format,
+        },
     })
 }
 
@@ -1079,11 +1253,22 @@ unsafe extern "system" fn debug_target_proc(
             } else {
                 false
             };
-            if paste
-                && let Some(text) = read_clipboard_text(None)
-                && let Ok(mut log) = target_log().lock()
-            {
-                log.text.push_str(&text);
+            if paste {
+                let text = read_clipboard_text(None);
+                let png_format =
+                    unsafe { IsClipboardFormatAvailable(clipboard_png_format()).is_ok() };
+                let dib_format = unsafe { IsClipboardFormatAvailable(CF_DIB).is_ok() };
+                let image = read_clipboard_image(None)
+                    .and_then(normalize_clipboard_image)
+                    .and_then(|png| clipboard::image_info(&png));
+                if let Ok(mut log) = target_log().lock() {
+                    if let Some(text) = text {
+                        log.text.push_str(&text);
+                    }
+                    log.image = image;
+                    log.png_format = png_format;
+                    log.dib_format = dib_format;
+                }
             }
             LRESULT(0)
         }

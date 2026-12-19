@@ -1,6 +1,6 @@
 # ShortcutBuddy_R
 
-ShortcutBuddy_R is a Windows-first Rust rewrite of [ShortcutBuddy](https://github.com/arturoiafrate/shortcutbuddy). Its goal is to show keyboard shortcuts for the active application and recall recent clipboard text without leaving the keyboard.
+ShortcutBuddy_R is a Windows-first Rust rewrite of [ShortcutBuddy](https://github.com/arturoiafrate/shortcutbuddy). Its goal is to show keyboard shortcuts for the active application and recall recent clipboard text and images without leaving the keyboard.
 
 **Status:** M1 and M2 complete; M3 catalog work in progress.
 The Windows executable
@@ -33,21 +33,30 @@ Clipboard capture is off on first launch. Press **Ctrl+Shift+F11**, use the
 tray menu or toggle it in Settings to enable or disable it; that choice
 persists across restarts. ShortcutBuddy stores text history locally in
 `%LOCALAPPDATA%\ShortcutBuddy\history.sqlite`, with
-default limits of 1 MiB per entry, 500 entries, 10 MiB total and 30 days of
-retention. The entry size is fixed; the entry count (50–2000), total size
+default limits of 1 MiB per text entry, 500 entries, 10 MiB total and 30 days of
+retention. The text entry size and the per-image limits (8 MiB, 16384 px per
+side, 16 megapixels) are fixed; the entry count (50–2000), total size
 (1–50 MiB) and retention (1–365 days for unpinned entries) can be changed in
 Settings. Copying the same text again refreshes its age and moves it to the
 top. Text that differs only in line endings or trailing whitespace counts as
-the same entry and keeps the latest version. ShortcutBuddy captures text only.
-Clipboard text, snippet titles, contents and tags are encrypted at rest with
+the same entry and keeps the latest version. When the clipboard has no text,
+ShortcutBuddy captures an image snapshot instead: it prefers the registered
+`PNG` format and converts `CF_DIB`/`CF_DIBV5` bitmaps to PNG. Oversized,
+over-dimension or invalid images stay on the clipboard but are not captured;
+image bytes count toward the total history size. File copies (`CF_HDROP`) are
+not captured.
+Clipboard text, image snapshots, snippet titles, contents and tags are
+encrypted at rest with
 AES-256-GCM. The random data key is stored in `history.key` beside the
 database, protected for the current Windows user with Windows DPAPI. This
 protects database copies, backups and other Windows users, but programs running
 as the same Windows user can still decrypt the data while the app is running.
-Timestamps, pin state, content kind, entry count and byte sizes remain in
-plaintext. For responsiveness, ShortcutBuddy keeps the decrypted clipboard and
-snippet list in memory while the app runs and updates it in place after
-changes; no clipboard or snippet text is written to logs. Database writes run
+Timestamps, pin state, content kind, image dimensions, entry count and byte
+sizes remain in plaintext. For responsiveness, ShortcutBuddy keeps the decrypted
+text lists in memory while the app runs and updates them in place after
+changes; image bytes are decrypted only to render the selected preview or to
+restore the entry; no clipboard or snippet content is written to logs. Database
+writes run
 on a background writer thread, and SQLite uses WAL mode with
 `synchronous=NORMAL`: a sudden power loss may lose the most recent changes,
 while the database stays consistent, and pending writes are flushed on normal
@@ -59,9 +68,12 @@ contain plaintext.
 Open history with **Ctrl+Shift+V**. This global shortcut is reserved by
 ShortcutBuddy instead of being passed through as “paste as plain text.” In the
 history window, use the arrows to select, **F2** to edit the
-selected entry's text in a modal editor, **F3** to pin or unpin it, Enter to
+selected text entry in a modal editor, **F3** to pin or unpin it, Enter to
 paste into the app that opened the history, Delete to remove an entry, and Esc
-to close. In the editor, **Ctrl+S** or **Salva modifiche** saves and **Esc** or
+to close. Image entries show their dimensions and size in the list, render in
+the preview panel, and cannot be edited with F2 or used with quick actions;
+Enter copies the PNG snapshot and a 24-bit `CF_DIB` fallback back to the
+clipboard before the same paste-or-keep-copied flow. In the editor, **Ctrl+S** or **Salva modifiche** saves and **Esc** or
 **Annulla** discards. Editing updates the stored text, content kind and size in
 place while keeping the entry's position, pin, capture date and expiry; it does
 not write to the clipboard or paste anything. Empty text, text over 1 MiB, a
@@ -238,8 +250,8 @@ with `cmd`:
 | `focus` | `field` | focuses an editor field (`snippet-title`, `snippet-content`, `snippet-tags`, `clipboard-content`, `app-name`, `display-name`, `filter`/`shortcut-filter`, `profile-filter`, `description`) |
 | `foreground` | `exe` or `id` | creates or switches to a simulated destination (or the real target with `--real-io`) |
 | `close-window` | optional `id` | destroys the destination, as when the user closes it |
-| `clipboard-set` | `text` | simulates an external copy through the normal capture rules |
-| `clipboard-get` | — | reads the simulated (or real) clipboard |
+| `clipboard-set` | `text`, or `image` (`width`, `height`, optional `seed`, `header_only`, `dib_only`) | simulates an external copy through the normal capture rules; `image` stages a synthetic PNG, `header_only` skips encoding for size-cap checks and `dib_only` writes only `CF_DIB` in `--real-io` |
+| `clipboard-get` | — | reads the simulated (or real) clipboard and reports `text`, `kind` (`text`/`image`/`empty`) and image metadata (`width`, `height`, `bytes`) |
 | `action` | `name`, optional `index`/`text`/`text2` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-catalog-editor`, `open-settings`, `settings-set-delay`, `settings-set-scale`, `settings-tab`, `settings-toggle-capture`, `settings-retention-step`, `settings-max-entries-step`, `settings-max-history-step`, `settings-start-record`, `settings-record-key` (with `text` as the key token and `text2` = `down`/`up`), `settings-confirm-limit`, `settings-cancel-limit`, `settings-open-folder`, `settings-close`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `editor-upload-icon`, `editor-extract-icon`, `editor-reset-icon`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute`. The icon actions stage synthetic PNGs in simulated mode and never read personal files. |
 | `wait` | `ms` | lets real timers (configured preview delay, 10 ms delivery) run |
 | `target-reset` | — | clears the `--real-io` target log |
@@ -263,17 +275,17 @@ powershell -ExecutionPolicy Bypass -File scripts\debug-smoke.ps1
 ```
 
 It drives simulated mode end to end (overlay, search, catalog favorites and
-default restore, clipboard capture, editing and paste, snippets, catalog editor,
-settings and persistence, hotkeys, pause/resume and persistence across restart)
-and then the opt-in `--real-io` checks (real foreground activation, `SendInput`,
-system clipboard and paste into the debug target window). Pass `-SkipRealIo` to
-avoid the temporary focus change, or `-SkipSimulated` to run only the real-IO
-checks.
+default restore, clipboard text and image capture, editing and paste, snippets,
+catalog editor, settings and persistence, hotkeys, pause/resume and persistence
+across restart) and then the opt-in `--real-io` checks (real foreground
+activation, `SendInput`, system clipboard and paste into the debug target
+window). Pass `-SkipRealIo` to avoid the temporary focus change, or
+`-SkipSimulated` to run only the real-IO checks.
 
 The debug driver verifies application logic and the view models. It does not
 replace manual checks of the physical keyboard hook, real foreground-app
-detection for arbitrary applications, tray interaction, DPI or visual
-rendering.
+detection for arbitrary applications, tray interaction, DPI, visual rendering
+or copying images between third-party applications with real clipboard formats.
 
 ## Project scope
 

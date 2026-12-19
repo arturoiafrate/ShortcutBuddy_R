@@ -36,12 +36,44 @@ thread_local! {
         RefCell::new(HashMap::new());
     static DRAFT_ICON_CACHE: RefCell<Option<(u64, slint::Image)>> =
         const { RefCell::new(None) };
+    static PREVIEW_IMAGE_CACHE: RefCell<Option<(i64, slint::Image)>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn preview_image(
+    entry_id: i64,
+    load_png: impl FnOnce() -> Option<Vec<u8>>,
+) -> Option<slint::Image> {
+    if let Some((cached_id, image)) = PREVIEW_IMAGE_CACHE.with(|cache| cache.borrow().clone())
+        && cached_id == entry_id
+    {
+        return Some(image);
+    }
+    forget_preview_image();
+    let png = load_png()?;
+    let image = preview_image_from_png(&png)?;
+    PREVIEW_IMAGE_CACHE.with(|cache| *cache.borrow_mut() = Some((entry_id, image.clone())));
+    Some(image)
+}
+
+pub(crate) fn forget_preview_image() {
+    PREVIEW_IMAGE_CACHE.with(|cache| *cache.borrow_mut() = None);
 }
 
 fn slint_image_from_png(png: &[u8]) -> Option<slint::Image> {
     let (rgba, width, height) = crate::icons::decode_icon_png(png).ok()?;
     let buffer =
         slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, width, height);
+    Some(slint::Image::from_rgba8(buffer))
+}
+
+pub(crate) fn preview_image_from_png(png: &[u8]) -> Option<slint::Image> {
+    let rgba = crate::images::decode_png_rgba(png)?;
+    let (width, height) = rgba.dimensions();
+    let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+        rgba.as_raw(),
+        width,
+        height,
+    );
     Some(slint::Image::from_rgba8(buffer))
 }
 
@@ -857,6 +889,8 @@ slint::slint! {
         in property<string> preview-content;
         in property<string> preview-kind;
         in property<bool> preview-monospace;
+        in property<image> preview-image;
+        in property<bool> has-preview-image;
         in property<bool> snippet-editor-open;
         in property<bool> snippet-editor-new;
         in property<bool> clipboard-editor-mode;
@@ -1402,7 +1436,20 @@ slint::slint! {
                             }
                         }
                     }
-                    ScrollView {
+                    if root.has-preview-image: Image {
+                        vertical-stretch: 1;
+                        width: 100%;
+                        source: root.preview-image;
+                        image-fit: contain;
+                    }
+                    if root.has-preview-image: Text {
+                        text: root.preview-content;
+                        color: #8c93a8;
+                        font-size: 10px;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
+                    if !root.has-preview-image: ScrollView {
                         vertical-stretch: 1;
                         Text {
                             y: 0px;
@@ -5158,6 +5205,7 @@ pub(crate) struct HistoryView<'a> {
     pub(crate) preview_content: &'a str,
     pub(crate) preview_kind: &'a str,
     pub(crate) preview_monospace: bool,
+    pub(crate) preview_image: Option<&'a slint::Image>,
     pub(crate) search_open: bool,
     pub(crate) search_focused: bool,
     pub(crate) snippet_mode: bool,
@@ -5185,6 +5233,7 @@ pub(crate) struct HistorySelectionView<'a> {
     pub(crate) preview_content: &'a str,
     pub(crate) preview_kind: &'a str,
     pub(crate) preview_monospace: bool,
+    pub(crate) preview_image: Option<&'a slint::Image>,
     pub(crate) search_focused: bool,
     pub(crate) quick_primary_label: &'a str,
     pub(crate) quick_status: &'a str,
@@ -5634,6 +5683,7 @@ pub(crate) fn set_history(view: HistoryView<'_>) {
                     preview_content: view.preview_content,
                     preview_kind: view.preview_kind,
                     preview_monospace: view.preview_monospace,
+                    preview_image: view.preview_image,
                     search_focused: view.search_focused,
                     quick_primary_label: view.quick_primary_label,
                     quick_status: view.quick_status,
@@ -5663,6 +5713,11 @@ fn apply_history_selection(component: &ClipboardHistory, view: &HistorySelection
     component.set_preview_content(view.preview_content.into());
     component.set_preview_kind(view.preview_kind.into());
     component.set_preview_monospace(view.preview_monospace);
+    component.set_has_preview_image(view.preview_image.is_some());
+    match view.preview_image {
+        Some(image) => component.set_preview_image(image.clone()),
+        None => component.set_preview_image(slint::Image::default()),
+    }
     component.set_search_focused(view.search_focused);
     component.set_quick_primary_label(view.quick_primary_label.into());
     component.set_quick_status(view.quick_status.into());
@@ -6175,6 +6230,13 @@ pub(crate) fn debug_snapshot_history() -> serde_json::Value {
             "preview_content": component.get_preview_content().to_string(),
             "preview_kind": component.get_preview_kind().to_string(),
             "preview_monospace": component.get_preview_monospace(),
+            "has_preview_image": component.get_has_preview_image(),
+            "preview_image_size": if component.get_has_preview_image() {
+                let size = component.get_preview_image().size();
+                serde_json::json!([size.width, size.height])
+            } else {
+                serde_json::Value::Null
+            },
             "search_open": component.get_search_open(),
             "search_focused": component.get_search_focused(),
             "snippet_mode": component.get_snippet_mode(),

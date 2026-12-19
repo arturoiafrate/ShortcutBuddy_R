@@ -1,8 +1,46 @@
 pub(crate) const MAX_ENTRY_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_DIMENSION: u32 = 16_384;
+pub(crate) const MAX_IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
 pub(crate) const MAX_ENTRIES: usize = 500;
 pub(crate) const MAX_HISTORY_BYTES: usize = 10 * 1024 * 1024;
 pub(crate) const HISTORY_RETENTION_SECONDS: i64 = 30 * 24 * 60 * 60;
 const JSON_SHAPE_LIMIT: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ImageInfo {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) byte_len: usize,
+}
+
+pub(crate) fn image_info(png: &[u8]) -> Option<ImageInfo> {
+    if png.len() < 24 || png.len() > MAX_IMAGE_BYTES {
+        return None;
+    }
+    if &png[..8] != b"\x89PNG\r\n\x1a\n" || &png[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(png[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(png[20..24].try_into().ok()?);
+    if width == 0
+        || height == 0
+        || width > MAX_IMAGE_DIMENSION
+        || height > MAX_IMAGE_DIMENSION
+        || u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS
+    {
+        return None;
+    }
+    Some(ImageInfo {
+        width,
+        height,
+        byte_len: png.len(),
+    })
+}
+
+pub(crate) fn should_capture_image(enabled: bool, paused: bool, png: &[u8]) -> bool {
+    enabled && !paused && image_info(png).is_some()
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ClipboardRules {
@@ -345,6 +383,45 @@ mod tests {
         assert_ne!(dedup_key(" x"), dedup_key("x"));
         assert_ne!(dedup_key("a b"), dedup_key("a  b"));
         assert_ne!(dedup_key("Ab"), dedup_key("ab"));
+    }
+
+    #[test]
+    fn image_info_accepts_png_headers_within_size_dimension_and_pixel_limits() {
+        let header = |width: u32, height: u32, len: usize| {
+            let mut png = vec![0u8; len];
+            png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+            png[8..12].copy_from_slice(&13u32.to_be_bytes());
+            png[12..16].copy_from_slice(b"IHDR");
+            png[16..20].copy_from_slice(&width.to_be_bytes());
+            png[20..24].copy_from_slice(&height.to_be_bytes());
+            png
+        };
+        let info = image_info(&header(640, 480, 24)).unwrap();
+        assert_eq!((info.width, info.height, info.byte_len), (640, 480, 24));
+        assert_eq!(image_info(&header(0, 10, 24)), None);
+        assert_eq!(image_info(&header(MAX_IMAGE_DIMENSION + 1, 1, 24)), None);
+        assert_eq!(image_info(&header(4096, 4097, 24)), None);
+        assert_eq!(image_info(&header(10, 10, MAX_IMAGE_BYTES + 1)), None);
+        let mut bad_signature = header(10, 10, 24);
+        bad_signature[1] = b'X';
+        assert_eq!(image_info(&bad_signature), None);
+        let mut bad_chunk = header(10, 10, 24);
+        bad_chunk[12..16].copy_from_slice(b"IDAT");
+        assert_eq!(image_info(&bad_chunk), None);
+        assert_eq!(image_info(&[0u8; 23]), None);
+    }
+
+    #[test]
+    fn image_capture_requires_enabled_unpaused_valid_png() {
+        let mut png = vec![0u8; 24];
+        png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        png[12..16].copy_from_slice(b"IHDR");
+        png[16..20].copy_from_slice(&32u32.to_be_bytes());
+        png[20..24].copy_from_slice(&16u32.to_be_bytes());
+        assert!(should_capture_image(true, false, &png));
+        assert!(!should_capture_image(false, false, &png));
+        assert!(!should_capture_image(true, true, &png));
+        assert!(!should_capture_image(true, false, b"not a png"));
     }
 
     #[test]

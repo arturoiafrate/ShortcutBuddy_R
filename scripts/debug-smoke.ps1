@@ -952,6 +952,137 @@ function Test-SimulatedMode {
     }
 }
 
+function Test-ImageClipboardMode {
+    Write-Host "== Image clipboard (simulated) =="
+    $dataDir = New-DebugDataDir 'img'
+    $app = Start-DebugApp $dataDir
+    try {
+        Invoke-Action $app 'toggle-capture' | Out-Null
+        $fg = Invoke-Command $app 'foreground' @{ exe = 'chrome.exe' }
+        Assert-True ($fg.ok -eq $true) 'image test foreground is ready'
+        Invoke-Command $app 'clipboard-set' @{ text = 'before image' } | Out-Null
+        $set = Invoke-Command $app 'clipboard-set' @{ image = @{ width = 320; height = 200 } }
+        Assert-True ($set.ok -eq $true) 'clipboard-set accepts a synthetic image'
+        $s = Get-State $app
+        Assert-True ($s.debug.clipboard_kind -eq 'image' -and $s.debug.clipboard_image.width -eq 320 -and $s.debug.clipboard_image.height -eq 200 -and $s.debug.clipboard_image.bytes -gt 0) 'simulated clipboard now holds the PNG snapshot'
+        Assert-True ($null -eq $s.debug.clipboard) 'image clipboard has no text fallback'
+        $clip = Invoke-Command $app 'clipboard-get'
+        Assert-True ($clip.result.kind -eq 'image' -and $clip.result.image.width -eq 320 -and $null -eq $clip.result.text) 'clipboard-get reports image metadata without content'
+
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $true) 'manager opens with the captured image'
+        Assert-True ($s.history.entries.Count -eq 2) 'image is captured alongside the text entry'
+        Assert-True ($s.history.entries[0].label -eq 'Immagine 320×200') 'image row shows its dimensions'
+        Assert-True ($s.history.entries[0].detail -match '^(\d+ B|\d+,\d+ KiB|\d+,\d+ MiB)$') 'image row shows a human readable byte size'
+        Assert-True ($s.history.preview_title -eq 'Anteprima' -and $s.history.preview_kind -eq 'Immagine') 'image preview uses the image badge'
+        Assert-True ($s.history.has_preview_image -eq $true -and (($s.history.preview_image_size -join ',') -eq '320,200')) 'selected image is decoded for preview'
+        Assert-True ($s.history.preview_content -like '320×200 · *') 'image preview caption shows dimensions and size'
+        Assert-True ($s.history.quick_primary_label -eq '') 'images offer no quick actions'
+
+        Tap-Key $app 'Down'
+        $s = Get-State $app
+        Assert-True ($s.history.entries[$s.history.current].label -eq 'before image') 'Down selects the older text entry'
+        Assert-True ($s.history.has_preview_image -eq $false -and $s.history.preview_content -eq 'before image' -and $s.history.preview_kind -eq 'Testo') 'text entry previews as text after an image'
+        Tap-Key $app 'Up'
+        $s = Get-State $app
+        Assert-True ($s.history.has_preview_image -eq $true -and (($s.history.preview_image_size -join ',') -eq '320,200')) 'moving back re-decodes the image preview'
+
+        Tap-Key $app 'F2'
+        $s = Get-State $app
+        Assert-True ($s.runtime.clipboard_editor_visible -eq $false -and $s.history.clipboard_editor_open -eq $false) 'F2 does not open the text editor for images'
+        Tap-Key $app 'F3'
+        $s = Get-State $app
+        Assert-True ($s.history.pinned_entries.Count -eq 1 -and $s.history.pinned_entries[0] -eq 'Immagine 320×200') 'F3 pins an image entry'
+        Tap-Key $app 'F3'
+        $s = Get-State $app
+        Assert-True ($s.history.pinned_entries.Count -eq 0) 'F3 unpins the image entry'
+        Tap-Key $app 'Esc'
+
+        Invoke-Command $app 'clipboard-set' @{ image = @{ width = 320; height = 200 } } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.entries.Count -eq 2) 'recopying the same PNG deduplicates the image'
+        Assert-True ($s.history.current -eq 0 -and $s.history.entries[0].label -eq 'Immagine 320×200') 'recopied image stays selected at the top'
+        Tap-Key $app 'Esc'
+
+        Invoke-Command $app 'clipboard-set' @{ image = @{ width = 64; height = 48; seed = 1 } } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.entries.Count -eq 3 -and $s.history.entries[0].label -eq 'Immagine 64×48') 'different image bytes create a new entry'
+        Assert-True ($s.history.has_preview_image -eq $true -and (($s.history.preview_image_size -join ',') -eq '64,48')) 'second image previews with its own dimensions'
+        Tap-Key $app 'Space'
+        Send-Text $app 'before' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.query -eq 'before' -and $s.history.entries.Count -eq 1 -and $s.history.entries[0].label -eq 'before image') 'text search excludes image entries'
+        Tap-Key $app 'Esc'
+        $s = Get-State $app
+        Assert-True ($s.history.entries.Count -eq 3 -and $s.history.current -eq 0 -and $s.history.entries[0].label -eq 'Immagine 64×48') 'clearing search restores image rows with newest selected'
+        Tap-Key $app 'F2'
+        $s = Get-State $app
+        Assert-True ($s.runtime.clipboard_editor_visible -eq $false) 'F2 is ignored while an image is selected'
+
+        Tap-Key $app 'Enter'
+        Wait-Ms 80
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $false) 'Enter restores the image and closes the manager'
+        Assert-True ($s.debug.clipboard_kind -eq 'image' -and $s.debug.clipboard_image.width -eq 64 -and $s.debug.clipboard_image.height -eq 48) 'restore writes the PNG snapshot to the clipboard'
+        $delivery = $s.debug.delivered[-1]
+        Assert-True ($delivery.label -eq 'paste' -and (($delivery.events -join ',') -eq 'Ctrl down,V down,V up,Ctrl up')) 'image restore triggers the synthetic paste'
+        Assert-True ($delivery.destination -eq $fg.result.id) 'image paste targets the original window'
+        $clip = Invoke-Command $app 'clipboard-get'
+        Assert-True ($clip.result.image.width -eq 64 -and $clip.result.image.height -eq 48) 'clipboard-get reflects the restored image'
+
+        $reject = Invoke-Command $app 'clipboard-set' @{ image = @{ width = 20000; height = 100; header_only = $true } }
+        Assert-True ($reject.ok -eq $true) 'oversized-dimension synthetic image reaches the mock clipboard'
+        Invoke-Command $app 'clipboard-set' @{ image = @{ width = 5000; height = 5000; header_only = $true } } | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ image = @{ width = 0; height = 10; header_only = $true } } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.entries.Count -eq 3) 'images over dimension, pixel or validity caps are not captured'
+        Tap-Key $app 'Esc'
+
+        Invoke-Action $app 'toggle-capture' | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ image = @{ width = 32; height = 32; seed = 3 } } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.entries.Count -eq 3) 'capture disabled ignores image copies'
+        Tap-Key $app 'Esc'
+        Invoke-Action $app 'toggle-capture' | Out-Null
+
+        Invoke-Action $app 'capture-pause' | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ image = @{ width = 32; height = 32; seed = 4 } } | Out-Null
+        Invoke-Action $app 'capture-resume' | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.entries.Count -eq 3) 'capture pause ignores image copies'
+        Tap-Key $app 'Esc'
+
+        Stop-DebugApp $app
+        $app = Start-DebugApp $dataDir
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.entries.Count -eq 3 -and $s.history.entries[0].label -eq 'Immagine 64×48') 'image entries persist across restart'
+        Assert-True ($s.history.has_preview_image -eq $true -and (($s.history.preview_image_size -join ',') -eq '64,48')) 'persisted image decrypts and previews after restart'
+        Tap-Key $app 'Enter'
+        Wait-Ms 80
+        $s = Get-State $app
+        Assert-True ($s.debug.clipboard_kind -eq 'image' -and $s.debug.clipboard_image.width -eq 64 -and $s.debug.clipboard_image.height -eq 48) 'persisted image restores to the clipboard after restart'
+        $quit = Invoke-Command $app 'quit'
+        Assert-True ($quit.ok -eq $true) 'image test app quits'
+        Assert-True ($app.Process.WaitForExit(5000)) 'image test app exits'
+        $app = $null
+    } finally {
+        Stop-DebugApp $app
+        if (-not $KeepData) {
+            try { Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue } catch {}
+            if ($app) { try { Remove-Item -Force $app.ErrorLog, ($app.ErrorLog + '.stdout') -ErrorAction SilentlyContinue } catch {} }
+        } else {
+            Write-Host "  data kept at $dataDir"
+        }
+    }
+}
+
 function Test-SettingsMode {
     Write-Host "== Settings debug mode =="
     $dataDir = New-DebugDataDir 'settings'
@@ -1261,6 +1392,24 @@ function Test-RealIoMode {
         Invoke-Command $app 'target-reset' | Out-Null
         $s = Get-State $app
         Assert-True ($s.real_target.text -eq '' -and $s.real_target.keys.Count -eq 0) 'target log resets'
+
+        $imgSet = Invoke-Command $app 'clipboard-set' @{ image = @{ width = 48; height = 32; seed = 7; dib_only = $true } }
+        Assert-True ($imgSet.ok -eq $true) 'real-io clipboard-set writes a synthetic CF_DIB image'
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        $labels = @($s.history.entries | ForEach-Object { $_.label })
+        Assert-True ($s.runtime.history_visible -eq $true -and ($labels -contains 'Immagine 48×32')) 'real CF_DIB capture reaches history'
+        Assert-True ($s.history.preview_kind -eq 'Immagine' -and $s.history.has_preview_image -eq $true -and (($s.history.preview_image_size -join ',') -eq '48,32')) 'real DIB-captured image previews in the manager'
+        Tap-Key $app 'Enter'
+        Wait-Ms 300
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $false) 'real-io image paste closes the manager'
+        Assert-True ($s.debug.delivered[-1].label -eq 'paste') 'real-io image paste delivery is recorded'
+        Assert-True ($null -ne $s.real_target.image -and $s.real_target.image.width -eq 48 -and $s.real_target.image.height -eq 32) 'real target reads the written PNG image from the system clipboard'
+        Assert-True ($s.real_target.clipboard_formats.png -eq $true -and $s.real_target.clipboard_formats.dib -eq $true) 'restored image offers both PNG and CF_DIB formats'
+        Assert-True ($s.real_target.text -eq '') 'image paste leaves the target text log empty'
+        Invoke-Command $app 'target-reset' | Out-Null
+
         $closed = Invoke-Command $app 'close-window' @{ id = $targetId }
         Assert-True ($closed.ok -eq $true) 'real target window closes'
         $quit = Invoke-Command $app 'quit'
@@ -1280,6 +1429,7 @@ function Test-RealIoMode {
 
 if (-not $SkipSimulated) {
     Test-SimulatedMode
+    Test-ImageClipboardMode
     Test-SettingsMode
     Test-ExclusionsMode
 }

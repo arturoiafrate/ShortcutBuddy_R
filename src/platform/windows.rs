@@ -11,7 +11,7 @@ use crate::{
     crypto::{Cipher, KEY_BYTES},
     history_cache::HistoryCache,
     icons::{self, IconError},
-    quick_actions, settings,
+    images, quick_actions, settings,
     settings::{HotkeyAction, Settings},
     snippets,
     storage::{
@@ -44,7 +44,7 @@ use windows::Win32::Security::Cryptography::{
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
     GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
-    RemoveClipboardFormatListener, SetClipboardData,
+    RegisterClipboardFormatW, RemoveClipboardFormatListener, SetClipboardData,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Memory::{
@@ -90,6 +90,8 @@ mod debug;
 
 const TO_UNICODE_NO_STATE_CHANGE: u32 = 4;
 const CF_UNICODETEXT: u32 = 13;
+const CF_DIB: u32 = 8;
+const CF_DIBV5: u32 = 17;
 const HISTORY_WINDOW_ROWS: usize = 40;
 const PINNED_WINDOW_ROWS: usize = 12;
 
@@ -1061,10 +1063,19 @@ fn handle_clipboard_update(listener: HWND) {
     if source_excluded {
         return;
     }
-    let Some(text) = read_clipboard_text(Some(listener)) else {
+    if let Some(text) = read_clipboard_text(Some(listener)) {
+        capture_clipboard_text(text, false);
         return;
-    };
-    capture_clipboard_text(text, false);
+    }
+    if let Some(image) = read_clipboard_image(Some(listener)) {
+        capture_clipboard_raw_image(image, false);
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum RawClipboardImage {
+    Png(Vec<u8>),
+    Dib(Vec<u8>),
 }
 
 fn clipboard_source_window(owner: Option<HWND>) -> Option<WindowId> {
@@ -1127,6 +1138,49 @@ fn capture_clipboard_text(text: String, source_excluded: bool) {
     }
 }
 
+fn normalize_clipboard_image(raw: RawClipboardImage) -> Option<Vec<u8>> {
+    match raw {
+        RawClipboardImage::Png(png) => images::validate_png(&png).then_some(png),
+        RawClipboardImage::Dib(dib) => images::dib_to_png(&dib),
+    }
+}
+
+fn capture_clipboard_raw_image(raw: RawClipboardImage, source_excluded: bool) {
+    if source_excluded {
+        return;
+    }
+    if let RawClipboardImage::Png(png) = &raw
+        && clipboard::image_info(png).is_none()
+    {
+        return;
+    }
+    let queued = with_runtime(|runtime| {
+        if !runtime.capture_enabled || runtime.capture_paused {
+            return None;
+        }
+        let writer = runtime.writer.as_ref()?;
+        let rules = runtime.settings.clipboard_rules();
+        Some(writer.try_enqueue(move |history| {
+            history.set_rules(rules);
+            let result = match normalize_clipboard_image(raw) {
+                Some(png) => history.capture_image(&png).map_err(|_| ()),
+                None => Ok(None),
+            };
+            queue_writer_completion(move || finish_capture(result));
+        }))
+    });
+    match queued {
+        Some(true) => schedule_writer_drain(),
+        Some(false) => eprintln!("[clipboard] writer queue full; image capture dropped"),
+        None => {}
+    }
+}
+
+#[cfg(debug_assertions)]
+fn capture_clipboard_image(png: Vec<u8>, source_excluded: bool) {
+    capture_clipboard_raw_image(RawClipboardImage::Png(png), source_excluded);
+}
+
 fn finish_capture(result: Result<Option<SavedCapture>, ()>) {
     match result {
         Ok(Some(capture)) => {
@@ -1144,7 +1198,7 @@ fn finish_capture(result: Result<Option<SavedCapture>, ()>) {
             }
         }
         Ok(None) => {}
-        Err(()) => eprintln!("[clipboard] could not save clipboard text"),
+        Err(()) => eprintln!("[clipboard] could not save clipboard entry"),
     }
 }
 
@@ -1176,6 +1230,62 @@ fn read_clipboard_text(owner: Option<HWND>) -> Option<String> {
         })();
         let _ = CloseClipboard();
         text
+    }
+}
+
+fn read_clipboard_handle_bytes(
+    handle: windows::Win32::Foundation::HANDLE,
+    max_len: usize,
+) -> Option<Vec<u8>> {
+    let memory = windows::Win32::Foundation::HGLOBAL(handle.0);
+    let size = unsafe { GlobalSize(memory) };
+    if size == 0 || size > max_len {
+        return None;
+    }
+    let pointer = unsafe { GlobalLock(memory) }.cast::<u8>();
+    if pointer.is_null() {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(pointer, size) }.to_vec();
+    let _ = unsafe { GlobalUnlock(memory) };
+    Some(bytes)
+}
+
+fn clipboard_png_format() -> u32 {
+    static FORMAT: OnceLock<u32> = OnceLock::new();
+    *FORMAT.get_or_init(|| {
+        let name: Vec<u16> = "PNG".encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe { RegisterClipboardFormatW(windows::core::PCWSTR(name.as_ptr())) }
+    })
+}
+
+fn read_clipboard_image(owner: Option<HWND>) -> Option<RawClipboardImage> {
+    const MAX_DIB_BYTES: usize = (clipboard::MAX_IMAGE_PIXELS as usize) * 4 + 64 * 1024;
+    unsafe {
+        let png_format = clipboard_png_format();
+        let has_png = png_format != 0 && IsClipboardFormatAvailable(png_format).is_ok();
+        let has_dibv5 = IsClipboardFormatAvailable(CF_DIBV5).is_ok();
+        let has_dib = IsClipboardFormatAvailable(CF_DIB).is_ok();
+        if !has_png && !has_dibv5 && !has_dib {
+            return None;
+        }
+        if OpenClipboard(owner).is_err() {
+            return None;
+        }
+        let image = if has_png {
+            GetClipboardData(png_format)
+                .ok()
+                .and_then(|handle| read_clipboard_handle_bytes(handle, clipboard::MAX_IMAGE_BYTES))
+                .map(RawClipboardImage::Png)
+        } else {
+            let format = if has_dibv5 { CF_DIBV5 } else { CF_DIB };
+            GetClipboardData(format)
+                .ok()
+                .and_then(|handle| read_clipboard_handle_bytes(handle, MAX_DIB_BYTES))
+                .map(RawClipboardImage::Dib)
+        };
+        let _ = CloseClipboard();
+        image
     }
 }
 
@@ -5319,6 +5429,9 @@ fn begin_clipboard_edit() {
     let Some(entry) = with_runtime(|runtime| selected_entry_in(runtime).cloned()) else {
         return;
     };
+    if entry.image.is_some() {
+        return;
+    }
     with_runtime(|runtime| {
         runtime.snippet_editor_visible = true;
         runtime.snippet_editor_mode = SnippetEditorMode::Clipboard(entry.id);
@@ -5639,6 +5752,7 @@ fn close_history() {
         runtime.pending_snippet_delete = None;
         reset_quick_state(runtime);
     });
+    ui::forget_preview_image();
     update_history_view();
     ui::set_snippet_editor(false, false, "", "", "", "");
     ui::hide_history();
@@ -5669,13 +5783,15 @@ struct HistorySelectionParts {
     preview_content: String,
     preview_kind: &'static str,
     preview_monospace: bool,
+    preview_image: Option<slint::Image>,
     quick_primary_label: String,
     quick_actions: Vec<String>,
 }
 
 fn history_selection_parts(runtime: &mut Runtime) -> HistorySelectionParts {
     let visible = runtime.history_visible;
-    let (selected, pinned_count, preview_title, preview_content, kind) = if runtime.snippet_mode {
+    if runtime.snippet_mode {
+        ui::forget_preview_image();
         let count = if visible {
             runtime.snippet_matches.len()
         } else {
@@ -5696,61 +5812,91 @@ fn history_selection_parts(runtime: &mut Runtime) -> HistorySelectionParts {
             Some((title, content, kind)) => (title, content, Some(kind)),
             None => (String::new(), String::new(), None),
         };
-        (selected_index, 0, title, content, kind)
-    } else {
-        let count = if visible {
-            runtime.history_matches.len()
-        } else {
-            0
+        let (preview_kind, preview_monospace) = preview_format(kind);
+        let quick_action = kind.and_then(quick_actions::primary_for);
+        return HistorySelectionParts {
+            selected: selected_index,
+            pinned_count: 0,
+            preview_title: title,
+            preview_content: content,
+            preview_kind,
+            preview_monospace,
+            preview_image: None,
+            quick_primary_label: quick_action
+                .map(|action| action.label().to_owned())
+                .unwrap_or_default(),
+            quick_actions: quick_action
+                .map(|action| vec![action.label().to_owned()])
+                .unwrap_or_default(),
         };
-        runtime.history_selected = runtime.history_selected.min(count.saturating_sub(1));
-        let selected_index = runtime.history_selected;
-        let selected = visible
-            .then(|| {
-                runtime
-                    .history_matches
-                    .get(selected_index)
-                    .and_then(|&index| runtime.cache.entry(index))
-                    .map(|entry| (entry.text.clone(), entry.kind))
-            })
-            .flatten();
-        let pinned_count = if visible {
+    }
+    let count = if visible {
+        runtime.history_matches.len()
+    } else {
+        0
+    };
+    runtime.history_selected = runtime.history_selected.min(count.saturating_sub(1));
+    let selected_index = runtime.history_selected;
+    let entry = visible
+        .then(|| {
             runtime
                 .history_matches
-                .iter()
-                .take_while(|&&index| runtime.cache.entry(index).is_some_and(|entry| entry.pinned))
-                .count()
-        } else {
-            0
-        };
-        let (content, kind) = match selected {
-            Some((content, kind)) => (content, Some(kind)),
-            None => (String::new(), None),
-        };
-        let title = if kind.is_some() {
-            "Anteprima".to_owned()
-        } else {
-            String::new()
-        };
-        (selected_index, pinned_count, title, content, kind)
+                .get(selected_index)
+                .and_then(|&index| runtime.cache.entry(index))
+                .cloned()
+        })
+        .flatten();
+    let pinned_count = if visible {
+        runtime
+            .history_matches
+            .iter()
+            .take_while(|&&index| runtime.cache.entry(index).is_some_and(|entry| entry.pinned))
+            .count()
+    } else {
+        0
     };
-    let (preview_kind, preview_monospace) = preview_format(kind);
-    let quick_action = kind.and_then(quick_actions::primary_for);
-    let quick_primary_label = quick_action
-        .map(|action| action.label().to_owned())
-        .unwrap_or_default();
-    let quick_actions = quick_action
-        .map(|action| vec![action.label().to_owned()])
-        .unwrap_or_default();
+    let preview_title = if entry.is_some() {
+        "Anteprima".to_owned()
+    } else {
+        String::new()
+    };
+    let preview_content = match &entry {
+        Some(entry) if let Some(info) = entry.image => image_caption(info),
+        Some(entry) => entry.text.clone(),
+        None => String::new(),
+    };
+    let (preview_kind, preview_monospace) = match &entry {
+        Some(entry) if entry.image.is_some() => ("Immagine", false),
+        Some(entry) => (entry.kind.label(), entry.kind.is_monospace()),
+        None => ("", false),
+    };
+    let preview_image = match &entry {
+        Some(entry) if entry.image.is_some() => ui::preview_image(entry.id, || {
+            runtime.history.image_png(entry.id).ok().flatten()
+        }),
+        _ => {
+            ui::forget_preview_image();
+            None
+        }
+    };
+    let quick_action = entry
+        .as_ref()
+        .filter(|entry| entry.image.is_none())
+        .and_then(|entry| quick_actions::primary_for(entry.kind));
     HistorySelectionParts {
-        selected,
+        selected: selected_index,
         pinned_count,
         preview_title,
         preview_content,
         preview_kind,
         preview_monospace,
-        quick_primary_label,
-        quick_actions,
+        preview_image,
+        quick_primary_label: quick_action
+            .map(|action| action.label().to_owned())
+            .unwrap_or_default(),
+        quick_actions: quick_action
+            .map(|action| vec![action.label().to_owned()])
+            .unwrap_or_default(),
     }
 }
 
@@ -5907,6 +6053,7 @@ fn update_history_selection() {
         preview_content: &selection.preview_content,
         preview_kind: selection.preview_kind,
         preview_monospace: selection.preview_monospace,
+        preview_image: selection.preview_image.as_ref(),
         search_focused,
         quick_primary_label: &selection.quick_primary_label,
         quick_status: &quick_status,
@@ -5937,6 +6084,7 @@ fn update_history_view() {
         preview_content,
         preview_kind,
         preview_monospace,
+        preview_image,
         quick_status,
         quick_status_error,
         quick_menu_open,
@@ -5956,7 +6104,7 @@ fn update_history_view() {
             runtime.history_matches[start..start + window.pinned_len]
                 .iter()
                 .filter_map(|&index| runtime.cache.entry(index))
-                .map(|entry| (history_preview(&entry.text), entry.kind.label().to_owned()))
+                .map(|entry| (entry_row_label(entry), entry_row_detail(entry)))
                 .collect()
         } else {
             Vec::new()
@@ -5980,8 +6128,8 @@ fn update_history_view() {
                 .iter()
                 .filter_map(|&index| runtime.cache.entry(index))
                 .map(|entry| ui::HistoryRow {
-                    label: history_preview(&entry.text),
-                    detail: entry.kind.label().to_owned(),
+                    label: entry_row_label(entry),
+                    detail: entry_row_detail(entry),
                     tags: Vec::new(),
                 })
                 .collect()
@@ -6013,6 +6161,7 @@ fn update_history_view() {
             selection.preview_content,
             selection.preview_kind,
             selection.preview_monospace,
+            selection.preview_image,
             runtime.quick_status.clone(),
             runtime.quick_status_error,
             runtime.quick_menu_open,
@@ -6035,6 +6184,7 @@ fn update_history_view() {
         preview_content: &preview_content,
         preview_kind,
         preview_monospace,
+        preview_image: preview_image.as_ref(),
         search_open,
         search_focused,
         snippet_mode,
@@ -6072,6 +6222,39 @@ fn navigate_history(
         } else if *selected > 0 {
             *selected -= 1;
         }
+    }
+}
+
+fn format_bytes(bytes: usize) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KiB", bytes as f64 / 1024.0).replace('.', ",")
+    } else {
+        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0)).replace('.', ",")
+    }
+}
+
+fn image_caption(info: clipboard::ImageInfo) -> String {
+    format!(
+        "{}×{} · {}",
+        info.width,
+        info.height,
+        format_bytes(info.byte_len)
+    )
+}
+
+fn entry_row_label(entry: &crate::storage::Entry) -> String {
+    match entry.image {
+        Some(info) => format!("Immagine {}×{}", info.width, info.height),
+        None => history_preview(&entry.text),
+    }
+}
+
+fn entry_row_detail(entry: &crate::storage::Entry) -> String {
+    match entry.image {
+        Some(info) => format_bytes(info.byte_len),
+        None => entry.kind.label().to_owned(),
     }
 }
 
@@ -6465,7 +6648,16 @@ fn restore_history_selection() {
     let Some(entry) = entry else {
         return;
     };
-    paste_selected_text(&entry.text);
+    if let Some(info) = entry.image {
+        let png = with_runtime(|runtime| runtime.history.image_png(entry.id).ok().flatten());
+        let Some(png) = png else {
+            eprintln!("[clipboard] could not load selected image for paste");
+            return;
+        };
+        paste_selected_image(&png, info.width, info.height);
+    } else {
+        paste_selected_text(&entry.text);
+    }
 }
 
 fn paste_snippet_selection() {
@@ -6481,15 +6673,27 @@ fn paste_snippet_selection() {
 }
 
 fn paste_selected_text(text: &str) {
-    let destination = with_runtime(|runtime| runtime.history_destination);
     if app_clipboard_write(text).is_err() {
         eprintln!("[clipboard] could not prepare selected text for paste");
         return;
     }
+    finish_clipboard_paste();
+}
+
+fn paste_selected_image(png: &[u8], width: u32, height: u32) {
+    if app_clipboard_write_image(png, width, height).is_err() {
+        eprintln!("[clipboard] could not prepare selected image for paste");
+        return;
+    }
+    finish_clipboard_paste();
+}
+
+fn finish_clipboard_paste() {
+    let destination = with_runtime(|runtime| runtime.history_destination);
     close_history();
     if let Some(destination) = destination {
         if !app_window_exists(destination) {
-            eprintln!("[clipboard] original window is no longer available; text remains copied");
+            eprintln!("[clipboard] original window is no longer available; content remains copied");
             return;
         }
         app_set_foreground(destination);
@@ -6518,7 +6722,7 @@ fn attempt_history_paste() {
     };
     if Instant::now() >= deadline {
         with_runtime(|runtime| runtime.pending_history_paste = None);
-        eprintln!("[clipboard] automatic paste timed out; text remains copied");
+        eprintln!("[clipboard] automatic paste timed out; content remains copied");
         return;
     }
     if app_key_down(VK_CONTROL.0 as u32) {
@@ -6527,7 +6731,7 @@ fn attempt_history_paste() {
     }
     if app_foreground() != Some(destination) || !app_window_exists(destination) {
         with_runtime(|runtime| runtime.pending_history_paste = None);
-        eprintln!("[clipboard] focus changed; text remains copied");
+        eprintln!("[clipboard] focus changed; content remains copied");
         return;
     }
     with_runtime(|runtime| runtime.pending_history_paste = None);
@@ -6574,6 +6778,94 @@ fn set_clipboard_text(text: &str) -> Result<(), ()> {
         }
         let _ = CloseClipboard();
         result.map_err(|_| ())
+    }
+}
+
+fn alloc_global_bytes(bytes: &[u8]) -> Result<windows::Win32::Foundation::HGLOBAL, ()> {
+    let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len().max(1)) }.map_err(|_| ())?;
+    let pointer = unsafe { GlobalLock(memory) }.cast::<u8>();
+    if pointer.is_null() {
+        let _ = unsafe { GlobalFree(Some(memory)) };
+        return Err(());
+    }
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer, bytes.len()) };
+    let _ = unsafe { GlobalUnlock(memory) };
+    Ok(memory)
+}
+
+fn set_clipboard_image(png: &[u8]) -> Result<(), ()> {
+    let dib = images::png_to_dib(png).ok_or(())?;
+    let png_memory = alloc_global_bytes(png)?;
+    let dib_memory = match alloc_global_bytes(&dib) {
+        Ok(memory) => memory,
+        Err(()) => {
+            let _ = unsafe { GlobalFree(Some(png_memory)) };
+            return Err(());
+        }
+    };
+    let owner = TRAY.with(|tray| tray.borrow().as_ref().map(|tray| tray.hwnd));
+    unsafe {
+        if OpenClipboard(owner).is_err() {
+            let _ = GlobalFree(Some(png_memory));
+            let _ = GlobalFree(Some(dib_memory));
+            return Err(());
+        }
+        if EmptyClipboard().is_err() {
+            let _ = GlobalFree(Some(png_memory));
+            let _ = GlobalFree(Some(dib_memory));
+            let _ = CloseClipboard();
+            return Err(());
+        }
+        let png_result = SetClipboardData(
+            clipboard_png_format(),
+            Some(windows::Win32::Foundation::HANDLE(png_memory.0)),
+        );
+        if png_result.is_err() {
+            let _ = GlobalFree(Some(png_memory));
+        }
+        let dib_result = SetClipboardData(
+            CF_DIB,
+            Some(windows::Win32::Foundation::HANDLE(dib_memory.0)),
+        );
+        if dib_result.is_err() {
+            let _ = GlobalFree(Some(dib_memory));
+        }
+        let result = if png_result.is_ok() || dib_result.is_ok() {
+            let sequence = GetClipboardSequenceNumber();
+            with_runtime(|runtime| runtime.own_clipboard_sequence = Some(sequence));
+            Ok(())
+        } else {
+            Err(())
+        };
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+#[cfg(debug_assertions)]
+fn write_dib_only_to_clipboard(dib: &[u8]) -> Result<(), ()> {
+    let memory = alloc_global_bytes(dib)?;
+    let owner = TRAY.with(|tray| tray.borrow().as_ref().map(|tray| tray.hwnd));
+    unsafe {
+        if OpenClipboard(owner).is_err() {
+            let _ = GlobalFree(Some(memory));
+            return Err(());
+        }
+        if EmptyClipboard().is_err() {
+            let _ = GlobalFree(Some(memory));
+            let _ = CloseClipboard();
+            return Err(());
+        }
+        let result = SetClipboardData(CF_DIB, Some(windows::Win32::Foundation::HANDLE(memory.0)));
+        if result.is_err() {
+            let _ = GlobalFree(Some(memory));
+            let _ = CloseClipboard();
+            return Err(());
+        }
+        let sequence = GetClipboardSequenceNumber();
+        with_runtime(|runtime| runtime.own_clipboard_sequence = Some(sequence));
+        let _ = CloseClipboard();
+        Ok(())
     }
 }
 
@@ -7891,7 +8183,7 @@ fn app_clipboard_write(text: &str) -> Result<(), ()> {
         #[cfg(debug_assertions)]
         with_runtime(|runtime| {
             if let Some(debug) = runtime.debug.as_mut() {
-                debug.clipboard = text.to_owned();
+                debug.clipboard = debug::MockClipboard::Text(text.to_owned());
             }
         });
         return Ok(());
@@ -7899,20 +8191,36 @@ fn app_clipboard_write(text: &str) -> Result<(), ()> {
     set_clipboard_text(text)
 }
 
+fn app_clipboard_write_image(png: &[u8], width: u32, height: u32) -> Result<(), ()> {
+    if app_is_virtual() {
+        #[cfg(debug_assertions)]
+        with_runtime(|runtime| {
+            if let Some(debug) = runtime.debug.as_mut() {
+                debug.clipboard = debug::MockClipboard::Image {
+                    png: png.to_vec(),
+                    width,
+                    height,
+                };
+            }
+        });
+        return Ok(());
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = (width, height);
+    set_clipboard_image(png)
+}
+
 #[cfg(debug_assertions)]
 fn app_clipboard_read() -> Option<String> {
-    #[cfg(debug_assertions)]
-    {
-        let virtual_text = with_runtime(|runtime| {
-            runtime
-                .debug
-                .as_ref()
-                .filter(|debug| !debug.real_io)
-                .map(|debug| debug.clipboard.clone())
-        });
-        if let Some(text) = virtual_text {
-            return Some(text);
-        }
+    let virtual_read = with_runtime(|runtime| {
+        runtime
+            .debug
+            .as_ref()
+            .filter(|debug| !debug.real_io)
+            .map(|debug| debug.clipboard.as_text())
+    });
+    if let Some(text) = virtual_read {
+        return text;
     }
     read_clipboard_text(None)
 }
@@ -8397,6 +8705,7 @@ mod tests {
                     id: 1,
                     text: "pinned".into(),
                     kind: clipboard::ContentKind::PlainText,
+                    image: None,
                     pinned: true,
                     captured_at: 0,
                 },
@@ -8404,6 +8713,7 @@ mod tests {
                     id: 2,
                     text: "selected".into(),
                     kind: clipboard::ContentKind::PlainText,
+                    image: None,
                     pinned: false,
                     captured_at: 0,
                 },
@@ -8428,6 +8738,7 @@ mod tests {
             id: 1,
             text: "favorite".into(),
             kind: clipboard::ContentKind::PlainText,
+            image: None,
             pinned: true,
             captured_at: 0,
         };
@@ -8435,6 +8746,7 @@ mod tests {
             id: 2,
             text: "recent".into(),
             kind: clipboard::ContentKind::PlainText,
+            image: None,
             pinned: false,
             captured_at: 0,
         };

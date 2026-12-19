@@ -42,7 +42,7 @@ Keep the shortcut and clipboard rules independent of Slint, SQLite and Win32. Ad
 ## Behavioral requirements
 
 - Capture the destination before showing the overlay. Account for focus moving to the overlay itself. Cancel delivery if the destination disappears or the user switches applications. Cover this rule with a test.
-- Keep clipboard capture optional. Never write clipboard or snippet contents to logs. Ignore self-generated clipboard updates when restoring a history item.
+- Keep clipboard capture optional. Never write clipboard or snippet contents to logs. Ignore self-generated clipboard updates when restoring a history item. Capture images only when no text is present and keep per-image byte and pixel limits; restore them without logging pixels or bytes.
 - Seed the shipped catalog from the pinned Java defaults. Seed only missing databases; preserve later local changes.
 - Use synthetic data for tests. Keep personal databases, snippet files and logs out of Git.
 
@@ -76,7 +76,8 @@ powershell -ExecutionPolicy Bypass -File scripts\debug-smoke.ps1
 `--real-io` briefly steals focus and overwrites the clipboard, so run it
 deliberately or pass `-SkipRealIo`. Manual checks on a real desktop remain
 required for the physical `WH_KEYBOARD_LL` hook, foreground detection for
-arbitrary executables, tray interaction, mixed DPI and visual rendering.
+arbitrary executables, tray interaction, mixed DPI, visual rendering and copying
+and pasting images with third-party applications.
 
 ## Roadmap
 
@@ -94,8 +95,11 @@ favorites, usage ranking, default-key restoration, and profile and shortcut
 editors. The remaining M1 desktop checks are US keyboard layout and mixed-DPI
 behavior on Windows.
 
-Clipboard pins and expiration are complete. Profile export/import is deferred.
-Images, sync and plugins are outside the first Windows release.
+Clipboard pins and expiration are complete. Clipboard image snapshots are also
+implemented: PNG is stored encrypted at rest and restored as registered `PNG`
+plus a 24-bit `CF_DIB` fallback, with the same limits, pin and exclusion rules
+as text. Profile export/import is deferred. File lists, sync and plugins are
+outside the first Windows release.
 
 ## Development checks
 

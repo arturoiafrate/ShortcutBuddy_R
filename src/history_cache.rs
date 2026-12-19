@@ -194,6 +194,7 @@ mod tests {
             id,
             text: text.into(),
             kind: ContentKind::PlainText,
+            image: None,
             pinned,
             captured_at,
         }
@@ -306,6 +307,7 @@ mod tests {
             id: 2,
             text: "{\"edited\": true}".into(),
             kind: ContentKind::Json,
+            image: None,
             pinned: false,
             captured_at: 0,
         });
@@ -324,6 +326,22 @@ mod tests {
         let matches = cache.filter_entries("EDITED");
         assert_eq!(matches.len(), 1);
         assert_eq!(cache.entry(matches[0]).unwrap().kind, ContentKind::Json);
+    }
+
+    #[test]
+    fn image_entries_match_only_the_empty_query() {
+        let mut image = entry(1, "", false, 0);
+        image.image = Some(crate::clipboard::ImageInfo {
+            width: 10,
+            height: 20,
+            byte_len: 24,
+        });
+        let cache = HistoryCache::new(vec![image, entry(2, "text", false, 0)], Vec::new());
+        assert_eq!(cache.filter_entries("").len(), 2);
+        let text_only = cache.filter_entries("text");
+        assert_eq!(text_only.len(), 1);
+        assert_eq!(cache.entry(text_only[0]).unwrap().id, 2);
+        assert!(cache.filter_entries("immagine").is_empty());
     }
 
     #[test]

@@ -9,6 +9,8 @@ mod crypto;
 mod history_cache;
 #[cfg(any(windows, test))]
 mod icons;
+#[cfg(any(windows, test))]
+mod images;
 mod platform;
 #[cfg(any(windows, test))]
 mod quick_actions;
