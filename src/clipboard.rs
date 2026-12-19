@@ -259,6 +259,22 @@ pub(crate) fn dedup_key(text: &str) -> String {
         .to_owned()
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum EditTextError {
+    Empty,
+    TooLarge,
+}
+
+pub(crate) fn validate_edit_text(text: &str) -> Result<(), EditTextError> {
+    if text.is_empty() {
+        Err(EditTextError::Empty)
+    } else if text.len() > MAX_ENTRY_BYTES {
+        Err(EditTextError::TooLarge)
+    } else {
+        Ok(())
+    }
+}
+
 pub(crate) fn normalized_query(query: &str) -> String {
     query.to_lowercase()
 }
@@ -306,6 +322,17 @@ mod tests {
         assert_eq!(text.len(), MAX_ENTRY_BYTES);
         assert!(should_capture(true, false, &text));
         assert!(!should_capture(true, false, &(text + "é")));
+    }
+
+    #[test]
+    fn edit_text_requires_nonempty_text_within_the_entry_byte_limit() {
+        assert_eq!(validate_edit_text(""), Err(EditTextError::Empty));
+        assert_eq!(validate_edit_text("text"), Ok(()));
+        assert_eq!(validate_edit_text(&"x".repeat(MAX_ENTRY_BYTES)), Ok(()));
+        assert_eq!(
+            validate_edit_text(&"x".repeat(MAX_ENTRY_BYTES + 1)),
+            Err(EditTextError::TooLarge)
+        );
     }
 
     #[test]

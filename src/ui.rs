@@ -787,6 +787,8 @@ slint::slint! {
         in property<bool> preview-monospace;
         in property<bool> snippet-editor-open;
         in property<bool> snippet-editor-new;
+        in property<bool> clipboard-editor-mode;
+        in property<int> clipboard-cursor-end;
         in-out property<string> snippet-title;
         in-out property<string> snippet-content;
         in-out property<string> snippet-tags;
@@ -854,7 +856,12 @@ slint::slint! {
 
         changed snippet-editor-open => {
             if (snippet-editor-open) {
-                snippet-title-input.focus();
+                if (clipboard-editor-mode) {
+                    snippet-content-input.focus();
+                    snippet-content-input.set-selection-offsets(root.clipboard-cursor-end, root.clipboard-cursor-end);
+                } else {
+                    snippet-title-input.focus();
+                }
             } else {
                 manager-key-scope.focus();
             }
@@ -865,7 +872,12 @@ slint::slint! {
         }
 
         public function focus-snippet-editor() {
-            snippet-title-input.focus();
+            if (root.clipboard-editor-mode) {
+                snippet-content-input.focus();
+                snippet-content-input.set-selection-offsets(root.clipboard-cursor-end, root.clipboard-cursor-end);
+            } else {
+                snippet-title-input.focus();
+            }
         }
 
         public function focus-snippet-title-input() {
@@ -957,6 +969,11 @@ slint::slint! {
                 } else if (event.text == Key.F2) {
                     if (!event.repeat) {
                         root.action(13, -1, "", "", "");
+                    }
+                    accept
+                } else if (event.text == Key.F3) {
+                    if (!event.repeat && !root.snippet-mode) {
+                        root.action(20, -1, "", "", "");
                     }
                     accept
                 } else if (event.text == Key.Insert) {
@@ -1487,10 +1504,10 @@ slint::slint! {
             width: 100%;
             keys: root.snippet-mode
                 ? (root.delete-confirmation ? ["Invio", "Esc"] : ["↑ ↓", "Invio", "F2", "Ins", "Del", "Ctrl+Invio", "Ctrl+K", "Tab"])
-                : ["↑ ↓", "F2", "Invio", "Del", "Spazio", "Ctrl+Invio", "Ctrl+K", "Tab", "Esc"];
+                : ["↑ ↓", "F2", "F3", "Invio", "Del", "Spazio", "Ctrl+Invio", "Ctrl+K", "Tab", "Esc"];
             labels: root.snippet-mode
                 ? (root.delete-confirmation ? ["conferma eliminazione", "annulla"] : ["naviga", "incolla", "modifica", "nuovo", "elimina", "azione", "menu", "Clipboard"])
-                : ["naviga", "fissa", "ripristina", "elimina", "cerca", "azione", "menu", "Snippet", "ricerca/chiudi"];
+                : ["naviga", "modifica", "fissa", "ripristina", "elimina", "cerca", "azione", "menu", "Snippet", "ricerca/chiudi"];
         }
 
         snippet-editor-overlay := Rectangle {
@@ -1536,15 +1553,18 @@ slint::slint! {
                         padding: 22px;
                         spacing: 10px;
                         Text {
-                            text: root.snippet-title == "" ? "Nuovo snippet" : "Modifica snippet";
+                            text: root.clipboard-editor-mode ? "Modifica elemento" : (root.snippet-title == "" ? "Nuovo snippet" : "Modifica snippet");
                             color: #f0f2f8;
                             font-size: 17px;
                             font-weight: 650;
                         }
                         Text {
-                            text: "Aggiungi un testo e, se vuoi, uno o più hashtag.";
+                            text: root.clipboard-editor-mode
+                                ? "Modifica il testo salvato. L'elemento resta nella posizione attuale e conserva il fissaggio."
+                                : "Aggiungi un testo e, se vuoi, uno o più hashtag.";
                             color: #8c93a8;
                             font-size: 12px;
+                            wrap: word-wrap;
                         }
                         if root.snippet-editor-error != "": Text {
                             opacity: root.snippet-error-progress;
@@ -1553,8 +1573,9 @@ slint::slint! {
                             font-size: 11px;
                             wrap: word-wrap;
                         }
-                        Text { text: "Nome"; color: #8c93a8; font-size: 11px; }
+                        Text { visible: !root.clipboard-editor-mode; text: "Nome"; color: #8c93a8; font-size: 11px; }
                         Rectangle {
+                            visible: !root.clipboard-editor-mode;
                             height: 36px;
                             background: rgb(11, 14, 21);
                             border-width: 1px;
@@ -1570,7 +1591,11 @@ slint::slint! {
                                 vertical-alignment: center;
                             }
                         }
-                        Text { text: "Testo da incollare"; color: #8c93a8; font-size: 11px; }
+                        Text {
+                            text: root.clipboard-editor-mode ? "Testo dell'elemento" : "Testo da incollare";
+                            color: #8c93a8;
+                            font-size: 11px;
+                        }
                         Rectangle {
                             vertical-stretch: 1;
                             background: rgb(11, 14, 21);
@@ -1596,8 +1621,14 @@ slint::slint! {
                                 }
                             }
                         }
-                        Text { text: "Tag separati da virgola (es. #lavoro, #email)"; color: #8c93a8; font-size: 11px; }
+                        Text {
+                            visible: !root.clipboard-editor-mode;
+                            text: "Tag separati da virgola (es. #lavoro, #email)";
+                            color: #8c93a8;
+                            font-size: 11px;
+                        }
                         Rectangle {
+                            visible: !root.clipboard-editor-mode;
                             height: 36px;
                             background: rgb(11, 14, 21);
                             border-width: 1px;
@@ -1624,7 +1655,9 @@ slint::slint! {
                             }
                             ManagerButton {
                                 width: 184px;
-                                label: root.snippet-editor-new ? "Aggiungi snippet (Ctrl+S)" : "Salva modifiche (Ctrl+S)";
+                                label: !root.clipboard-editor-mode && root.snippet-editor-new
+                                    ? "Aggiungi snippet (Ctrl+S)"
+                                    : "Salva modifiche (Ctrl+S)";
                                 primary: true;
                                 clicked => { root.action(5, -1, root.snippet-title, root.snippet-content, root.snippet-tags); }
                             }
@@ -3511,12 +3544,46 @@ pub(crate) fn set_snippet_editor(
 ) {
     HISTORY.with(|history| {
         if let Some(component) = history.borrow().as_ref() {
+            component.set_clipboard_editor_mode(false);
+            component.set_clipboard_cursor_end(0);
             component.set_snippet_editor_open(open);
             component.set_snippet_editor_new(is_new);
             component.set_snippet_title(title.into());
             component.set_snippet_content(content.into());
             component.set_snippet_tags(tags.into());
             component.set_snippet_editor_error(error.into());
+            if open {
+                SNIPPET_FOCUS_TIMER.with(|timer| {
+                    timer.borrow_mut().start(
+                        slint::TimerMode::SingleShot,
+                        Duration::from_millis(60),
+                        || {
+                            HISTORY.with(|history| {
+                                if let Some(component) = history.borrow().as_ref() {
+                                    component.invoke_focus_snippet_editor();
+                                }
+                            });
+                        },
+                    );
+                });
+            } else {
+                SNIPPET_FOCUS_TIMER.with(|timer| timer.borrow_mut().stop());
+            }
+        }
+    });
+}
+
+pub(crate) fn set_clipboard_editor(open: bool, content: &str, error: &str) {
+    HISTORY.with(|history| {
+        if let Some(component) = history.borrow().as_ref() {
+            component.set_snippet_editor_new(false);
+            component.set_clipboard_editor_mode(open);
+            component.set_clipboard_cursor_end(content.len().min(i32::MAX as usize) as i32);
+            component.set_snippet_title("".into());
+            component.set_snippet_content(content.into());
+            component.set_snippet_tags("".into());
+            component.set_snippet_editor_error(error.into());
+            component.set_snippet_editor_open(open);
             if open {
                 SNIPPET_FOCUS_TIMER.with(|timer| {
                     timer.borrow_mut().start(
@@ -3797,7 +3864,9 @@ pub(crate) fn focus_snippet_field(field: &str) -> bool {
         };
         match field {
             "title" | "snippet-title" => component.invoke_focus_snippet_title_input(),
-            "content" | "snippet-content" => component.invoke_focus_snippet_content_input(),
+            "content" | "snippet-content" | "clipboard-content" | "clipboard-text" => {
+                component.invoke_focus_snippet_content_input()
+            }
             "tags" | "snippet-tags" => component.invoke_focus_snippet_tags_input(),
             _ => return false,
         }
@@ -3894,10 +3963,13 @@ pub(crate) fn debug_snapshot_history() -> serde_json::Value {
             "snippet_mode": component.get_snippet_mode(),
             "snippet_editor_open": component.get_snippet_editor_open(),
             "snippet_editor_new": component.get_snippet_editor_new(),
+            "clipboard_editor_open": component.get_clipboard_editor_mode(),
             "snippet_title": component.get_snippet_title().to_string(),
             "snippet_content": component.get_snippet_content().to_string(),
             "snippet_tags": component.get_snippet_tags().to_string(),
             "snippet_editor_error": component.get_snippet_editor_error().to_string(),
+            "clipboard_content": component.get_snippet_content().to_string(),
+            "clipboard_editor_error": component.get_snippet_editor_error().to_string(),
             "delete_confirmation": component.get_delete_confirmation(),
             "delete_title": component.get_delete_title().to_string(),
             "quick_primary_label": component.get_quick_primary_label().to_string(),

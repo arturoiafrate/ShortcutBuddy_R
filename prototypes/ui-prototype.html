@@ -521,6 +521,8 @@
     }
     .snippet-form textarea { min-height: 70px; resize: vertical; }
     .snippet-form input:focus, .snippet-form textarea:focus { border-color: #8296ff88; }
+    .snippet-form input.invalid, .snippet-form textarea.invalid { border-color: #f43f5e88; }
+    #clipboard-dialog textarea { min-height: 150px; }
     .snippet-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
     .snippet-form-actions button[type="button"] { background: transparent; }
     .snippet-form-actions .delete-confirm { border-color: #f43f5e55; color: #fda4af; background: #f43f5e1a; }
@@ -1130,6 +1132,18 @@
                   <button class="delete-confirm" type="button" id="confirm-delete">Elimina</button>
                 </div>
               </dialog>
+              <dialog class="snippet-dialog" id="clipboard-dialog" aria-labelledby="clipboard-dialog-title">
+                <h3 id="clipboard-dialog-title">Modifica elemento</h3>
+                <p>Modifica il testo salvato. L’elemento resta nella posizione attuale e conserva il fissaggio.</p>
+                <form class="snippet-form" id="clipboard-form" novalidate>
+                  <textarea name="text" placeholder="Testo dell’elemento" aria-label="Testo dell’elemento"></textarea>
+                  <span class="field-error" id="clipboard-edit-error" role="alert"></span>
+                  <div class="snippet-form-actions">
+                    <button type="button" id="cancel-clipboard-edit">Annulla</button>
+                    <button type="button" id="save-clipboard-edit">Salva modifiche (Ctrl+S)</button>
+                  </div>
+                </form>
+              </dialog>
               <div class="list-label" id="clipboard-label">RECENTI <span id="clip-count">· 7 elementi</span></div>
               <div class="list-label" id="snippet-label" hidden>SNIPPET <span id="snippet-count">· 5 elementi</span></div>
               <div class="items" id="clipboard-list">
@@ -1215,11 +1229,11 @@ ORDER BY created_at DESC;'>
                   <div class="quick-menu" id="quick-menu" role="menu" aria-label="Azioni rapide" hidden></div>
                 </div>
               </aside>
-              <footer class="window-foot" id="manager-footer"><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Ctrl+Invio</b> azione</span><span><b>Ctrl+K</b> menu</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span></footer>
+              <footer class="window-foot" id="manager-footer"><span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>F2</b> modifica</span><span><b>F3</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Ctrl+Invio</b> azione</span><span><b>Ctrl+K</b> menu</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span></footer>
             </section>
             <div class="toast" id="toast" role="status" aria-live="polite"></div>
           </div>
-          <p class="prototype-note">Interazione demo: <b>Tab</b> alterna Clipboard e Snippet. Il tipo viene riconosciuto dal testo selezionato: JSON, XML/HTML e codice usano font monospace e un badge dedicato. <b>Ctrl+Invio</b> esegue l’azione rapida del tipo selezionato (apri link, scrivi email, formatta o pulisci) e <b>Ctrl+K</b> apre il menu azioni; risultati e clipboard sono simulati. In Snippet puoi cercare titolo, testo o tag, aggiungere voci e simulare l’incolla con Invio; nessun dato viene inviato alla clipboard reale.</p>
+          <p class="prototype-note">Interazione demo: <b>Tab</b> alterna Clipboard e Snippet. Il tipo viene riconosciuto dal testo selezionato: JSON, XML/HTML e codice usano font monospace e un badge dedicato. <b>F2</b> modifica l’elemento clipboard selezionato, <b>F3</b> lo fissa o lo sblocca. <b>Ctrl+Invio</b> esegue l’azione rapida del tipo selezionato (apri link, scrivi email, formatta o pulisci) e <b>Ctrl+K</b> apre il menu azioni; risultati e clipboard sono simulati. In Snippet puoi cercare titolo, testo o tag, aggiungere voci e simulare l’incolla con Invio; nessun dato viene inviato alla clipboard reale.</p>
         </section>
 
         <section class="page" id="catalog">
@@ -1342,7 +1356,7 @@ ORDER BY created_at DESC;'>
       updatePreview();
       document.querySelector("#manager-footer").innerHTML = snippets
         ? "<span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>Invio</b> incolla (demo)</span><span><b>Ctrl+Invio</b> azione</span><span><b>Ctrl+K</b> menu</span><span><b>Esc</b> chiude ricerca</span>"
-        : "<span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Ctrl+Invio</b> azione</span><span><b>Ctrl+K</b> menu</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span>";
+        : "<span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>F2</b> modifica</span><span><b>F3</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Ctrl+Invio</b> azione</span><span><b>Ctrl+K</b> menu</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span>";
       if (snippets) document.querySelector("#snippet-search").focus();
     }
 
@@ -1914,6 +1928,89 @@ ORDER BY created_at DESC;'>
       showToast(wasEditing ? "Snippet aggiornato" : "Snippet aggiunto alla demo");
     });
 
+    const clipboardDialog = document.querySelector("#clipboard-dialog");
+    const clipboardForm = document.querySelector("#clipboard-form");
+    const clipboardText = clipboardForm.elements.text;
+    const clipboardError = document.querySelector("#clipboard-edit-error");
+    let editingClipboard = null;
+
+    function clearClipboardEditError() {
+      clipboardError.textContent = "";
+      clipboardText.classList.remove("invalid");
+    }
+
+    function clipboardDedupKey(text) {
+      return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trimEnd();
+    }
+
+    function clipboardByteLength(text) {
+      return new TextEncoder().encode(text).length;
+    }
+
+    function compactClipboardLabel(text) {
+      const flat = text.replace(/\s+/g, " ").trim();
+      return flat.length > 80 ? `${flat.slice(0, 79)}…` : flat;
+    }
+
+    function openClipboardEditor(row) {
+      if (!row) return;
+      editingClipboard = row;
+      clipboardForm.reset();
+      clearClipboardEditError();
+      clipboardText.value = rowPreviewContent(row);
+      clipboardDialog.showModal();
+      clipboardText.focus();
+    }
+
+    function rejectClipboardEdit(message) {
+      clipboardError.textContent = message;
+      clipboardText.classList.add("invalid");
+      clipboardText.focus();
+    }
+
+    function saveClipboardEdit() {
+      if (!editingClipboard) return;
+      const text = clipboardText.value;
+      if (!text) {
+        rejectClipboardEdit("Il testo non può essere vuoto.");
+        return;
+      }
+      const bytes = clipboardByteLength(text);
+      if (bytes > 1024 * 1024) {
+        rejectClipboardEdit("Testo troppo grande: massimo 1 MiB.");
+        return;
+      }
+      const key = clipboardDedupKey(text);
+      const rows = [...document.querySelectorAll("#clipboard-list .item")];
+      if (rows.some(row => row !== editingClipboard && clipboardDedupKey(rowPreviewContent(row)) === key)) {
+        rejectClipboardEdit("Esiste già un elemento con questo testo.");
+        return;
+      }
+      const totalBytes = rows.reduce((sum, row) => sum
+        + (row === editingClipboard ? bytes : clipboardByteLength(rowPreviewContent(row))), 0);
+      if (totalBytes > 10 * 1024 * 1024) {
+        rejectClipboardEdit("La cronologia supererebbe il limite di 10 MiB.");
+        return;
+      }
+      const row = editingClipboard;
+      row.dataset.previewContent = text;
+      row.dataset.search = text.toLocaleLowerCase("it");
+      row.querySelector(".item-name").textContent = compactClipboardLabel(text);
+      refreshClipboardRow(row);
+      clipboardDialog.close();
+      showToast("Elemento aggiornato (demo)");
+      document.querySelector("#clipboard-search").dispatchEvent(new Event("input"));
+      if (!row.hidden) selectRow(document.querySelector("#clipboard-list"), row);
+    }
+
+    clipboardText.addEventListener("input", clearClipboardEditError);
+    document.querySelector("#cancel-clipboard-edit").addEventListener("click", () => clipboardDialog.close());
+    document.querySelector("#save-clipboard-edit").addEventListener("click", saveClipboardEdit);
+    clipboardDialog.addEventListener("close", () => {
+      editingClipboard = null;
+      clearClipboardEditError();
+    });
+
     document.querySelectorAll(".items").forEach(list => {
       list.addEventListener("click", event => {
         const row = event.target.closest(".item");
@@ -1942,6 +2039,14 @@ ORDER BY created_at DESC;'>
       if (!page) return;
       if (page.id === "catalog") {
         handleCatalogKeydown(event);
+        return;
+      }
+      if (page.id === "clipboard" && clipboardDialog.open) {
+        const key = event.key.toLowerCase();
+        if (event.ctrlKey && !event.altKey && !event.metaKey && key === "s") {
+          event.preventDefault();
+          saveClipboardEdit();
+        }
         return;
       }
       const managerDialogOpen = page.id === "clipboard"
@@ -2033,11 +2138,13 @@ ORDER BY created_at DESC;'>
         showToast("Scorciatoia selezionata · invio simulato");
         return;
       }
-      if (page.id === "clipboard" && managerMode === "clipboard" && ["F2", "Delete"].includes(event.key)) {
-        const selected = page.querySelector(".item.selected");
+      if (page.id === "clipboard" && managerMode === "clipboard" && ["F2", "F3", "Delete"].includes(event.key)) {
+        const selected = page.querySelector("#clipboard-list .item.selected:not([hidden])");
         if (!selected) return;
         event.preventDefault();
         if (event.key === "F2") {
+          openClipboardEditor(selected);
+        } else if (event.key === "F3") {
           selected.querySelector(".item-action").click();
         } else {
           selected.remove();

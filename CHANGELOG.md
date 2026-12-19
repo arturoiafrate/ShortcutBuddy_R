@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add a clipboard-entry editor: in the history window **F2** opens a text-only
+  modal prefilled with the selected entry, **Ctrl+S** saves and **Esc** cancels;
+  the entry text, detected content kind and size update in place while its
+  position, pin and capture timestamp stay unchanged. Empty text, entries over
+  1 MiB, duplicates of another entry and edits that exceed the 10 MiB history
+  limit are rejected with an inline error and change nothing. The pin shortcut
+  moves to **F3** for clipboard entries, and the HTML prototype demonstrates the
+  same flow.
 - Offload clipboard captures, pin toggles, history and snippet deletions,
   snippet saves and catalog usage counters to a single FIFO database writer
   thread with a bounded queue. Clipboard captures are dropped only when the

@@ -286,13 +286,13 @@ function Test-SimulatedMode {
         Assert-True ($s.history.current -eq 0) 'Up returns to the previous entry'
 
         Tap-Key $app 'Down'
-        Tap-Key $app 'F2'
+        Tap-Key $app 'F3'
         $s = Get-State $app
-        Assert-True ($s.history.pinned_entries.Count -eq 1 -and $s.history.pinned_entries[0] -eq 'alpha clipboard') 'F2 pins the selected history entry'
+        Assert-True ($s.history.pinned_entries.Count -eq 1 -and $s.history.pinned_entries[0] -eq 'alpha clipboard') 'F3 pins the selected history entry'
         Assert-True ($s.history.current -eq 0 -and $s.history.preview_content -eq 'alpha clipboard') 'pinning keeps the same entry selected'
-        Tap-Key $app 'F2'
+        Tap-Key $app 'F3'
         $s = Get-State $app
-        Assert-True ($s.history.pinned_entries.Count -eq 0) 'F2 unpins the entry'
+        Assert-True ($s.history.pinned_entries.Count -eq 0) 'F3 unpins the entry'
 
         Tap-Key $app 'Space'
         $s = Get-State $app
@@ -348,12 +348,12 @@ function Test-SimulatedMode {
         Tap-Key $app 'Esc'
         $s = Get-State $app
         Assert-True ($s.history.search_open -eq $false -and $s.runtime.history_visible -eq $true) 'reopened manager closes only search with Esc'
-        Tap-Key $app 'F2'
+        Tap-Key $app 'F3'
         $s = Get-State $app
-        Assert-True ($s.history.pinned_entries.Count -eq 1) 'reopened manager pins with F2'
-        Tap-Key $app 'F2'
+        Assert-True ($s.history.pinned_entries.Count -eq 1) 'reopened manager pins with F3'
+        Tap-Key $app 'F3'
         $s = Get-State $app
-        Assert-True ($s.history.pinned_entries.Count -eq 0) 'reopened manager unpins with F2'
+        Assert-True ($s.history.pinned_entries.Count -eq 0) 'reopened manager unpins with F3'
         Tap-Key $app 'Enter'
         Wait-Ms 80
         $s = Get-State $app
@@ -362,6 +362,54 @@ function Test-SimulatedMode {
         Tap-Key $app 'Esc'
         $s = Get-State $app
         Assert-True ($s.runtime.history_visible -eq $false) 'manager closes again with Esc after repeated reopen'
+
+        # --- Clipboard editor ---
+        Invoke-Action $app 'open-history' | Out-Null
+        Tap-Key $app 'F2'
+        $s = Get-State $app
+        Assert-True ($s.runtime.clipboard_editor_visible -eq $true -and $s.history.clipboard_editor_open -eq $true) 'F2 opens the clipboard editor'
+        Assert-True ($s.history.snippet_editor_open -eq $true -and $s.history.snippet_editor_new -eq $false) 'clipboard editor reuses the text modal'
+        Assert-True ($s.history.clipboard_content -eq 'alpha clipboard') 'clipboard editor is prefilled with the selected text'
+        Tap-Key $app 'Esc'
+        $s = Get-State $app
+        Assert-True ($s.history.clipboard_editor_open -eq $false -and $s.runtime.history_visible -eq $true) 'Esc closes the clipboard editor and keeps the manager open'
+        Assert-True ($s.history.entries.Count -eq 1 -and $s.history.preview_content -eq 'alpha clipboard') 'cancelling the clipboard editor leaves the entry unchanged'
+
+        Tap-Key $app 'F2'
+        Wait-Ms 120
+        Send-Text $app ' updated' 'clipboard-content' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.clipboard_content -eq 'alpha clipboard updated') 'typing modifies the clipboard editor text'
+        Invoke-Action $app 'clipboard-save' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.clipboard_editor_open -eq $false -and $s.runtime.snippet_editor_visible -eq $false) 'saving closes the clipboard editor'
+        Assert-True ($s.history.entries.Count -eq 1 -and $s.history.entries[0].label -eq 'alpha clipboard updated') 'saving updates the entry in place without creating another row'
+        Assert-True ($s.history.current -eq 0 -and $s.history.preview_content -eq 'alpha clipboard updated') 'edited clipboard entry stays selected and previewed'
+        Tap-Key $app 'Esc'
+
+        Invoke-Command $app 'clipboard-set' @{ text = 'alpha clipboard updatedx' } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        Tap-Key $app 'Down'
+        $s = Get-State $app
+        Assert-True ($s.history.preview_content -eq 'alpha clipboard updated') 'older edited entry is selected for duplicate validation'
+        Tap-Key $app 'F2'
+        Wait-Ms 120
+        Send-Text $app 'x' 'clipboard-content' | Out-Null
+        Invoke-Action $app 'clipboard-save' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.clipboard_editor_open -eq $true) 'duplicate clipboard edit keeps the editor open'
+        Assert-True ($s.history.clipboard_editor_error -eq 'Esiste già un elemento con questo testo.') 'duplicate clipboard edit shows an inline error'
+        Assert-True ($s.history.entries.Count -eq 2) 'duplicate rejection keeps both clipboard entries'
+        Tap-Key $app 'Esc'
+        $s = Get-State $app
+        Assert-True ($s.history.clipboard_editor_open -eq $false -and $s.history.preview_content -eq 'alpha clipboard updated') 'cancelling after duplicate validation keeps the original text'
+        Tap-Key $app 'F3'
+        $s = Get-State $app
+        Assert-True ($s.history.pinned_entries.Count -eq 1 -and $s.history.pinned_entries[0] -eq 'alpha clipboard updated') 'F3 pins the clipboard entry'
+        Tap-Key $app 'F3'
+        $s = Get-State $app
+        Assert-True ($s.history.pinned_entries.Count -eq 0) 'F3 unpins the clipboard entry again'
+        Tap-Key $app 'Esc'
 
         # capture off ignores clipboard changes, no captures while paused
         Send-Key $app 'Ctrl' 'down' | Out-Null
@@ -384,7 +432,7 @@ function Test-SimulatedMode {
         Assert-True ($labels -contains 'captured after resume') 'clipboard capture resumes after pause'
         Assert-True ($labels -notcontains 'ignored while paused') 'no capture happens while paused'
         Assert-True ($labels -notcontains 'ignored while disabled') 'no capture happens while disabled'
-        Assert-True ($labels -contains 'alpha clipboard') 'history persisted in the debug database'
+        Assert-True ($labels -contains 'alpha clipboard updated') 'edited history persisted in the debug database'
 
         # --- Snippet manager ---
         Tap-Key $app 'Tab'
@@ -834,7 +882,8 @@ function Test-SimulatedMode {
         Invoke-Action $app 'open-history' | Out-Null
         $s = Get-State $app
         $labels = @($s.history.entries | ForEach-Object { $_.label })
-        Assert-True ($labels -contains 'alpha clipboard') 'clipboard history persists across restart'
+        Assert-True ($labels -contains 'alpha clipboard updated') 'edited clipboard history persists across restart'
+        Assert-True ($labels -contains 'alpha clipboard updatedx') 'other clipboard entries persist across restart after an edit'
         Assert-True ($labels -contains 'captured after resume') 'new captures persist across restart'
         $jsonRows = @($s.history.entries | Where-Object { $_.label -eq '{"captured": true}' })
         Assert-True ($jsonRows.Count -eq 1 -and $jsonRows[0].detail -eq 'JSON') 'persisted clipboard entry keeps its JSON kind'

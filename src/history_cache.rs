@@ -134,6 +134,16 @@ impl HistoryCache {
         }
     }
 
+    pub(crate) fn replace_entry(&mut self, entry: Entry) {
+        if let Some(cached) = self
+            .entries
+            .iter_mut()
+            .find(|cached| cached.entry.id == entry.id)
+        {
+            *cached = CachedEntry::new(entry);
+        }
+    }
+
     pub(crate) fn prune_expired(&mut self, cutoff: i64) {
         self.entries
             .retain(|cached| cached.entry.pinned || cached.entry.captured_at > cutoff);
@@ -284,6 +294,36 @@ mod tests {
         assert!(cache.remove_entry(4));
         assert!(!cache.remove_entry(4));
         assert!(cache.filter_entries("").is_empty());
+    }
+
+    #[test]
+    fn replacing_entry_text_keeps_order_and_refreshes_search() {
+        let mut cache = HistoryCache::new(
+            vec![entry(2, "Second", false, 0), entry(1, "First", true, 0)],
+            Vec::new(),
+        );
+        cache.replace_entry(Entry {
+            id: 2,
+            text: "{\"edited\": true}".into(),
+            kind: ContentKind::Json,
+            pinned: false,
+            captured_at: 0,
+        });
+
+        let order = cache
+            .filter_entries("")
+            .into_iter()
+            .filter_map(|index| {
+                cache
+                    .entry(index)
+                    .map(|entry| (entry.id, entry.text.as_str()))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(order, [(1, "First"), (2, "{\"edited\": true}")]);
+        assert!(cache.filter_entries("second").is_empty());
+        let matches = cache.filter_entries("EDITED");
+        assert_eq!(matches.len(), 1);
+        assert_eq!(cache.entry(matches[0]).unwrap().kind, ContentKind::Json);
     }
 
     #[test]

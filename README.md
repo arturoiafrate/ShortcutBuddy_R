@@ -56,13 +56,20 @@ contain plaintext.
 
 Open history from the tray or with **Ctrl+Shift+V**. This global shortcut is
 reserved by ShortcutBuddy instead of being passed through as “paste as plain
-text.” In the history window, type to search, use the arrows to select, **F2**
-to pin or unpin an entry, Enter to paste into the app that opened the history,
-Delete to remove an entry, and Esc to close. Pinned entries do not expire and
-are protected from automatic eviction, but still count toward the history
-limits. If pinned entries leave no room, new captures are ignored. If
-ShortcutBuddy cannot safely restore that app's focus, the text stays in the
-clipboard for a manual paste.
+text.” In the history window, use the arrows to select, **F2** to edit the
+selected entry's text in a modal editor, **F3** to pin or unpin it, Enter to
+paste into the app that opened the history, Delete to remove an entry, and Esc
+to close. In the editor, **Ctrl+S** or **Salva modifiche** saves and **Esc** or
+**Annulla** discards. Editing updates the stored text, content kind and size in
+place while keeping the entry's position, pin, capture date and expiry; it does
+not write to the clipboard or paste anything. Empty text, text over 1 MiB, a
+duplicate of another entry (line endings and trailing whitespace ignored), and
+edits that would push the history over 10 MiB are rejected with an inline error
+and leave all entries unchanged. Type in the history window to search it.
+Pinned entries do not expire and are protected from automatic eviction, but
+still count toward the history limits. If pinned entries leave no room, new
+captures are ignored. If ShortcutBuddy cannot safely restore that app's focus,
+the text stays in the clipboard for a manual paste.
 Press **Ctrl+Space** or **Arrow Up** from the first result to focus the search
 bar. Holding Ctrl while the clipboard or snippet manager is open does not open
 the shortcut overlay. Both views show the selected item's full text in a
@@ -181,12 +188,12 @@ state and the Slint view models (`runtime`, `overlay`, `history`,
 | `state` | — | returns the snapshot |
 | `key` | `key`, `action` = `down`/`up`/`tap` | injects a key (`Ctrl`, `Shift`, `Tab`, `Enter`, `Esc`, `F2`, `F3`, `F11`, `F12`, arrows, letters, digits, symbols) into the hook and UI path |
 | `type` | `text`, optional `field` | types literal text into the active search or focused Slint field |
-| `focus` | `field` | focuses an editor field (`snippet-title`, `snippet-content`, `snippet-tags`, `app-name`, `display-name`, `filter`/`shortcut-filter`, `profile-filter`, `description`) |
+| `focus` | `field` | focuses an editor field (`snippet-title`, `snippet-content`, `snippet-tags`, `clipboard-content`, `app-name`, `display-name`, `filter`/`shortcut-filter`, `profile-filter`, `description`) |
 | `foreground` | `exe` or `id` | creates or switches to a simulated destination (or the real target with `--real-io`) |
 | `close-window` | optional `id` | destroys the destination, as when the user closes it |
 | `clipboard-set` | `text` | simulates an external copy through the normal capture rules |
 | `clipboard-get` | — | reads the simulated (or real) clipboard |
-| `action` | `name`, optional `index`/`text` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-catalog-editor`, `snippet-save`, `editor-save-profile`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute` |
+| `action` | `name`, optional `index`/`text` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-catalog-editor`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute` |
 | `wait` | `ms` | lets real timers (300 ms preview, 10 ms delivery) run |
 | `target-reset` | — | clears the `--real-io` target log |
 | `quit` | — | exits the app cleanly |
@@ -209,7 +216,7 @@ powershell -ExecutionPolicy Bypass -File scripts\debug-smoke.ps1
 ```
 
 It drives simulated mode end to end (overlay, search, catalog favorites and
-default restore, clipboard capture and paste, snippets, catalog editor,
+default restore, clipboard capture, editing and paste, snippets, catalog editor,
 hotkeys, pause/resume and persistence across restart) and then the opt-in
 `--real-io` checks (real foreground activation, `SendInput`, system clipboard
 and paste into the debug target window). Pass `-SkipRealIo` to avoid the

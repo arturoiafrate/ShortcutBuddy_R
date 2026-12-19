@@ -7,8 +7,8 @@ use std::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::clipboard::{
-    ContentKind, MAX_ENTRIES, MAX_HISTORY_BYTES, dedup_key, detect_kind, expiration_cutoff,
-    should_capture,
+    ContentKind, EditTextError, MAX_ENTRIES, MAX_HISTORY_BYTES, dedup_key, detect_kind,
+    expiration_cutoff, should_capture, validate_edit_text,
 };
 use crate::crypto::{self, Cipher};
 use crate::snippets::{Draft, Tag};
@@ -65,6 +65,16 @@ pub(crate) struct SavedCapture {
 pub(crate) struct TogglePinOutcome {
     pub(crate) pinned: Option<bool>,
     pub(crate) removed_ids: Vec<i64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum UpdateEntryOutcome {
+    Updated(Entry),
+    NotFound,
+    Duplicate,
+    Invalid,
+    TooLarge,
+    HistoryFull,
 }
 
 #[derive(Clone, Debug)]
@@ -746,6 +756,78 @@ impl History {
             pinned: Some(pinned),
             removed_ids,
         })
+    }
+
+    pub(crate) fn update_entry_text(
+        &mut self,
+        id: i64,
+        text: &str,
+    ) -> rusqlite::Result<UpdateEntryOutcome> {
+        if let Err(error) = validate_edit_text(text) {
+            return Ok(match error {
+                EditTextError::Empty => UpdateEntryOutcome::Invalid,
+                EditTextError::TooLarge => UpdateEntryOutcome::TooLarge,
+            });
+        }
+        let kind = detect_kind(text);
+        let sealed = self
+            .cipher
+            .seal(text, crypto::CLIPBOARD_TEXT)
+            .map_err(crypto_error)?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let target = transaction
+            .query_row(
+                "SELECT is_pinned, captured_at FROM clipboard_history WHERE id = ?1",
+                [id],
+                |row| Ok((row.get::<_, i64>(0)? != 0, row.get::<_, i64>(1)?)),
+            )
+            .optional()?;
+        let Some((pinned, captured_at)) = target else {
+            return Ok(UpdateEntryOutcome::NotFound);
+        };
+        let others = {
+            let mut statement = transaction
+                .prepare("SELECT id, text_cipher FROM clipboard_history WHERE id != ?1")?;
+            statement
+                .query_map([id], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let key = dedup_key(text);
+        for (_, other_cipher) in others {
+            let other_text = self
+                .cipher
+                .open(&other_cipher, crypto::CLIPBOARD_TEXT)
+                .map_err(crypto_error)?;
+            if dedup_key(&other_text) == key {
+                return Ok(UpdateEntryOutcome::Duplicate);
+            }
+        }
+        let other_bytes: i64 = transaction.query_row(
+            "SELECT COALESCE(SUM(byte_len), 0) FROM clipboard_history WHERE id != ?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        if other_bytes.saturating_add(text.len() as i64) > MAX_HISTORY_BYTES as i64 {
+            return Ok(UpdateEntryOutcome::HistoryFull);
+        }
+        transaction.execute(
+            "UPDATE clipboard_history
+             SET text_cipher = ?1, byte_len = ?2, content_kind = ?3
+             WHERE id = ?4",
+            params![sealed, text.len() as i64, kind.storage_key(), id],
+        )?;
+        transaction.commit()?;
+        Ok(UpdateEntryOutcome::Updated(Entry {
+            id,
+            text: text.to_owned(),
+            kind,
+            pinned,
+            captured_at,
+        }))
     }
 
     fn expired_ids(connection: &Connection, now: i64) -> rusqlite::Result<Vec<i64>> {
@@ -1436,6 +1518,152 @@ mod tests {
             )
             .unwrap();
         assert_eq!(stored, "json");
+    }
+
+    #[test]
+    fn update_entry_text_preserves_identity_position_and_pin() {
+        let db = TempDb::new();
+        let mut history = open(&db.0);
+        history.save_text("first").unwrap();
+        history.save_text("second").unwrap();
+        let entries = history.entries().unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.text.as_str())
+                .collect::<Vec<_>>(),
+            ["second", "first"]
+        );
+        let target = entries
+            .iter()
+            .find(|entry| entry.text == "first")
+            .unwrap()
+            .clone();
+        let other_id = entries
+            .iter()
+            .find(|entry| entry.text == "second")
+            .unwrap()
+            .id;
+        assert_eq!(history.toggle_pin(target.id).unwrap(), Some(true));
+
+        let outcome = history
+            .update_entry_text(target.id, "{\"edited\": true}")
+            .unwrap();
+        let UpdateEntryOutcome::Updated(updated) = outcome else {
+            panic!("expected updated entry, got {outcome:?}");
+        };
+        assert_eq!(updated.id, target.id);
+        assert_eq!(updated.text, "{\"edited\": true}");
+        assert_eq!(updated.kind, ContentKind::Json);
+        assert!(updated.pinned);
+        assert_eq!(updated.captured_at, target.captured_at);
+
+        drop(history);
+        let history = open(&db.0);
+        let entries = history.entries().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            entries.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [target.id, other_id]
+        );
+        let edited = entries.iter().find(|entry| entry.id == target.id).unwrap();
+        assert_eq!(edited.text, "{\"edited\": true}");
+        assert_eq!(edited.kind, ContentKind::Json);
+        assert!(edited.pinned);
+        assert_eq!(edited.captured_at, target.captured_at);
+    }
+
+    #[test]
+    fn update_entry_text_rejects_invalid_duplicate_and_oversized_edits() {
+        let db = TempDb::new();
+        let mut history = open(&db.0);
+        history.save_text("other").unwrap();
+        history.save_text("target").unwrap();
+        let target = history
+            .entries()
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.text == "target")
+            .unwrap();
+
+        assert_eq!(
+            history.update_entry_text(target.id, "").unwrap(),
+            UpdateEntryOutcome::Invalid
+        );
+        assert_eq!(
+            history
+                .update_entry_text(target.id, &"x".repeat(MAX_ENTRY_BYTES + 1))
+                .unwrap(),
+            UpdateEntryOutcome::TooLarge
+        );
+        assert_eq!(
+            history.update_entry_text(target.id, "other\n").unwrap(),
+            UpdateEntryOutcome::Duplicate
+        );
+        assert_eq!(
+            history.update_entry_text(9999, "changed").unwrap(),
+            UpdateEntryOutcome::NotFound
+        );
+        let unchanged = history
+            .entries()
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.id == target.id)
+            .unwrap();
+        assert_eq!(unchanged.text, "target");
+        assert_eq!(unchanged.kind, ContentKind::PlainText);
+
+        assert!(matches!(
+            history.update_entry_text(target.id, "target \n").unwrap(),
+            UpdateEntryOutcome::Updated(entry) if entry.id == target.id && entry.text == "target \n"
+        ));
+    }
+
+    #[test]
+    fn update_entry_text_rejects_edits_over_the_history_byte_limit() {
+        let db = TempDb::new();
+        let history = open(&db.0);
+        for index in 0..10 {
+            let prefix = format!("{index}:");
+            let text = format!("{prefix}{}", "x".repeat(MAX_ENTRY_BYTES - prefix.len()));
+            insert_clipboard_at(&history, &text, 2_000_000_000, true);
+        }
+        let target_id = insert_clipboard_at(&history, "small", 2_000_000_000, true);
+        let mut history = history;
+
+        assert_eq!(
+            history
+                .update_entry_text(target_id, "slightly larger")
+                .unwrap(),
+            UpdateEntryOutcome::HistoryFull
+        );
+        let entry = history
+            .entries()
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.id == target_id)
+            .unwrap();
+        assert_eq!(entry.text, "small");
+    }
+
+    #[test]
+    fn failed_history_update_leaves_the_stored_entry_intact() {
+        let db = TempDb::new();
+        let mut history = open(&db.0);
+        history.save_text("original").unwrap();
+        let target = history.entries().unwrap().remove(0);
+        history
+            .connection
+            .execute_batch(
+                "CREATE TRIGGER reject_history_update BEFORE UPDATE ON clipboard_history
+                 BEGIN SELECT RAISE(ABORT, 'test failure'); END;",
+            )
+            .unwrap();
+
+        assert!(history.update_entry_text(target.id, "changed").is_err());
+        let entry = history.entries().unwrap().remove(0);
+        assert_eq!(entry.text, "original");
+        assert_eq!(entry.kind, target.kind);
     }
 
     #[test]

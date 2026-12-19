@@ -9,7 +9,8 @@ use crate::{
     history_cache::HistoryCache,
     quick_actions, snippets,
     storage::{
-        CatalogProfile, CatalogShortcut, History, SavedCapture, Snippet, encrypted_schema_version,
+        CatalogProfile, CatalogShortcut, History, SavedCapture, Snippet, UpdateEntryOutcome,
+        encrypted_schema_version,
     },
     writer::Writer,
 };
@@ -234,6 +235,7 @@ enum SnippetEditorMode {
     Closed,
     New,
     Edit(i64),
+    Clipboard(i64),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3681,13 +3683,22 @@ fn handle_history_action(
             update_history_view();
         }
         4 => begin_snippet_delete(),
-        5 => save_snippet(&title, &content, &tags),
+        5 => match with_runtime(|runtime| runtime.snippet_editor_mode) {
+            SnippetEditorMode::Clipboard(_) => save_clipboard_edit(&content),
+            _ => save_snippet(&title, &content, &tags),
+        },
         6 => {
-            with_runtime(|runtime| {
+            let mode = with_runtime(|runtime| {
+                let mode = runtime.snippet_editor_mode;
                 runtime.snippet_editor_visible = false;
                 runtime.snippet_editor_mode = SnippetEditorMode::Closed;
+                mode
             });
-            ui::set_snippet_editor(false, false, "", "", "", "");
+            if matches!(mode, SnippetEditorMode::Clipboard(_)) {
+                ui::set_clipboard_editor(false, "", "");
+            } else {
+                ui::set_snippet_editor(false, false, "", "", "", "");
+            }
             update_history_view();
         }
         7 => confirm_snippet_delete(),
@@ -3716,8 +3727,13 @@ fn handle_history_action(
                 if with_runtime(|runtime| runtime.snippet_mode) {
                     handle_history_action(3, -1, "".into(), "".into(), "".into());
                 } else {
-                    toggle_history_pin();
+                    begin_clipboard_edit();
                 }
+            }
+        }
+        20 => {
+            if !with_runtime(|runtime| runtime.delete_confirmation || runtime.snippet_mode) {
+                toggle_history_pin();
             }
         }
         14 => {
@@ -3801,6 +3817,104 @@ fn handle_history_action(
             update_history_view();
         }
         _ => {}
+    }
+}
+
+fn begin_clipboard_edit() {
+    let Some(entry) = with_runtime(|runtime| selected_entry_in(runtime).cloned()) else {
+        return;
+    };
+    with_runtime(|runtime| {
+        runtime.snippet_editor_visible = true;
+        runtime.snippet_editor_mode = SnippetEditorMode::Clipboard(entry.id);
+        runtime.delete_confirmation = false;
+        runtime.pending_snippet_delete = None;
+        runtime.delete_title.clear();
+        reset_quick_state(runtime);
+    });
+    ui::set_clipboard_editor(true, &entry.text, "");
+    update_history_view();
+}
+
+fn edit_text_error_message(error: clipboard::EditTextError) -> &'static str {
+    match error {
+        clipboard::EditTextError::Empty => "Il testo non può essere vuoto.",
+        clipboard::EditTextError::TooLarge => "Testo troppo grande: massimo 1 MiB.",
+    }
+}
+
+fn save_clipboard_edit(content: &str) {
+    let editor_mode = with_runtime(|runtime| runtime.snippet_editor_mode);
+    let SnippetEditorMode::Clipboard(id) = editor_mode else {
+        return;
+    };
+    if with_runtime(|runtime| runtime.snippet_saving) {
+        return;
+    }
+    if let Err(error) = clipboard::validate_edit_text(content) {
+        ui::set_clipboard_editor(true, content, edit_text_error_message(error));
+        return;
+    }
+    let text = content.to_owned();
+    let queued = with_runtime(|runtime| {
+        let Some(writer) = runtime.writer.as_ref() else {
+            return false;
+        };
+        runtime.snippet_saving = true;
+        let queued = writer.enqueue(move |history| {
+            let result = history.update_entry_text(id, &text).map_err(|_| ());
+            queue_writer_completion(move || finish_clipboard_edit(result, &text));
+        });
+        if !queued {
+            runtime.snippet_saving = false;
+        }
+        queued
+    });
+    if queued {
+        schedule_writer_drain();
+    } else {
+        eprintln!("[clipboard] could not enqueue history update");
+        ui::set_clipboard_editor(true, content, "Impossibile salvare l'elemento.");
+    }
+}
+
+fn finish_clipboard_edit(result: Result<UpdateEntryOutcome, ()>, text: &str) {
+    with_runtime(|runtime| runtime.snippet_saving = false);
+    match result {
+        Ok(UpdateEntryOutcome::Updated(entry)) => {
+            let id = entry.id;
+            with_runtime(|runtime| {
+                runtime.cache.replace_entry(entry);
+                refresh_history_filters(runtime);
+                reset_quick_state(runtime);
+                runtime.history_selected = runtime.cache.position_of_entry(
+                    &runtime.history_matches,
+                    id,
+                    runtime.history_selected,
+                );
+                runtime.snippet_editor_visible = false;
+                runtime.snippet_editor_mode = SnippetEditorMode::Closed;
+                runtime.history_tab = HotkeyState::default();
+                runtime.history_key_up_to_swallow = None;
+            });
+            ui::set_clipboard_editor(false, "", "");
+            update_history_view();
+        }
+        Ok(outcome) => {
+            let message = match outcome {
+                UpdateEntryOutcome::NotFound => "Elemento non trovato.",
+                UpdateEntryOutcome::Duplicate => "Esiste già un elemento con questo testo.",
+                UpdateEntryOutcome::Invalid => "Il testo non può essere vuoto.",
+                UpdateEntryOutcome::TooLarge => "Testo troppo grande: massimo 1 MiB.",
+                UpdateEntryOutcome::HistoryFull => "La cronologia supererebbe il limite di 10 MiB.",
+                UpdateEntryOutcome::Updated(_) => unreachable!(),
+            };
+            ui::set_clipboard_editor(true, text, message);
+        }
+        Err(()) => {
+            eprintln!("[clipboard] could not update history entry");
+            ui::set_clipboard_editor(true, text, "Impossibile salvare l'elemento.");
+        }
     }
 }
 
@@ -4620,7 +4734,15 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
                     handle_history_action(3, -1, "".into(), "".into(), "".into());
                 });
             } else {
-                toggle_history_pin();
+                activate_history_window();
+                on_ui_thread(|| {
+                    handle_history_action(13, -1, "".into(), "".into(), "".into());
+                });
+            }
+        }
+        value if value == VK_F3.0 as u32 => {
+            if !with_runtime(|runtime| runtime.snippet_mode) {
+                handle_history_action(20, -1, "".into(), "".into(), "".into());
             }
         }
         value if value == VK_INSERT.0 as u32 => {
@@ -6322,7 +6444,7 @@ fn history_tab_edge(state: &mut HotkeyState, down: bool, manager_visible: bool) 
 
 fn snippet_save_target(mode: SnippetEditorMode) -> Option<SnippetSaveTarget> {
     match mode {
-        SnippetEditorMode::Closed => None,
+        SnippetEditorMode::Closed | SnippetEditorMode::Clipboard(_) => None,
         SnippetEditorMode::New => Some(SnippetSaveTarget::Create),
         SnippetEditorMode::Edit(id) => Some(SnippetSaveTarget::Update(id)),
     }
@@ -6772,6 +6894,7 @@ mod tests {
             Some(SnippetSaveTarget::Update(12))
         );
         assert_eq!(snippet_save_target(SnippetEditorMode::Closed), None);
+        assert_eq!(snippet_save_target(SnippetEditorMode::Clipboard(9)), None);
     }
 
     #[test]

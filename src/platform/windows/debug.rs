@@ -580,7 +580,8 @@ fn command_key(request: &Value) -> Value {
 
 fn focus_field(field: &str) -> bool {
     match field {
-        "snippet-title" | "snippet-content" | "snippet-tags" => ui::focus_snippet_field(field),
+        "snippet-title" | "snippet-content" | "snippet-tags" | "clipboard-content"
+        | "clipboard-text" => ui::focus_snippet_field(field),
         "app-name" | "display-name" | "filter" | "shortcut-filter" | "profile-filter"
         | "description" => ui::focus_catalog_field(field),
         _ => false,
@@ -801,6 +802,17 @@ fn run_action(request: &Value) -> Result<Value, String> {
             handle_history_action(5, -1, title.into(), content.into(), tags.into());
         }
         "snippet-editor-cancel" => handle_history_action(6, -1, "".into(), "".into(), "".into()),
+        "clipboard-edit" => handle_history_action(13, index, "".into(), "".into(), "".into()),
+        "clipboard-save" => {
+            let editor = ui::debug_snapshot_history();
+            let content = editor["clipboard_content"]
+                .as_str()
+                .unwrap_or("")
+                .to_owned();
+            handle_history_action(5, -1, "".into(), content.into(), "".into());
+        }
+        "clipboard-cancel" => handle_history_action(6, -1, "".into(), "".into(), "".into()),
+        "history-pin" => handle_history_action(20, -1, "".into(), "".into(), "".into()),
         "snippet-delete-confirm" => {
             handle_history_action(7, index, "".into(), "".into(), "".into())
         }
@@ -871,6 +883,10 @@ fn snapshot() -> Value {
             "history_visible": runtime.history_visible,
             "history_destination": runtime.history_destination.map(|window| window.0),
             "snippet_editor_visible": runtime.snippet_editor_visible,
+            "clipboard_editor_visible": matches!(
+                runtime.snippet_editor_mode,
+                SnippetEditorMode::Clipboard(_)
+            ),
             "catalog_editor_visible": runtime.catalog_editor_visible,
             "snippet_query": runtime.snippet_query,
             "history_query": runtime.history_query,
