@@ -100,6 +100,7 @@ pub(crate) struct Runtime {
     pub(crate) held_keys: HashSet<u32>,
     pub(crate) clipboard: String,
     pub(crate) delivered: Vec<Delivery>,
+    pub(crate) opened: Vec<String>,
     pub(crate) real_target: Option<isize>,
 }
 
@@ -113,8 +114,13 @@ impl Runtime {
             held_keys: HashSet::new(),
             clipboard: String::new(),
             delivered: Vec::new(),
+            opened: Vec::new(),
             real_target: None,
         }
+    }
+
+    pub(crate) fn record_opened(&mut self, uri: &str) {
+        self.opened.push(uri.to_owned());
     }
 
     pub(crate) fn key_down(&self, vk: u32) -> bool {
@@ -627,6 +633,7 @@ fn command_type(request: &Value) -> Value {
         }
         "history-search" => {
             with_runtime(|runtime| {
+                reset_quick_state(runtime);
                 if runtime.snippet_mode {
                     runtime.snippet_query.push_str(text);
                 } else {
@@ -796,6 +803,12 @@ fn run_action(request: &Value) -> Result<Value, String> {
             handle_history_action(7, index, "".into(), "".into(), "".into())
         }
         "snippet-delete-cancel" => handle_history_action(8, index, "".into(), "".into(), "".into()),
+        "quick-primary" => handle_quick_action(0, -1),
+        "quick-menu-toggle" => handle_quick_action(1, -1),
+        "quick-menu-close" => handle_quick_action(2, -1),
+        "quick-menu-execute" => handle_quick_action(3, index),
+        "quick-menu-up" => handle_quick_action(4, -1),
+        "quick-menu-down" => handle_quick_action(5, -1),
         "history-close" => handle_history_action(9, -1, "".into(), "".into(), "".into()),
         "history-up" => handle_history_action(10, index, "".into(), "".into(), "".into()),
         "history-down" => handle_history_action(11, index, "".into(), "".into(), "".into()),
@@ -861,6 +874,7 @@ fn snapshot() -> Value {
             "history_query": runtime.history_query,
             "history_search_open": runtime.history_search_open,
             "history_search_focused": runtime.history_search_focused,
+            "quick_pending": runtime.quick_pending_text.is_some(),
             "session": {
                 "visible": runtime.session.is_visible(),
                 "searching": runtime.session.is_searching(),
@@ -914,6 +928,7 @@ fn snapshot() -> Value {
                 "windows": windows,
                 "held_keys": held,
                 "clipboard": if debug.real_io { None } else { Some(debug.clipboard.clone()) },
+                "opened": debug.opened,
                 "delivered": debug.delivered.iter().map(|delivery| json!({
                     "destination": delivery.destination.map(|window| window.0),
                     "label": delivery.label,

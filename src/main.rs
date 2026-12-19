@@ -6,6 +6,8 @@ mod clipboard;
 #[cfg(any(windows, test))]
 mod crypto;
 mod platform;
+#[cfg(any(windows, test))]
+mod quick_actions;
 mod shortcuts;
 #[cfg(any(windows, test))]
 mod snippets;

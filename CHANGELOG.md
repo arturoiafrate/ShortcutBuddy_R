@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Add content-aware quick actions to the clipboard and snippet manager:
+  Ctrl+Enter opens http/https links in the browser, composes percent-encoded
+  `mailto:` emails, formats JSON with whitespace-only indentation that preserves
+  key order and number text, indents XML/HTML conservatively while preserving
+  text, CDATA and `pre`/`textarea`/`script`/`style` blocks, or tidies code by
+  normalizing line endings and trimming trailing spaces and tabs. Formatting
+  copies the result to the clipboard without changing the stored entry or
+  snippet, and Enter then pastes that result; Ctrl+K opens the action menu,
+  invalid content reports an error without touching the clipboard, and quick
+  state resets on selection, query, tab, edit or delete changes. Record opened
+  link/email URIs in the debug driver instead of launching external apps.
+- Extend the HTML prototype with the quick action bar, Ctrl+Enter/Ctrl+K action
+  menu, kind-specific simulated actions and a compact demo clipboard result.
 - Encrypt clipboard text, snippet titles, contents and tags at rest with
   AES-256-GCM in schema version 9; wrap the random data key with Windows DPAPI
   in `history.key` beside the database, migrate existing plaintext rows in one

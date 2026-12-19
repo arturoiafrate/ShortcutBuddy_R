@@ -790,9 +790,17 @@ slint::slint! {
         in property<string> snippet-editor-error;
         in property<bool> delete-confirmation;
         in property<string> delete-title;
+        in property<string> quick-primary-label;
+        in property<string> quick-status;
+        in property<bool> quick-status-error;
+        in property<bool> quick-menu-open;
+        in property<[string]> quick-actions;
+        in property<int> quick-menu-selected;
         callback action(int, int, string, string, string);
+        callback quick-action(int, int);
 
         property<float> search-reveal: root.snippet-mode || root.search-open ? 1 : 0;
+        property<bool> quick-visible: root.quick-primary-label != "" || root.quick-status != "" || root.quick-menu-open;
         property<float> preview-progress: root.preview-content == "" ? 0 : 1;
         property<color> preview-kind-accent: root.preview-kind == "JSON" ? #fcd34d
             : root.preview-kind == "XML/HTML" ? #fda4af
@@ -875,6 +883,47 @@ slint::slint! {
             key-pressed(event) => {
                 if (root.snippet-editor-open) {
                     reject
+                } else if (!root.delete-confirmation && event.modifiers.control
+                    && !event.modifiers.alt && (event.text == "k" || event.text == "K")) {
+                    if (!event.repeat) {
+                        root.quick-action(1, -1);
+                    }
+                    accept
+                } else if (!root.delete-confirmation && event.modifiers.control
+                    && !event.modifiers.alt && event.text == Key.Return) {
+                    if (!event.repeat) {
+                        root.quick-action(0, -1);
+                    }
+                    accept
+                } else if (root.quick-menu-open) {
+                    if (event.text == Key.UpArrow) {
+                        if (!event.repeat) {
+                            root.quick-action(4, -1);
+                        }
+                        accept
+                    } else if (event.text == Key.DownArrow) {
+                        if (!event.repeat) {
+                            root.quick-action(5, -1);
+                        }
+                        accept
+                    } else if (event.text == Key.Return) {
+                        if (!event.repeat) {
+                            root.quick-action(3, -1);
+                        }
+                        accept
+                    } else if (event.text == Key.Escape) {
+                        if (!event.repeat) {
+                            root.quick-action(2, -1);
+                        }
+                        accept
+                    } else if (event.text == Key.Tab) {
+                        if (!event.repeat) {
+                            root.quick-action(2, -1);
+                        }
+                        accept
+                    } else {
+                        accept
+                    }
                 } else if (event.text == Key.UpArrow) {
                     root.action(10, -1, "", "", "");
                     accept
@@ -1221,58 +1270,209 @@ slint::slint! {
                 drop-shadow-color: #00000080;
                 drop-shadow-blur: 24px;
                 drop-shadow-offset-y: 10px;
-                HorizontalLayout {
+                VerticalLayout {
                     x: 14px;
                     y: 14px;
                     width: parent.width - 28px;
-                    height: 20px;
-                    spacing: 7px;
-                    alignment: start;
-                    Text {
-                        text: root.preview-title;
-                        color: #dce2ff;
-                        font-size: 12px;
-                        font-weight: 650;
-                        overflow: elide;
-                        horizontal-stretch: 1;
-                        vertical-alignment: center;
-                    }
-                    Rectangle {
-                        visible: root.preview-kind != "";
-                        width: kind-badge-layout.preferred-width + 12px;
-                        height: 18px;
-                        background: root.preview-kind-background;
-                        border-width: 1px;
-                        border-color: root.preview-kind-border;
-                        border-radius: 5px;
-                        kind-badge-layout := HorizontalLayout {
-                            padding-left: 6px;
-                            padding-right: 6px;
-                            Text {
-                                text: root.preview-kind;
-                                color: root.preview-kind-accent;
-                                font-size: 9px;
-                                font-weight: 700;
-                                vertical-alignment: center;
+                    height: parent.height - 28px;
+                    spacing: 9px;
+                    HorizontalLayout {
+                        height: 20px;
+                        spacing: 7px;
+                        alignment: start;
+                        Text {
+                            text: root.preview-title;
+                            color: #dce2ff;
+                            font-size: 12px;
+                            font-weight: 650;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            visible: root.preview-kind != "";
+                            width: kind-badge-layout.preferred-width + 12px;
+                            height: 18px;
+                            background: root.preview-kind-background;
+                            border-width: 1px;
+                            border-color: root.preview-kind-border;
+                            border-radius: 5px;
+                            kind-badge-layout := HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                Text {
+                                    text: root.preview-kind;
+                                    color: root.preview-kind-accent;
+                                    font-size: 9px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
                     }
-                }
-                ScrollView {
-                    x: 14px;
-                    y: 43px;
-                    width: parent.width - 28px;
-                    height: parent.height - 57px;
-                    Text {
-                        y: 0px;
-                        width: 100%;
-                        text: root.preview-content;
-                        color: #e2e5ef;
-                        font-family: root.preview-monospace ? "Consolas" : "Segoe UI";
-                        font-size: root.preview-monospace ? 10.5px : 11px;
-                        wrap: word-wrap;
-                        horizontal-alignment: left;
-                        vertical-alignment: top;
+                    ScrollView {
+                        vertical-stretch: 1;
+                        Text {
+                            y: 0px;
+                            width: 100%;
+                            text: root.preview-content;
+                            color: #e2e5ef;
+                            font-family: root.preview-monospace ? "Consolas" : "Segoe UI";
+                            font-size: root.preview-monospace ? 10.5px : 11px;
+                            wrap: word-wrap;
+                            horizontal-alignment: left;
+                            vertical-alignment: top;
+                        }
+                    }
+                    if root.quick-visible: Rectangle {
+                        height: root.quick-status != "" && root.quick-primary-label != "" ? 75px
+                            : root.quick-status != "" ? 36px
+                            : 32px;
+                        background: transparent;
+                        quick-bar-layout := VerticalLayout {
+                            width: 100%;
+                            height: 100%;
+                            spacing: 7px;
+                            if root.quick-status != "": Rectangle {
+                                height: 36px;
+                                background: root.quick-status-error
+                                    ? rgba(244, 63, 94, 0.078)
+                                    : #17241f99;
+                                border-width: 1px;
+                                border-color: root.quick-status-error ? #f43f5e55 : #84d9b22b;
+                                border-radius: 7px;
+                                Text {
+                                    x: 8px;
+                                    y: 6px;
+                                    width: parent.width - 16px;
+                                    height: parent.height - 12px;
+                                    text: root.quick-status;
+                                    color: root.quick-status-error ? #fda4af : #84d9b2;
+                                    font-size: 10px;
+                                    wrap: word-wrap;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if root.quick-primary-label != "": HorizontalLayout {
+                                height: 32px;
+                                spacing: 5px;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 32px;
+                                    background: quick-primary-touch.has-hover
+                                        ? rgba(113, 136, 250, 0.24)
+                                        : rgba(113, 136, 250, 0.12);
+                                    border-width: 1px;
+                                    border-color: rgba(158, 175, 255, 0.208);
+                                    border-radius: 8px;
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 6px;
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: root.quick-primary-label;
+                                            color: #dce2ff;
+                                            font-size: 10px;
+                                            font-weight: 650;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: "Ctrl+Invio";
+                                            color: #aeb6cc;
+                                            font-size: 8px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    quick-primary-touch := TouchArea {
+                                        clicked => { root.quick-action(0, -1); }
+                                    }
+                                }
+                                Rectangle {
+                                    width: 32px;
+                                    height: 32px;
+                                    background: quick-more-touch.has-hover ? #ffffff0d : #ffffff05;
+                                    border-width: 1px;
+                                    border-color: #292e3d;
+                                    border-radius: 8px;
+                                    Text {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: "⋯";
+                                        color: #8c93a8;
+                                        font-family: "Segoe UI Symbol";
+                                        font-size: 14px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    quick-more-touch := TouchArea {
+                                        clicked => { root.quick-action(1, -1); }
+                                    }
+                                }
+                            }
+                        }
+                        if root.quick-menu-open && root.quick-actions.length > 0: Rectangle {
+                            x: 0px;
+                            y: -self.height - 6px;
+                            width: parent.width;
+                            height: 36px + root.quick-actions.length * 34px;
+                            background: #11141df2;
+                            border-width: 1px;
+                            border-color: #8799dc55;
+                            border-radius: 10px;
+                            drop-shadow-color: #00000080;
+                            drop-shadow-blur: 20px;
+                            drop-shadow-offset-y: 6px;
+                            VerticalLayout {
+                                x: 6px;
+                                y: 6px;
+                                width: parent.width - 12px;
+                                height: parent.height - 12px;
+                                spacing: 4px;
+                                Text {
+                                    height: 14px;
+                                    text: "AZIONI RAPIDE";
+                                    color: #60687c;
+                                    font-size: 8px;
+                                    font-weight: 750;
+                                    letter-spacing: 1px;
+                                    vertical-alignment: center;
+                                }
+                                for action[idx] in root.quick-actions: Rectangle {
+                                    height: 30px;
+                                    background: idx == root.quick-menu-selected
+                                        ? @linear-gradient(90deg, #7188fa22 0%, #7188fa0b 100%)
+                                        : transparent;
+                                    border-width: 1px;
+                                    border-color: idx == root.quick-menu-selected ? #94a6ff45 : transparent;
+                                    border-radius: 7px;
+                                    HorizontalLayout {
+                                        padding-left: 7px;
+                                        padding-right: 7px;
+                                        spacing: 7px;
+                                        Text {
+                                            horizontal-stretch: 1;
+                                            text: action;
+                                            color: idx == root.quick-menu-selected ? #f0f2f8 : #c5cada;
+                                            font-size: 10px;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: "Invio";
+                                            color: #aeb6cc;
+                                            font-size: 8px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    TouchArea {
+                                        clicked => { root.quick-action(3, idx); }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1283,11 +1483,11 @@ slint::slint! {
             y: root.height - 32px;
             width: 100%;
             keys: root.snippet-mode
-                ? (root.delete-confirmation ? ["Invio", "Esc"] : ["↑ ↓", "Invio", "F2", "Ins", "Del", "Tab"])
-                : ["↑ ↓", "F2", "Invio", "Del", "Spazio", "Tab", "Esc"];
+                ? (root.delete-confirmation ? ["Invio", "Esc"] : ["↑ ↓", "Invio", "F2", "Ins", "Del", "Ctrl+Invio", "Tab"])
+                : ["↑ ↓", "F2", "Invio", "Del", "Spazio", "Ctrl+Invio", "Tab", "Esc"];
             labels: root.snippet-mode
-                ? (root.delete-confirmation ? ["conferma eliminazione", "annulla"] : ["naviga", "incolla", "modifica", "nuovo", "elimina", "Clipboard"])
-                : ["naviga", "fissa", "ripristina", "elimina", "cerca", "Snippet", "ricerca/chiudi"];
+                ? (root.delete-confirmation ? ["conferma eliminazione", "annulla"] : ["naviga", "incolla", "modifica", "nuovo", "elimina", "azione", "Clipboard"])
+                : ["naviga", "fissa", "ripristina", "elimina", "cerca", "azione", "Snippet", "ricerca/chiudi"];
         }
 
         snippet-editor-overlay := Rectangle {
@@ -2834,6 +3034,12 @@ pub(crate) struct HistoryView<'a> {
     pub(crate) snippet_mode: bool,
     pub(crate) delete_confirmation: bool,
     pub(crate) delete_title: &'a str,
+    pub(crate) quick_primary_label: &'a str,
+    pub(crate) quick_status: &'a str,
+    pub(crate) quick_status_error: bool,
+    pub(crate) quick_menu_open: bool,
+    pub(crate) quick_menu_selected: usize,
+    pub(crate) quick_actions: &'a [String],
 }
 
 pub(crate) struct HistoryRow {
@@ -2906,10 +3112,12 @@ impl Overlay {
 pub(crate) fn init_history(
     on_action: impl FnMut(i32, i32, slint::SharedString, slint::SharedString, slint::SharedString)
     + 'static,
+    on_quick_action: impl FnMut(i32, i32) + 'static,
 ) -> Result<(), slint::PlatformError> {
     let component = ClipboardHistory::new()?;
     apply_motion_preferences!(component);
     component.on_action(on_action);
+    component.on_quick_action(on_quick_action);
     HISTORY.with(|history| *history.borrow_mut() = Some(component));
     Ok(())
 }
@@ -3166,6 +3374,17 @@ pub(crate) fn set_history(view: HistoryView<'_>) {
             component.set_snippet_mode(view.snippet_mode);
             component.set_delete_confirmation(view.delete_confirmation);
             component.set_delete_title(view.delete_title.into());
+            component.set_quick_primary_label(view.quick_primary_label.into());
+            component.set_quick_status(view.quick_status.into());
+            component.set_quick_status_error(view.quick_status_error);
+            component.set_quick_menu_open(view.quick_menu_open);
+            component.set_quick_menu_selected(view.quick_menu_selected as i32);
+            component.set_quick_actions(ModelRc::from(Rc::new(VecModel::from(
+                view.quick_actions
+                    .iter()
+                    .map(|label| label.as_str().into())
+                    .collect::<Vec<slint::SharedString>>(),
+            ))));
         }
     });
 }
@@ -3629,6 +3848,12 @@ pub(crate) fn debug_snapshot_history() -> serde_json::Value {
             "snippet_editor_error": component.get_snippet_editor_error().to_string(),
             "delete_confirmation": component.get_delete_confirmation(),
             "delete_title": component.get_delete_title().to_string(),
+            "quick_primary_label": component.get_quick_primary_label().to_string(),
+            "quick_status": component.get_quick_status().to_string(),
+            "quick_status_error": component.get_quick_status_error(),
+            "quick_menu_open": component.get_quick_menu_open(),
+            "quick_menu_selected": component.get_quick_menu_selected(),
+            "quick_actions": model_strings(&component.get_quick_actions()),
         })
     })
 }

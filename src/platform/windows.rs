@@ -6,7 +6,7 @@ use crate::{
 use crate::{
     clipboard,
     crypto::{Cipher, KEY_BYTES},
-    snippets,
+    quick_actions, snippets,
     storage::{CatalogProfile, CatalogShortcut, History, Snippet, encrypted_schema_version},
 };
 use std::{
@@ -45,12 +45,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
     KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, SetFocus, ToUnicodeEx,
     VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F2, VK_F3, VK_F11, VK_F12,
-    VK_INSERT, VK_LCONTROL, VK_LEFT, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_SHIFT,
+    VK_INSERT, VK_K, VK_LCONTROL, VK_LEFT, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_SHIFT,
     VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
-    Shell_NotifyIconW,
+    Shell_NotifyIconW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
@@ -58,13 +58,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HC_ACTION,
     HHOOK, HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT,
     LoadIconW, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_STRING, OBJID_WINDOW,
-    SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW,
-    TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP,
-    WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_APPWINDOW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
+    SystemParametersInfoW, TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
+    WM_KEYDOWN, WM_KEYUP, WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW,
+    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 #[cfg(debug_assertions)]
@@ -108,6 +108,11 @@ struct Runtime {
     delete_title: String,
     history_destination: Option<WindowId>,
     pending_history_paste: Option<(WindowId, Instant)>,
+    quick_status: String,
+    quick_status_error: bool,
+    quick_menu_open: bool,
+    quick_menu_selected: usize,
+    quick_pending_text: Option<String>,
     search_query: String,
     visible_indices: Vec<usize>,
     active_catalog: Option<CatalogProfile>,
@@ -299,7 +304,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         .capture_enabled()
         .map_err(|_| "could not read ShortcutBuddy clipboard capture setting")?;
     let overlay = Overlay::new()?;
-    ui::init_history(handle_history_action)?;
+    ui::init_history(handle_history_action, handle_quick_action)?;
     ui::init_catalog_editor(
         |action, index, first, second| handle_catalog_editor_action(action, index, &first, &second),
         || {
@@ -351,6 +356,11 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             delete_title: String::new(),
             history_destination: None,
             pending_history_paste: None,
+            quick_status: String::new(),
+            quick_status_error: false,
+            quick_menu_open: false,
+            quick_menu_selected: 0,
+            quick_pending_text: None,
             search_query: String::new(),
             visible_indices: Vec::new(),
             active_catalog: None,
@@ -3156,6 +3166,7 @@ fn open_history() {
         runtime.snippet_editor_mode = SnippetEditorMode::Closed;
         runtime.delete_confirmation = false;
         runtime.pending_snippet_delete = None;
+        reset_quick_state(runtime);
         runtime.history_visible = true;
         runtime.history_activating = true;
         (runtime.session.cancel(), runtime.overlay_hwnd)
@@ -3199,6 +3210,233 @@ fn selected_snippet() -> Option<Snippet> {
     })
 }
 
+enum QuickSelection {
+    None,
+    Unavailable(bool),
+    Ready(quick_actions::Action, String),
+}
+
+fn reset_quick_state(runtime: &mut Runtime) {
+    runtime.quick_status.clear();
+    runtime.quick_status_error = false;
+    runtime.quick_menu_open = false;
+    runtime.quick_menu_selected = 0;
+    runtime.quick_pending_text = None;
+}
+
+fn clear_quick_state() {
+    with_runtime(reset_quick_state);
+}
+
+fn no_quick_action_message(snippet: bool) -> String {
+    if snippet {
+        "Nessuna azione rapida disponibile per questo snippet.".into()
+    } else {
+        "Nessuna azione rapida disponibile per questo testo.".into()
+    }
+}
+
+fn current_quick_selection() -> QuickSelection {
+    let (visible, snippet_mode, blocked) = with_runtime(|runtime| {
+        (
+            runtime.history_visible,
+            runtime.snippet_mode,
+            runtime.delete_confirmation || runtime.snippet_editor_visible,
+        )
+    });
+    if !visible || blocked {
+        return QuickSelection::None;
+    }
+    if snippet_mode {
+        let Some(snippet) = selected_snippet() else {
+            return QuickSelection::None;
+        };
+        match quick_actions::primary_for(snippet.kind) {
+            Some(action) => QuickSelection::Ready(action, snippet.content),
+            None => QuickSelection::Unavailable(true),
+        }
+    } else {
+        with_runtime(|runtime| {
+            let Some(entry) = runtime
+                .history_entries
+                .iter()
+                .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
+                .nth(runtime.history_selected)
+            else {
+                return QuickSelection::None;
+            };
+            match quick_actions::primary_for(entry.kind) {
+                Some(action) => QuickSelection::Ready(action, entry.text.clone()),
+                None => QuickSelection::Unavailable(false),
+            }
+        })
+    }
+}
+
+fn handle_quick_action(code: i32, index: i32) {
+    match code {
+        0 => execute_quick_primary(),
+        1 => toggle_quick_menu(),
+        2 => close_quick_menu(),
+        3 => {
+            if index >= 0 {
+                with_runtime(|runtime| runtime.quick_menu_selected = index as usize);
+            }
+            execute_quick_primary();
+        }
+        4 => move_quick_menu(-1),
+        5 => move_quick_menu(1),
+        _ => {}
+    }
+}
+
+fn toggle_quick_menu() {
+    match current_quick_selection() {
+        QuickSelection::Ready(..) => {
+            with_runtime(|runtime| {
+                runtime.quick_menu_open = !runtime.quick_menu_open;
+                runtime.quick_menu_selected = 0;
+                if runtime.quick_menu_open {
+                    runtime.quick_status.clear();
+                    runtime.quick_status_error = false;
+                }
+            });
+            update_history_view();
+        }
+        QuickSelection::Unavailable(snippet) => {
+            with_runtime(|runtime| {
+                runtime.quick_menu_open = false;
+                runtime.quick_menu_selected = 0;
+                runtime.quick_status = no_quick_action_message(snippet);
+                runtime.quick_status_error = false;
+            });
+            update_history_view();
+        }
+        QuickSelection::None => {}
+    }
+}
+
+fn close_quick_menu() {
+    let changed =
+        with_runtime(|runtime| runtime.quick_menu_open || runtime.quick_menu_selected != 0);
+    if !changed {
+        return;
+    }
+    with_runtime(|runtime| {
+        runtime.quick_menu_open = false;
+        runtime.quick_menu_selected = 0;
+    });
+    update_history_view();
+}
+
+fn move_quick_menu(_delta: i32) {
+    // The menu currently has one primary action; arrow navigation starts when more actions exist.
+}
+
+fn execute_quick_primary() {
+    match current_quick_selection() {
+        QuickSelection::None => {}
+        QuickSelection::Unavailable(snippet) => {
+            with_runtime(|runtime| {
+                runtime.quick_menu_open = false;
+                runtime.quick_menu_selected = 0;
+                runtime.quick_pending_text = None;
+                runtime.quick_status = no_quick_action_message(snippet);
+                runtime.quick_status_error = false;
+            });
+            update_history_view();
+        }
+        QuickSelection::Ready(action, content) => {
+            with_runtime(|runtime| {
+                runtime.quick_menu_open = false;
+                runtime.quick_menu_selected = 0;
+            });
+            match quick_actions::apply(action, &content) {
+                Ok(quick_actions::Outcome::ExternalUri(uri)) => match app_open_uri(&uri) {
+                    Ok(()) => close_history(),
+                    Err(()) => {
+                        with_runtime(|runtime| {
+                            runtime.quick_pending_text = None;
+                            runtime.quick_status = "Impossibile aprire il collegamento.".into();
+                            runtime.quick_status_error = true;
+                        });
+                        update_history_view();
+                    }
+                },
+                Ok(quick_actions::Outcome::Copied(text)) => match app_clipboard_write(&text) {
+                    Ok(()) => {
+                        with_runtime(|runtime| {
+                            runtime.quick_pending_text = Some(text);
+                            runtime.quick_status = format!(
+                                "{} · copiato negli appunti · Invio incolla",
+                                action.label()
+                            );
+                            runtime.quick_status_error = false;
+                        });
+                        update_history_view();
+                    }
+                    Err(()) => {
+                        with_runtime(|runtime| {
+                            runtime.quick_pending_text = None;
+                            runtime.quick_status = "Impossibile scrivere negli appunti.".into();
+                            runtime.quick_status_error = true;
+                        });
+                        update_history_view();
+                    }
+                },
+                Err(quick_actions::Error::InvalidContent) => {
+                    with_runtime(|runtime| {
+                        runtime.quick_pending_text = None;
+                        runtime.quick_status = "Contenuto non valido per questa azione.".into();
+                        runtime.quick_status_error = true;
+                    });
+                    update_history_view();
+                }
+                Err(quick_actions::Error::TooLarge) => {
+                    with_runtime(|runtime| {
+                        runtime.quick_pending_text = None;
+                        runtime.quick_status = "Risultato troppo grande per gli appunti.".into();
+                        runtime.quick_status_error = true;
+                    });
+                    update_history_view();
+                }
+            }
+        }
+    }
+}
+
+fn app_open_uri(uri: &str) -> Result<(), ()> {
+    #[cfg(debug_assertions)]
+    let simulated = with_runtime(|runtime| {
+        let Some(debug) = runtime.debug.as_mut() else {
+            return false;
+        };
+        debug.record_opened(uri);
+        true
+    });
+    #[cfg(debug_assertions)]
+    if simulated {
+        return Ok(());
+    }
+    let operation: Vec<u16> = "open\0".encode_utf16().collect();
+    let target: Vec<u16> = uri.encode_utf16().chain(std::iter::once(0)).collect();
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            windows::core::PCWSTR(operation.as_ptr()),
+            windows::core::PCWSTR(target.as_ptr()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as isize > 32 {
+        Ok(())
+    } else {
+        Err(())
+    }
+}
+
 fn handle_history_action(
     action: i32,
     index: i32,
@@ -3218,6 +3456,7 @@ fn handle_history_action(
                 runtime.delete_confirmation = false;
                 runtime.pending_snippet_delete = None;
                 runtime.delete_title.clear();
+                reset_quick_state(runtime);
             });
             update_history_view();
         }
@@ -3229,6 +3468,7 @@ fn handle_history_action(
                 runtime.delete_confirmation = false;
                 runtime.pending_snippet_delete = None;
                 runtime.delete_title.clear();
+                reset_quick_state(runtime);
             });
             ui::set_snippet_editor(true, true, "", "", "", "");
             update_history_view();
@@ -3242,6 +3482,7 @@ fn handle_history_action(
                 runtime.snippet_editor_visible = true;
                 runtime.snippet_editor_mode = SnippetEditorMode::Edit(snippet.id);
                 runtime.delete_confirmation = false;
+                reset_quick_state(runtime);
             });
             let tags = snippet
                 .tags
@@ -3306,6 +3547,7 @@ fn handle_history_action(
                 if runtime.delete_confirmation || !runtime.history_search_open {
                     return;
                 }
+                reset_quick_state(runtime);
                 if runtime.snippet_mode {
                     runtime.snippet_query.pop();
                     runtime.snippet_selected = 0;
@@ -3323,6 +3565,7 @@ fn handle_history_action(
                 if runtime.delete_confirmation {
                     return false;
                 }
+                reset_quick_state(runtime);
                 if !runtime.history_search_open || control_down {
                     runtime.history_search_open = true;
                     runtime.history_search_focused = true;
@@ -3342,6 +3585,7 @@ fn handle_history_action(
                 if runtime.delete_confirmation || !runtime.history_search_open {
                     return false;
                 }
+                reset_quick_state(runtime);
                 if runtime.snippet_mode {
                     runtime.snippet_query.push_str(&title);
                 } else {
@@ -3357,6 +3601,7 @@ fn handle_history_action(
         19 => {
             with_runtime(|runtime| {
                 if runtime.history_search_open {
+                    reset_quick_state(runtime);
                     runtime.history_search_open = false;
                     runtime.history_search_focused = false;
                     if runtime.snippet_mode {
@@ -3412,6 +3657,7 @@ fn save_snippet(title: &str, content: &str, tags: &str) {
                         entries.iter().map(|snippet| snippet.id).collect::<Vec<_>>()
                     );
                     with_runtime(|runtime| {
+                        reset_quick_state(runtime);
                         runtime.snippet_entries = entries;
                         runtime.snippet_query.clear();
                         runtime.snippet_selected = runtime
@@ -3516,6 +3762,7 @@ fn begin_snippet_delete() {
         return;
     };
     with_runtime(|runtime| {
+        reset_quick_state(runtime);
         runtime.delete_confirmation = true;
         runtime.pending_snippet_delete = Some(snippet.id);
         runtime.delete_title = snippet.title;
@@ -3532,6 +3779,7 @@ fn confirm_snippet_delete() {
     match result {
         Ok(_) => match with_runtime(|runtime| runtime.history.snippets()) {
             Ok(entries) => with_runtime(|runtime| {
+                reset_quick_state(runtime);
                 runtime.snippet_entries = entries;
                 runtime.snippet_selected = runtime
                     .snippet_selected
@@ -3559,6 +3807,7 @@ fn close_history() {
         runtime.snippet_editor_mode = SnippetEditorMode::Closed;
         runtime.delete_confirmation = false;
         runtime.pending_snippet_delete = None;
+        reset_quick_state(runtime);
         runtime.history_entries.clear();
         runtime.snippet_entries.clear();
     });
@@ -3604,6 +3853,12 @@ fn update_history_view() {
         preview_content,
         preview_kind,
         preview_monospace,
+        quick_status,
+        quick_status_error,
+        quick_menu_open,
+        quick_menu_selected,
+        quick_primary_label,
+        quick_actions,
     ) = with_runtime(|runtime| {
         if runtime.snippet_mode {
             let filtered = runtime
@@ -3635,6 +3890,14 @@ fn update_history_view() {
                 .unwrap_or_default();
             let (preview_kind, preview_monospace) =
                 preview_format(selected.map(|snippet| snippet.kind));
+            let quick_action =
+                selected.and_then(|snippet| quick_actions::primary_for(snippet.kind));
+            let quick_primary_label = quick_action
+                .map(|action| action.label().to_owned())
+                .unwrap_or_default();
+            let quick_actions = quick_action
+                .map(|action| vec![action.label().to_owned()])
+                .unwrap_or_default();
             (
                 runtime.snippet_query.clone(),
                 runtime.snippet_selected,
@@ -3652,6 +3915,12 @@ fn update_history_view() {
                 preview_content,
                 preview_kind,
                 preview_monospace,
+                runtime.quick_status.clone(),
+                runtime.quick_status_error,
+                runtime.quick_menu_open,
+                runtime.quick_menu_selected,
+                quick_primary_label,
+                quick_actions,
             )
         } else {
             let filtered = runtime
@@ -3681,6 +3950,13 @@ fn update_history_view() {
             let preview_content = selected.map(|entry| entry.text.clone()).unwrap_or_default();
             let (preview_kind, preview_monospace) =
                 preview_format(selected.map(|entry| entry.kind));
+            let quick_action = selected.and_then(|entry| quick_actions::primary_for(entry.kind));
+            let quick_primary_label = quick_action
+                .map(|action| action.label().to_owned())
+                .unwrap_or_default();
+            let quick_actions = quick_action
+                .map(|action| vec![action.label().to_owned()])
+                .unwrap_or_default();
             (
                 runtime.history_query.clone(),
                 runtime.history_selected,
@@ -3700,6 +3976,12 @@ fn update_history_view() {
                 preview_content,
                 preview_kind,
                 preview_monospace,
+                runtime.quick_status.clone(),
+                runtime.quick_status_error,
+                runtime.quick_menu_open,
+                runtime.quick_menu_selected,
+                quick_primary_label,
+                quick_actions,
             )
         }
     });
@@ -3718,6 +4000,12 @@ fn update_history_view() {
         snippet_mode,
         delete_confirmation,
         delete_title: &delete_title,
+        quick_primary_label: &quick_primary_label,
+        quick_status: &quick_status,
+        quick_status_error,
+        quick_menu_open,
+        quick_menu_selected,
+        quick_actions: &quick_actions,
     });
 }
 
@@ -3796,6 +4084,7 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
                 runtime.history_search_focused = false;
                 runtime.delete_confirmation = false;
                 runtime.pending_snippet_delete = None;
+                reset_quick_state(runtime);
             }
             (swallow, toggle)
         });
@@ -3830,6 +4119,32 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
     {
         return true;
     }
+    let control_down = app_key_down(VK_CONTROL.0 as u32);
+    if control_down && vk == VK_K.0 as u32 {
+        handle_quick_action(1, -1);
+        return true;
+    }
+    if control_down && vk == VK_RETURN.0 as u32 {
+        with_runtime(|runtime| runtime.history_key_up_to_swallow = Some(vk));
+        handle_quick_action(0, -1);
+        return true;
+    }
+    if with_runtime(|runtime| runtime.quick_menu_open) {
+        if vk == VK_ESCAPE.0 as u32 {
+            with_runtime(|runtime| runtime.history_key_up_to_swallow = Some(vk));
+            handle_quick_action(2, -1);
+        } else if vk == VK_UP.0 as u32 {
+            handle_quick_action(4, -1);
+        } else if vk == VK_DOWN.0 as u32 {
+            handle_quick_action(5, -1);
+        } else if vk == VK_RETURN.0 as u32 {
+            with_runtime(|runtime| runtime.history_key_up_to_swallow = Some(vk));
+            handle_quick_action(3, -1);
+        } else if vk == VK_TAB.0 as u32 {
+            handle_quick_action(2, -1);
+        }
+        return true;
+    }
 
     match vk {
         value if value == VK_UP.0 as u32 || value == VK_DOWN.0 as u32 => {
@@ -3853,6 +4168,7 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
                     runtime.pending_snippet_delete = None;
                     (false, true)
                 } else if runtime.history_search_open {
+                    reset_quick_state(runtime);
                     runtime.history_search_open = false;
                     runtime.history_search_focused = false;
                     if runtime.snippet_mode {
@@ -3902,6 +4218,7 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
         value if value == VK_BACK.0 as u32 => {
             with_runtime(|runtime| {
                 if runtime.history_search_open {
+                    reset_quick_state(runtime);
                     if runtime.snippet_mode {
                         runtime.snippet_query.pop();
                         runtime.snippet_selected = 0;
@@ -3917,15 +4234,14 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
         value if value == VK_SPACE.0 as u32 => {
             let control_down = app_key_down(VK_CONTROL.0 as u32);
             with_runtime(|runtime| {
+                reset_quick_state(runtime);
                 if !runtime.history_search_open || control_down {
                     runtime.history_search_open = true;
                     runtime.history_search_focused = true;
+                } else if runtime.snippet_mode {
+                    runtime.snippet_query.push(' ');
                 } else {
-                    if runtime.snippet_mode {
-                        runtime.snippet_query.push(' ');
-                    } else {
-                        runtime.history_query.push(' ');
-                    }
+                    runtime.history_query.push(' ');
                 }
             });
             update_history_view();
@@ -3942,6 +4258,7 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
             {
                 with_runtime(|runtime| {
                     if runtime.history_search_open {
+                        reset_quick_state(runtime);
                         if runtime.snippet_mode {
                             runtime.snippet_query.push_str(&text);
                         } else {
@@ -3958,6 +4275,7 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
 }
 
 fn navigate_history_selection(down: bool) {
+    clear_quick_state();
     with_runtime(|runtime| {
         if runtime.snippet_mode {
             let count = runtime
@@ -4013,6 +4331,7 @@ fn history_selection_after_reorder(
 }
 
 fn toggle_history_pin() {
+    clear_quick_state();
     let result = with_runtime(|runtime| {
         let selected_id = runtime
             .history_entries
@@ -4040,6 +4359,7 @@ fn toggle_history_pin() {
 }
 
 fn delete_history_selection() {
+    clear_quick_state();
     let result: Result<bool, rusqlite::Error> = with_runtime(|runtime| {
         let Some(id) = runtime
             .history_entries
@@ -4064,6 +4384,11 @@ fn delete_history_selection() {
 }
 
 fn restore_history_selection() {
+    let pending = with_runtime(|runtime| runtime.quick_pending_text.clone());
+    if let Some(text) = pending {
+        paste_selected_text(&text);
+        return;
+    }
     let id = with_runtime(|runtime| {
         runtime
             .history_entries
@@ -4090,6 +4415,11 @@ fn restore_history_selection() {
 }
 
 fn paste_snippet_selection() {
+    let pending = with_runtime(|runtime| runtime.quick_pending_text.clone());
+    if let Some(text) = pending {
+        paste_selected_text(&text);
+        return;
+    }
     let Some(snippet) = selected_snippet() else {
         return;
     };

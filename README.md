@@ -64,6 +64,19 @@ entry and snippet: JSON, XML/HTML and code appear in a monospace font with a
 type badge, while links, emails and plain text keep the interface font; the
 stored text is never reformatted.
 
+The preview panel offers a quick action based on the selected item's kind:
+open an `http`/`https` link in the browser, compose an email, format JSON,
+format XML/HTML conservatively, or tidy code by normalizing line endings and
+trimming trailing spaces and tabs. Press **Ctrl+Enter** to run the action or
+**Ctrl+K** to open the action menu; use the arrow keys, Enter and Esc in the
+menu. Formatting copies the result to the clipboard, keeps the manager open
+and leaves the stored entry or snippet unchanged; pressing Enter then pastes
+the formatted result. Opening a link or email closes the manager. Invalid
+content shows an error without changing the clipboard, and plain text has no
+quick action. JSON keeps key order, string tokens and number text exactly;
+XML/HTML preserves text nodes, CDATA and `pre`/`textarea`/`script`/`style`
+blocks and only indents structural tags.
+
 Press **Tab** in the history window to switch between Clipboard and Snippet.
 Snippets are stored in the same local encrypted database, but do not expire
 and are not affected by clipboard capture being off. Search matches the title,
@@ -162,14 +175,16 @@ state and the Slint view models (`runtime`, `overlay`, `history`,
 | `close-window` | optional `id` | destroys the destination, as when the user closes it |
 | `clipboard-set` | `text` | simulates an external copy through the normal capture rules |
 | `clipboard-get` | — | reads the simulated (or real) clipboard |
-| `action` | `name`, optional `index`/`text` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-catalog-editor`, `snippet-save`, `editor-save-profile` |
+| `action` | `name`, optional `index`/`text` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-catalog-editor`, `snippet-save`, `editor-save-profile`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute` |
 | `wait` | `ms` | lets real timers (300 ms preview, 10 ms delivery) run |
 | `target-reset` | — | clears the `--real-io` target log |
 | `quit` | — | exits the app cleanly |
 
 In simulated mode the shortcuts and pastes that would be sent to the
 destination are recorded in `debug.delivered` instead of reaching the desktop;
-foreground windows are virtual and the clipboard lives in memory.
+foreground windows are virtual and the clipboard lives in memory. Quick
+actions that open links or compose email are recorded in `debug.opened` and
+never launch external applications in debug builds.
 
 Run the automated acceptance script after building:
 

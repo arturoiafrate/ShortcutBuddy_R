@@ -462,6 +462,126 @@ function Test-SimulatedMode {
         Tap-Key $app 'Esc'
         Assert-True ((Get-State $app).runtime.history_visible -eq $false) 'content recognition check closes the manager'
 
+        # --- Quick actions for clipboard and snippets ---
+        Invoke-Command $app 'clipboard-set' @{ text = 'https://example.com/docs' } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.quick_primary_label -eq 'Apri nel browser' -and ($s.history.quick_actions -join ',') -eq 'Apri nel browser') 'link offers the open-in-browser quick action'
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Tap-Key $app 'K'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.quick_menu_open -eq $true -and $s.history.quick_menu_selected -eq 0) 'Ctrl+K opens the quick action menu'
+        Tap-Key $app 'Esc'
+        $s = Get-State $app
+        Assert-True ($s.history.quick_menu_open -eq $false -and $s.runtime.history_visible -eq $true) 'Esc closes only the quick action menu'
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Tap-Key $app 'Enter'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $false) 'opening a link closes the manager'
+        Assert-True ($s.debug.opened[-1] -eq 'https://example.com/docs') 'link quick action records the opened http address in simulated mode'
+
+        Invoke-Command $app 'clipboard-set' @{ text = 'quick.actions+tag@example.com' } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.quick_primary_label -eq 'Scrivi email') 'email offers the compose quick action'
+        Invoke-Action $app 'quick-primary' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $false) 'composing an email closes the manager'
+        Assert-True ($s.debug.opened[-1] -eq 'mailto:quick.actions%2Btag@example.com') 'email quick action encodes a mailto address'
+
+        $jsonSource = '{"b":1,"a":[true,null]}'
+        $expectedJson = "{`n  `"b`": 1,`n  `"a`": [`n    true,`n    null`n  ]`n}"
+        Invoke-Command $app 'clipboard-set' @{ text = $jsonSource } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.quick_primary_label -eq 'Formatta JSON') 'JSON offers the format quick action'
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Tap-Key $app 'Enter'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $true) 'formatting keeps the manager open'
+        Assert-True ($s.runtime.quick_pending -eq $true) 'formatting keeps a pending formatted paste'
+        Assert-True ($s.debug.clipboard -eq $expectedJson) 'JSON quick action copies whitespace-only formatted JSON'
+        Assert-True ($s.history.preview_content -eq $jsonSource) 'formatting does not change the stored clipboard preview'
+        Assert-True ($s.history.quick_status -like '*copiato negli appunti*') 'formatting reports the copied status'
+        Tap-Key $app 'Down'
+        $s = Get-State $app
+        Assert-True ($s.runtime.quick_pending -eq $false -and $s.history.quick_status -eq '') 'changing selection clears the pending formatted result and status'
+        Tap-Key $app 'Up'
+        Invoke-Action $app 'quick-primary' | Out-Null
+        Tap-Key $app 'Enter'
+        Wait-Ms 80
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $false -and $s.debug.clipboard -eq $expectedJson) 'Enter pastes the pending formatted JSON result'
+        Assert-True ($s.debug.delivered[-1].label -eq 'paste') 'formatted paste uses the history paste delivery'
+
+        $xmlSource = '<root><item>Testo</item><empty/></root>'
+        $expectedXml = "<root>`n  <item>Testo</item>`n  <empty/>`n</root>"
+        Invoke-Command $app 'clipboard-set' @{ text = $xmlSource } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.quick_primary_label -eq 'Formatta XML/HTML') 'XML offers the format quick action'
+        Invoke-Action $app 'quick-primary' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.clipboard -eq $expectedXml) 'XML quick action indents minified tags conservatively'
+        Assert-True ($s.history.preview_content -eq $xmlSource) 'XML formatting leaves the stored entry unchanged'
+        Tap-Key $app 'Esc'
+        Assert-True ((Get-State $app).runtime.history_visible -eq $false) 'Esc closes the manager after XML formatting'
+
+        $codeSource = "fn main() {  `r`n`tlet x = 1; `t`r`n}"
+        $expectedCode = "fn main() {`n`tlet x = 1;`n}"
+        Invoke-Command $app 'clipboard-set' @{ text = $codeSource } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.quick_primary_label -eq 'Pulisci codice') 'code offers the tidy quick action'
+        Invoke-Action $app 'quick-primary' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.clipboard -eq $expectedCode) 'code quick action normalizes line endings and trailing whitespace'
+        Assert-True ($s.history.preview_content -eq $codeSource) 'code cleanup leaves the stored entry unchanged'
+        Tap-Key $app 'Esc'
+        Assert-True ((Get-State $app).runtime.history_visible -eq $false) 'Esc closes the manager after code cleanup'
+
+        Invoke-Command $app 'clipboard-set' @{ text = 'plain quick action' } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.quick_primary_label -eq '' -and $s.history.quick_actions.Count -eq 0) 'plain text offers no quick action'
+        Invoke-Action $app 'quick-primary' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.quick_status -eq 'Nessuna azione rapida disponibile per questo testo.' -and $s.runtime.history_visible -eq $true) 'primary shortcut explains that plain text has no quick action'
+        Assert-True ($s.debug.clipboard -eq 'plain quick action') 'unavailable quick action leaves the clipboard unchanged'
+        Tap-Key $app 'Esc'
+
+        Invoke-Action $app 'open-history' | Out-Null
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.history.quick_primary_label -eq '' -and $s.history.quick_actions.Count -eq 0) 'plain snippets offer no quick action'
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Tap-Key $app 'K'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.quick_status -eq 'Nessuna azione rapida disponibile per questo snippet.' -and $s.history.quick_menu_open -eq $false) 'Ctrl+K reports unavailable quick action for snippets'
+        Tap-Key $app 'Insert'
+        Wait-Ms 120
+        Send-Text $app 'JSON snippet' 'snippet-title' | Out-Null
+        Send-Text $app '{"x":1}' 'snippet-content' | Out-Null
+        Invoke-Action $app 'snippet-save' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.quick_primary_label -eq 'Formatta JSON' -and $s.history.preview_content -eq '{"x":1}') 'snippets expose the quick action matching their content kind'
+        Invoke-Action $app 'quick-menu-toggle' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.quick_menu_open -eq $true) 'quick menu opens for snippets'
+        Invoke-Action $app 'quick-menu-execute' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.quick_menu_open -eq $false -and $s.runtime.quick_pending -eq $true) 'quick menu executes the selected action'
+        Assert-True ($s.debug.clipboard -eq "{`n  `"x`": 1`n}") 'snippet quick action copies formatted content'
+        Assert-True ($s.history.preview_content -eq '{"x":1}') 'formatting does not overwrite the saved snippet'
+        Tap-Key $app 'Enter'
+        Wait-Ms 80
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $false -and $s.debug.clipboard -eq "{`n  `"x`": 1`n}") 'Enter pastes the formatted snippet result'
+
         # --- Catalog editor ---
         Invoke-Action $app 'open-catalog-editor' | Out-Null
         $s = Get-State $app
@@ -705,13 +825,19 @@ function Test-SimulatedMode {
         $labels = @($s.history.entries | ForEach-Object { $_.label })
         Assert-True ($labels -contains 'alpha clipboard') 'clipboard history persists across restart'
         Assert-True ($labels -contains 'captured after resume') 'new captures persist across restart'
-        Assert-True ($s.history.entries[0].label -eq '{"captured": true}' -and $s.history.entries[0].detail -eq 'JSON') 'persisted clipboard entry keeps its JSON kind'
+        $jsonRows = @($s.history.entries | Where-Object { $_.label -eq '{"captured": true}' })
+        Assert-True ($jsonRows.Count -eq 1 -and $jsonRows[0].detail -eq 'JSON') 'persisted clipboard entry keeps its JSON kind'
+        Tap-Key $app 'Space'
+        Send-Text $app '{"captured": true}' | Out-Null
+        $s = Get-State $app
         Assert-True ($s.history.preview_kind -eq 'JSON' -and $s.history.preview_monospace -eq $true) 'persisted clipboard preview keeps the stored kind'
+        Tap-Key $app 'Esc'
         Tap-Key $app 'Tab'
         $s = Get-State $app
-        Assert-True ($s.history.entries.Count -eq 1 -and $s.history.entries[0].label -eq 'Persisted snippet') 'snippet persists across restart'
-        Assert-True ($s.history.entries[0].detail -eq 'Persisted content') 'persisted snippet content matches'
-        Assert-True (($s.history.entries[0].tags -join ',') -eq '#keep') 'persisted snippet tags match'
+        $snippetRows = @($s.history.entries | Where-Object { $_.label -eq 'Persisted snippet' })
+        Assert-True ($snippetRows.Count -eq 1) 'snippet persists across restart'
+        Assert-True ($snippetRows[0].detail -eq 'Persisted content') 'persisted snippet content matches'
+        Assert-True (($snippetRows[0].tags -join ',') -eq '#keep') 'persisted snippet tags match'
         Tap-Key $app 'Esc'
     } finally {
         Stop-DebugApp $app

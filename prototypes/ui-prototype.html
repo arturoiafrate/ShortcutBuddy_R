@@ -187,6 +187,7 @@
       box-shadow: 0 24px 80px #0009, 0 0 0 1px #0005;
       backdrop-filter: blur(20px);
     }
+    #manager-window { min-height: 560px; }
 
     .window.has-preview .items,
     .window.has-preview .list-label { width: calc(100% - 280px); }
@@ -247,7 +248,8 @@
     }
     .preview-kind:empty { display: none; }
     .manager-preview p {
-      min-height: 0;
+      flex: 1 1 auto;
+      min-height: 40px;
       margin: 0;
       overflow: auto;
       color: #e2e5ef;
@@ -263,6 +265,137 @@
       font-size: 10.5px;
       line-height: 1.6;
       tab-size: 2;
+    }
+    .quick-bar {
+      position: relative;
+      display: flex;
+      flex: 0 0 auto;
+      flex-direction: column;
+      gap: 7px;
+      margin-top: auto;
+      padding-top: 9px;
+      border-top: 1px solid #ffffff0e;
+    }
+    .quick-bar[hidden] { display: none; }
+    .quick-status {
+      padding: 6px 8px;
+      border: 1px solid #84d9b22b;
+      border-radius: 7px;
+      color: var(--green);
+      background: #17241f99;
+      font-size: 10px;
+      line-height: 1.4;
+    }
+    .quick-status.error { border-color: #f43f5e55; color: #fda4af; background: #f43f5e14; }
+    .quick-status[hidden] { display: none; }
+    .quick-primary-row { display: flex; align-items: stretch; gap: 5px; }
+    .quick-primary-row[hidden] { display: none; }
+    .quick-primary {
+      display: flex;
+      flex: 1;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+      min-height: 32px;
+      padding: 5px 8px;
+      border: 1px solid #9eafff35;
+      border-radius: 8px;
+      color: #dce2ff;
+      background: #778afa1f;
+      font-size: 10px;
+      font-weight: 650;
+      text-align: left;
+      cursor: pointer;
+    }
+    .quick-primary:hover { background: #778afa33; }
+    .quick-primary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .quick-primary kbd, .quick-menu-item kbd {
+      min-width: 0;
+      padding: 2px 4px;
+      border-color: #34394a;
+      color: #aeb6cc;
+      background: #0b0e1580;
+      font-size: 8px;
+    }
+    .quick-more {
+      flex: 0 0 auto;
+      width: 32px;
+      min-height: 32px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      color: var(--muted);
+      background: #ffffff05;
+      cursor: pointer;
+    }
+    .quick-more:hover { color: var(--text); background: #ffffff0d; }
+    .quick-more[hidden] { display: none; }
+    .quick-result {
+      padding: 5px 7px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #0b0e15a6;
+    }
+    .quick-result[hidden] { display: none; }
+    .quick-result > span {
+      display: block;
+      margin-bottom: 3px;
+      color: var(--faint);
+      font-size: 8px;
+      font-weight: 750;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+    }
+    .quick-result pre {
+      max-height: 42px;
+      margin: 0;
+      overflow: auto;
+      color: #e2e5ef;
+      font: 9.5px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace;
+      white-space: pre;
+    }
+    .quick-menu {
+      position: absolute;
+      right: 0;
+      bottom: calc(100% + 6px);
+      left: 0;
+      z-index: 4;
+      display: grid;
+      gap: 4px;
+      padding: 6px;
+      border: 1px solid #8799dc55;
+      border-radius: 10px;
+      background: #11141df2;
+      box-shadow: 0 12px 34px #0007;
+    }
+    .quick-menu[hidden] { display: none; }
+    .quick-menu-title {
+      padding: 3px 5px;
+      color: var(--faint);
+      font-size: 8px;
+      font-weight: 750;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+    }
+    .quick-menu-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 7px;
+      min-height: 30px;
+      padding: 5px 7px;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      color: #c5cada;
+      background: transparent;
+      font-size: 10px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .quick-menu-item:hover, .quick-menu-item.selected {
+      border-color: #94a6ff45;
+      color: var(--text);
+      background: #7188fa22;
     }
 
     .shortcut-window {
@@ -1066,12 +1199,27 @@ ORDER BY created_at DESC;'>
                   <span class="preview-kind" id="manager-preview-kind"></span>
                 </div>
                 <p id="manager-preview-content"></p>
+                <div class="quick-bar" id="quick-bar" hidden>
+                  <div class="quick-status" id="quick-status" role="status" aria-live="polite" hidden></div>
+                  <div class="quick-primary-row" id="quick-primary-row" hidden>
+                    <button class="quick-primary" id="quick-primary" type="button">
+                      <span id="quick-primary-label"></span>
+                      <kbd>Ctrl+Invio</kbd>
+                    </button>
+                    <button class="quick-more" id="quick-more" type="button" title="Altre azioni (Ctrl+K)" aria-label="Altre azioni" aria-haspopup="menu" aria-expanded="false">⋯</button>
+                  </div>
+                  <div class="quick-result" id="quick-result" hidden>
+                    <span>Clipboard demo</span>
+                    <pre id="quick-result-content"></pre>
+                  </div>
+                  <div class="quick-menu" id="quick-menu" role="menu" aria-label="Azioni rapide" hidden></div>
+                </div>
               </aside>
-              <footer class="window-foot" id="manager-footer"><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span></footer>
+              <footer class="window-foot" id="manager-footer"><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Ctrl+Invio</b> azione</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span></footer>
             </section>
             <div class="toast" id="toast" role="status" aria-live="polite"></div>
           </div>
-          <p class="prototype-note">Interazione demo: <b>Tab</b> alterna Clipboard e Snippet. Il tipo viene riconosciuto dal testo selezionato: JSON, XML/HTML e codice usano font monospace e un badge dedicato. In Snippet puoi cercare titolo, testo o tag, aggiungere voci e simulare l’incolla con Invio; nessun dato viene inviato alla clipboard.</p>
+          <p class="prototype-note">Interazione demo: <b>Tab</b> alterna Clipboard e Snippet. Il tipo viene riconosciuto dal testo selezionato: JSON, XML/HTML e codice usano font monospace e un badge dedicato. <b>Ctrl+Invio</b> esegue l’azione rapida del tipo selezionato (apri link, scrivi email, formatta o pulisci) e <b>Ctrl+K</b> apre il menu azioni; risultati e clipboard sono simulati. In Snippet puoi cercare titolo, testo o tag, aggiungere voci e simulare l’incolla con Invio; nessun dato viene inviato alla clipboard reale.</p>
         </section>
 
         <section class="page" id="catalog">
@@ -1167,6 +1315,10 @@ ORDER BY created_at DESC;'>
 
     function setPage(name) {
       if (name !== "catalog") cancelCatalogCapture();
+      if (name !== "clipboard") {
+        resetQuickState();
+        renderQuickBar();
+      }
       navItems.forEach(button => button.classList.toggle("active", button.dataset.page === name));
       pages.forEach(page => page.classList.toggle("active", page.id === name));
     }
@@ -1189,8 +1341,8 @@ ORDER BY created_at DESC;'>
       document.querySelector("#snippet-list").hidden = !snippets;
       updatePreview();
       document.querySelector("#manager-footer").innerHTML = snippets
-        ? "<span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>Invio</b> incolla (demo)</span><span><b>Esc</b> chiude ricerca</span>"
-        : "<span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span>";
+        ? "<span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>Invio</b> incolla (demo)</span><span><b>Ctrl+Invio</b> azione</span><span><b>Esc</b> chiude ricerca</span>"
+        : "<span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Ctrl+Invio</b> azione</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span>";
       if (snippets) document.querySelector("#snippet-search").focus();
     }
 
@@ -1203,6 +1355,7 @@ ORDER BY created_at DESC;'>
       const empty = document.getElementById(emptyId);
       const counter = counterId && document.getElementById(counterId);
       input.addEventListener("input", () => {
+        if (listId === "clipboard-list" || listId === "snippet-list") resetQuickState();
         const query = input.value.trim().toLocaleLowerCase("it");
         const rows = [...list.querySelectorAll(".item")];
         const visible = rows.filter(row => {
@@ -1295,7 +1448,341 @@ ORDER BY created_at DESC;'>
       document.querySelector("#manager-preview-title").textContent = row?.dataset.previewTitle || "";
       document.querySelector("#manager-preview-kind").textContent = row ? kindLabels[kind] : "";
       document.querySelector("#manager-preview-content").textContent = content;
+      if (quickState.row !== row) resetQuickState();
+      quickState.row = row;
+      renderQuickBar();
     }
+
+    const quickState = {
+      row: null,
+      status: "",
+      error: false,
+      pending: null,
+      menuOpen: false,
+      menuIndex: 0
+    };
+
+    const quickActions = {
+      link: {
+        label: "Apri nel browser",
+        kind: "external",
+        toast: "Aperto nel browser (demo)",
+        run(content) {
+          const uri = content.trim();
+          if (!/^https?:\/\/\S+$/i.test(uri)) throw new Error("link non valido");
+          return { done: `Azione esterna simulata · apri: ${uri}` };
+        }
+      },
+      email: {
+        label: "Scrivi email",
+        kind: "external",
+        toast: "Client email simulato (demo)",
+        run(content) {
+          const address = content.trim();
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) throw new Error("email non valida");
+          const uri = "mailto:" + encodeURIComponent(address).replace(/%40/g, "@");
+          return { done: `Azione esterna simulata · scrivi a: ${uri}` };
+        }
+      },
+      json: {
+        label: "Formatta JSON",
+        kind: "copy",
+        run(content) { return formatJsonLossless(content); }
+      },
+      xml: {
+        label: "Formatta XML/HTML",
+        kind: "copy",
+        run(content) { return formatXmlLossless(content); }
+      },
+      code: {
+        label: "Pulisci codice",
+        kind: "copy",
+        run(content) { return tidyCode(content); }
+      }
+    };
+
+    function resetQuickState() {
+      quickState.row = null;
+      quickState.status = "";
+      quickState.error = false;
+      quickState.pending = null;
+      quickState.menuOpen = false;
+      quickState.menuIndex = 0;
+    }
+
+    function formatJsonLossless(text) {
+      const source = text.trim();
+      try {
+        JSON.parse(source);
+      } catch {
+        throw new Error("JSON non valido");
+      }
+      let out = "";
+      let indent = 0;
+      let inString = false;
+      let escaped = false;
+      const pad = () => "  ".repeat(indent);
+      for (let i = 0; i < source.length; i++) {
+        const ch = source[i];
+        if (inString) {
+          out += ch;
+          if (escaped) escaped = false;
+          else if (ch === "\\") escaped = true;
+          else if (ch === '"') inString = false;
+          continue;
+        }
+        if (/\s/.test(ch)) continue;
+        if (ch === '"') {
+          inString = true;
+          out += ch;
+          continue;
+        }
+        if (ch === "{" || ch === "[") {
+          let j = i + 1;
+          while (j < source.length && /\s/.test(source[j])) j++;
+          if (source[j] === (ch === "{" ? "}" : "]")) {
+            out += ch + source[j];
+            i = j;
+          } else {
+            indent += 1;
+            out += ch + "\n" + pad();
+          }
+          continue;
+        }
+        if (ch === "}" || ch === "]") {
+          indent = Math.max(0, indent - 1);
+          out += "\n" + pad() + ch;
+          continue;
+        }
+        if (ch === ",") {
+          out += ",\n" + pad();
+          continue;
+        }
+        if (ch === ":") {
+          out += ": ";
+          continue;
+        }
+        out += ch;
+      }
+      return out;
+    }
+
+    function readXmlTagEnd(text, start) {
+      let quote = "";
+      for (let i = start + 1; i < text.length; i++) {
+        const ch = text[i];
+        if (quote) {
+          if (ch === quote) quote = "";
+        } else if (ch === '"' || ch === "'") {
+          quote = ch;
+        } else if (ch === ">") {
+          return i + 1;
+        }
+      }
+      throw new Error("tag XML non chiuso");
+    }
+
+    function tokenizeXml(text) {
+      const tokens = [];
+      const rawOpen = /^<(pre|textarea|script|style)(?=[\s>/])/i;
+      let i = 0;
+      while (i < text.length) {
+        if (text[i] === "<") {
+          if (text.startsWith("<!--", i)) {
+            const end = text.indexOf("-->", i + 4);
+            if (end < 0) throw new Error("commento XML non chiuso");
+            tokens.push({ type: "structural", text: text.slice(i, end + 3) });
+            i = end + 3;
+            continue;
+          }
+          if (text.slice(i, i + 9).toUpperCase() === "<![CDATA[") {
+            const end = text.indexOf("]]>", i + 9);
+            if (end < 0) throw new Error("CDATA non chiuso");
+            tokens.push({ type: "text", text: text.slice(i, end + 3) });
+            i = end + 3;
+            continue;
+          }
+          const end = readXmlTagEnd(text, i);
+          const tag = text.slice(i, end);
+          const raw = rawOpen.exec(tag);
+          if (raw) {
+            const name = raw[1].toLowerCase();
+            const rest = text.slice(end);
+            const closing = new RegExp(`</${name}\\s*>`, "i").exec(rest);
+            if (!closing) throw new Error("blocco XML non chiuso");
+            const blockEnd = end + closing.index + closing[0].length;
+            tokens.push({ type: "structural", selfContained: true, text: text.slice(i, blockEnd) });
+            i = blockEnd;
+            continue;
+          }
+          tokens.push({ type: "structural", text: tag });
+          i = end;
+          continue;
+        }
+        const next = text.indexOf("<", i);
+        const end = next < 0 ? text.length : next;
+        tokens.push({ type: "text", text: text.slice(i, end) });
+        i = end;
+      }
+      return tokens;
+    }
+
+    function formatXmlLossless(text) {
+      const source = text.trim();
+      if (!source.startsWith("<")) throw new Error("XML/HTML non valido");
+      const tokens = tokenizeXml(source);
+      const isClosing = token => token.type === "structural" && /^<\//.test(token.text);
+      const isSelfClosing = token => token.type === "structural" && /\/?>\s*$/.test(token.text) && /\/>$/.test(token.text);
+      const isSpecial = token => token.type === "structural" && (/^<[!?]/.test(token.text) || token.selfContained);
+      const isVoid = token => /^<(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)(?=[\s/>])/i.test(token.text);
+      const opens = token => token.type === "structural" && !isClosing(token) && !isSelfClosing(token)
+        && !isSpecial(token) && !isVoid(token);
+      const tagName = token => token.text.slice(1).split(/[\s/>]/)[0].toLowerCase();
+      const closingName = token => token.text.slice(2).split(/[\s>]/)[0].toLowerCase();
+      let out = "";
+      let depth = 0;
+      const stack = [];
+      for (let index = 0; index < tokens.length; index++) {
+        const token = tokens[index];
+        if (token.type === "text") {
+          out += token.text;
+          if (/\S/.test(token.text) && stack.length) stack[stack.length - 1].mixed = true;
+          continue;
+        }
+        const prev = tokens[index - 1];
+        const adjacent = prev && prev.type === "structural";
+        const closing = isClosing(token);
+        const closingMixed = closing && stack.length ? stack[stack.length - 1].mixed : false;
+        if (closing) {
+          if (stack.length) stack.pop();
+          depth = Math.max(0, depth - 1);
+        }
+        const mixedContext = closingMixed || stack.some(entry => entry.mixed);
+        const emptyPair = adjacent && closing && opens(prev) && tagName(prev) === closingName(token);
+        if (adjacent && !emptyPair && !mixedContext) out += "\n" + "  ".repeat(depth);
+        out += token.text;
+        if (opens(token)) {
+          depth += 1;
+          stack.push({ mixed: false });
+        }
+      }
+      return out;
+    }
+
+    function tidyCode(text) {
+      return text.replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "");
+    }
+
+    function currentQuickRow() {
+      const list = document.querySelector(managerMode === "snippets" ? "#snippet-list" : "#clipboard-list");
+      return list.querySelector(".item.selected:not([hidden])") || null;
+    }
+
+    function quickActionFor(row) {
+      if (!row) return null;
+      return quickActions[detectKind(rowPreviewContent(row))] || null;
+    }
+
+    function setQuickStatus(message, error = false) {
+      quickState.status = message;
+      quickState.error = error;
+      renderQuickBar();
+    }
+
+    function renderQuickBar() {
+      const row = quickState.row;
+      const content = rowPreviewContent(row);
+      const kind = row ? detectKind(content) : "text";
+      const action = row ? quickActions[kind] : null;
+      const hasStatus = quickState.status !== "";
+      const pending = row && quickState.pending?.row === row ? quickState.pending.text : null;
+      const show = Boolean(row && (action || hasStatus || pending !== null || quickState.menuOpen));
+      document.querySelector("#quick-bar").hidden = !show;
+      const status = document.querySelector("#quick-status");
+      status.hidden = !hasStatus;
+      status.textContent = quickState.status;
+      status.classList.toggle("error", quickState.error);
+      document.querySelector("#quick-primary-row").hidden = !action;
+      document.querySelector("#quick-primary-label").textContent = action?.label || "";
+      const more = document.querySelector("#quick-more");
+      more.hidden = !action;
+      more.setAttribute("aria-expanded", String(quickState.menuOpen));
+      const result = document.querySelector("#quick-result");
+      result.hidden = pending === null;
+      document.querySelector("#quick-result-content").textContent = pending || "";
+      const menu = document.querySelector("#quick-menu");
+      menu.hidden = !quickState.menuOpen || !action;
+      menu.replaceChildren();
+      if (!menu.hidden) {
+        const title = document.createElement("div");
+        title.className = "quick-menu-title";
+        title.textContent = "Azioni rapide";
+        menu.append(title);
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "quick-menu-item selected";
+        item.setAttribute("role", "menuitem");
+        const label = document.createElement("span");
+        label.textContent = action.label;
+        const hint = document.createElement("kbd");
+        hint.textContent = "Invio";
+        item.append(label, hint);
+        item.addEventListener("click", event => {
+          event.preventDefault();
+          executeQuickAction();
+        });
+        menu.append(item);
+      }
+    }
+
+    function executeQuickAction() {
+      const row = currentQuickRow();
+      if (!row) return;
+      const content = rowPreviewContent(row);
+      const kind = detectKind(content);
+      const action = quickActions[kind];
+      quickState.menuOpen = false;
+      quickState.menuIndex = 0;
+      if (!action) {
+        const target = managerMode === "snippets" ? "snippet" : "testo";
+        setQuickStatus(`Nessuna azione rapida disponibile per questo ${target}.`);
+        return;
+      }
+      try {
+        const result = action.run(content);
+        quickState.error = false;
+        if (action.kind === "external") {
+          quickState.pending = null;
+          quickState.status = result.done;
+          renderQuickBar();
+          showToast(action.toast);
+        } else {
+          quickState.pending = { row, text: result };
+          quickState.status = `${action.label} · copiato (demo) · Invio incolla`;
+          renderQuickBar();
+          showToast(`Copiato negli appunti demo (${result.length} caratteri)`);
+        }
+      } catch (error) {
+        quickState.pending = null;
+        setQuickStatus(`Impossibile completare l’azione: ${error.message}`, true);
+      }
+    }
+
+    document.querySelector("#quick-primary").addEventListener("click", executeQuickAction);
+    document.querySelector("#quick-more").addEventListener("click", event => {
+      event.stopPropagation();
+      const action = quickActionFor(currentQuickRow());
+      if (!action) return;
+      quickState.menuOpen = !quickState.menuOpen;
+      quickState.menuIndex = 0;
+      renderQuickBar();
+    });
+    document.addEventListener("click", event => {
+      if (!quickState.menuOpen) return;
+      if (event.target.closest("#quick-menu, #quick-more")) return;
+      quickState.menuOpen = false;
+      renderQuickBar();
+    });
 
     function moveShortcutSelection(page, key) {
       const current = page.querySelector(".item.selected:not([hidden])");
@@ -1457,6 +1944,47 @@ ORDER BY created_at DESC;'>
         handleCatalogKeydown(event);
         return;
       }
+      const managerDialogOpen = page.id === "clipboard"
+        && [...page.querySelectorAll("dialog")].some(dialog => dialog.open);
+      if (page.id === "clipboard" && !managerDialogOpen) {
+        const key = event.key.toLowerCase();
+        if (event.ctrlKey && !event.altKey && !event.metaKey && key === "k") {
+          event.preventDefault();
+          const row = currentQuickRow();
+          if (!row) return;
+          if (!quickActionFor(row)) {
+            const target = managerMode === "snippets" ? "snippet" : "testo";
+            quickState.menuOpen = false;
+            setQuickStatus(`Nessuna azione rapida disponibile per questo ${target}.`);
+          } else {
+            quickState.menuOpen = !quickState.menuOpen;
+            quickState.menuIndex = 0;
+            renderQuickBar();
+          }
+          return;
+        }
+        if (event.ctrlKey && !event.altKey && !event.metaKey && event.key === "Enter") {
+          event.preventDefault();
+          executeQuickAction();
+          return;
+        }
+        if (quickState.menuOpen) {
+          event.preventDefault();
+          if (event.key === "Escape") {
+            quickState.menuOpen = false;
+            renderQuickBar();
+          } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            quickState.menuIndex = 0;
+            renderQuickBar();
+          } else if (event.key === "Enter" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+            executeQuickAction();
+          } else if (event.key === "Tab") {
+            quickState.menuOpen = false;
+            renderQuickBar();
+          }
+          return;
+        }
+      }
       if (page.id === "clipboard" && event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey
         && !event.target.closest("input, textarea, button, summary")) {
         event.preventDefault();
@@ -1484,6 +2012,13 @@ ORDER BY created_at DESC;'>
         search.hidden = false;
         search.querySelector("input").focus();
         return;
+      }
+      if (event.key === "Enter" && page.id === "clipboard" && !event.target.closest("button, summary")) {
+        const row = currentQuickRow();
+        if (quickState.pending && quickState.pending.row === row) {
+          showToast(`Incolla simulato · risultato formattato (${quickState.pending.text.length} caratteri)`);
+          return;
+        }
       }
       if (event.key === "Enter" && page.id === "clipboard" && managerMode === "clipboard") {
         showToast("Ripristino simulato · la clipboard reale non viene modificata");
