@@ -32,11 +32,12 @@ thread_local! {
 
 slint::slint! {
     #[edition = "1.19"]
-    import { Button, ScrollView, TextEdit } from "std-widgets.slint";
+    import { Button, ScrollView } from "std-widgets.slint";
 
     export struct SnippetTagView {
         label: string,
         tint: color,
+        border: color,
         foreground: color,
     }
 
@@ -51,24 +52,32 @@ slint::slint! {
         in property<bool> selected;
         in property<bool> primary;
         in property<bool> danger;
+        in property<bool> quiet;
         callback clicked();
 
         height: 30px;
-        background: (root.selected || root.primary) ? #778afa18 : #ffffff05;
+        background: root.danger
+            ? #f43f5e1a
+            : ((root.selected || root.primary)
+                ? #778afa18
+                : (root.quiet ? transparent : #ffffff05));
         border-width: 1px;
-        border-color: (root.selected || root.primary) ? #aebcff35 : #292e3d;
+        border-color: root.danger
+            ? #f43f5e55
+            : ((root.selected || root.primary) ? rgba(158, 175, 255, 0.208) : #292e3d);
         border-radius: 8px;
         animate background, border-color { duration: 120ms; easing: ease-out; }
         Text {
-            x: 9px;
-            width: parent.width - 18px;
+            x: 10px;
+            width: parent.width - 20px;
             height: 100%;
             text: root.label;
             color: root.danger ? #fda4af : ((root.selected || root.primary) ? #dce2ff : #8c93a8);
-            font-size: 11px;
+            font-size: 12px;
             font-weight: 600;
             horizontal-alignment: center;
             vertical-alignment: center;
+            overflow: elide;
         }
         TouchArea {
             clicked => { root.clicked(); }
@@ -80,25 +89,238 @@ slint::slint! {
         in property<bool> danger;
         callback clicked();
 
-        width: 34px;
+        width: 30px;
         height: 30px;
-        background: area.has-hover ? (root.danger ? #f43f5e30 : #ffffff20) : #ffffff0a;
-        border-width: 1px;
-        border-color: area.has-hover ? #ffffff38 : #ffffff18;
+        background: area.has-hover ? (root.danger ? #f43f5e1a : #ffffff12) : transparent;
         border-radius: 7px;
         animate background { duration: 120ms; easing: ease-out; }
         Text {
             width: 100%;
             height: 100%;
             text: root.icon;
-            color: root.danger ? #fda4af : #dce2f5;
+            color: root.danger ? #fda4af : #8c93a8;
             font-family: "Segoe UI Symbol";
-            font-size: 17px;
+            font-size: 16px;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
         area := TouchArea {
             clicked => { root.clicked(); }
+        }
+    }
+
+    component HeaderPill inherits Rectangle {
+        in property<string> label;
+        in property<bool> accent;
+
+        height: 24px;
+        width: pill-layout.preferred-width;
+        background: root.accent ? #84d9b214 : #ffffff05;
+        border-width: 1px;
+        border-color: root.accent ? #84d9b237 : #292e3d;
+        border-radius: root.accent ? 12px : 8px;
+        pill-layout := HorizontalLayout {
+            padding-left: 9px;
+            padding-right: 9px;
+            Text {
+                text: root.label;
+                color: root.accent ? #a9baff : #c6cce0;
+                font-size: 10px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+
+    component WindowHeader inherits Rectangle {
+        in property<string> icon;
+        in property<string> title;
+        in property<string> subtitle;
+        in property<string> pill;
+        in property<bool> pill-accent;
+
+        width: 100%;
+        height: 38px;
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                width: 38px;
+                height: 38px;
+                background: #778afa18;
+                border-width: 1px;
+                border-color: rgba(158, 175, 255, 0.133);
+                border-radius: 12px;
+                Text {
+                    width: 100%;
+                    height: 100%;
+                    text: root.icon;
+                    color: rgb(158, 175, 255);
+                    font-family: "Segoe UI Symbol";
+                    font-size: 20px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    width: 100%;
+                    text: root.title;
+                    color: #f0f2f8;
+                    font-size: 15px;
+                    font-weight: 680;
+                    overflow: elide;
+                }
+                Text {
+                    width: 100%;
+                    text: root.subtitle;
+                    color: #8c93a8;
+                    font-size: 11px;
+                    overflow: elide;
+                }
+            }
+            if root.pill != "": HeaderPill {
+                label: root.pill;
+                accent: root.pill-accent;
+            }
+        }
+    }
+
+    component WindowFooter inherits Rectangle {
+        in property<[string]> keys;
+        in property<[string]> labels;
+
+        height: 32px;
+        background: #ffffff03;
+        border-width: 1px;
+        border-color: #ffffff0b;
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 15px;
+            alignment: start;
+            for idx in root.keys.length: HorizontalLayout {
+                horizontal-stretch: 0;
+                spacing: 5px;
+                alignment: start;
+                Text {
+                    horizontal-stretch: 0;
+                    text: root.keys[idx];
+                    color: #c2c8da;
+                    font-size: 10px;
+                    font-weight: 550;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 0;
+                    text: root.labels[idx];
+                    color: #858ca0;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    component SearchField inherits Rectangle {
+        in property<string> query;
+        in property<string> placeholder;
+        in property<bool> focused;
+        in property<string> hint;
+
+        height: 39px;
+        background: rgb(11, 14, 21);
+        border-width: 1px;
+        border-color: root.focused ? #8296ff88 : #292e3d;
+        border-radius: 10px;
+        drop-shadow-color: root.focused ? #7188fa33 : transparent;
+        drop-shadow-blur: root.focused ? 6px : 0px;
+        drop-shadow-offset-y: 0px;
+        animate border-color { duration: 120ms; easing: ease-out; }
+        HorizontalLayout {
+            padding-left: 11px;
+            padding-right: 11px;
+            spacing: 9px;
+            Text {
+                text: "⌕";
+                color: #60687c;
+                font-size: 17px;
+                vertical-alignment: center;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.query == "" ? root.placeholder : root.query;
+                color: root.query == "" ? #60687c : #f0f2f8;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.hint != "": Rectangle {
+                height: 18px;
+                width: hint-layout.preferred-width;
+                background: transparent;
+                border-width: 1px;
+                border-color: #34394a;
+                border-radius: 5px;
+                hint-layout := HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    Text {
+                        text: root.hint;
+                        color: #8b92a7;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    component SectionLabel inherits HorizontalLayout {
+        in property<string> label;
+        in property<string> count;
+
+        height: 14px;
+        spacing: 5px;
+        alignment: start;
+        Text {
+            text: root.label;
+            color: #60687c;
+            font-size: 9px;
+            font-weight: 750;
+            letter-spacing: 1px;
+            vertical-alignment: center;
+        }
+        if root.count != "": Text {
+            text: root.count;
+            color: #60687c;
+            font-size: 9px;
+            font-weight: 750;
+            letter-spacing: 1px;
+            vertical-alignment: center;
+        }
+    }
+
+    component EmptyState inherits VerticalLayout {
+        in property<string> title;
+        in property<string> hint;
+
+        vertical-stretch: 1;
+        alignment: center;
+        spacing: 5px;
+        Text {
+            text: root.title;
+            color: #f0f2f8;
+            font-size: 13px;
+            font-weight: 650;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.hint;
+            color: #8c93a8;
+            font-size: 11px;
+            horizontal-alignment: center;
         }
     }
 
@@ -165,10 +387,12 @@ slint::slint! {
         in property<bool> selected;
         in property<bool> favorite;
 
-        background: root.selected ? #343d5acc : (root.favorite ? #302c20d9 : #1d212dcc);
+        background: root.selected
+            ? @linear-gradient(90deg, #7188fa22 0%, #7188fa0b 100%)
+            : (root.favorite ? #f5cb7908 : #ffffff05);
         border-width: 1px;
-        border-color: root.selected ? #b3c0ff : (root.favorite ? #75653f : #3a4152);
-        border-radius: 11px;
+        border-color: root.selected ? #94a6ff45 : transparent;
+        border-radius: 10px;
         animate background, border-color {
             duration: 100ms;
             easing: ease-out;
@@ -179,13 +403,13 @@ slint::slint! {
             y: 0px;
             width: 100%;
             height: 100%;
-            padding: 10px;
+            padding: 11px;
             spacing: 8px;
             Text {
                 text: root.label;
                 width: root.width - 34px;
-                color: root.selected ? #ffffff : #d1d5e2;
-                font-size: 13px;
+                color: root.selected ? #f0f2f8 : #c5cada;
+                font-size: 12px;
                 font-weight: root.selected ? 650 : 550;
                 vertical-alignment: center;
                 overflow: elide;
@@ -252,97 +476,23 @@ slint::slint! {
             alignment: start;
             padding: 20px;
             spacing: 10px;
-            HorizontalLayout {
-                spacing: 10px;
-                Rectangle {
-                    width: 38px;
-                    height: 38px;
-                    background: #8296ff20;
-                    border-width: 1px;
-                    border-color: #aab8ff3b;
-                    border-radius: 12px;
-                    drop-shadow-color: #8198ff33;
-                    drop-shadow-blur: 8px;
-                    drop-shadow-offset-y: 2px;
-                    Text {
-                        text: "⌘";
-                        color: #a9baff;
-                        font-size: 20px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-                VerticalLayout {
-                    spacing: 1px;
-                    Text {
-                        text: "Shortcuts";
-                        color: #f0f1f8;
-                        font-size: 17px;
-                        font-weight: 650;
-                    }
-                    Text {
-                        text: root.status;
-                        color: #9298ac;
-                        font-size: 11px;
-                    }
-                }
-                Rectangle { width: 100%; }
-                Rectangle {
-                    width: 46px;
-                    height: 24px;
-                    background: #84d9b214;
-                    border-width: 1px;
-                    border-color: #84d9b237;
-                    border-radius: 12px;
-                    Text {
-                        text: "LIVE";
-                        color: #a9baff;
-                        font-size: 10px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
+            WindowHeader {
+                icon: "⌘";
+                title: "Shortcuts";
+                subtitle: root.status;
+                pill: "LIVE";
+                pill-accent: true;
             }
-            Rectangle {
+            SearchField {
                 visible: root.searching;
-                height: 38px;
-                background: #0c0f17ee;
-                border-width: 1px;
-                border-color: #a4b3ff4a;
-                border-radius: 11px;
-                drop-shadow-color: #7188fa22;
-                drop-shadow-blur: 8px;
-                drop-shadow-offset-y: 2px;
-                Text {
-                    x: 12px;
-                    y: 0px;
-                    width: 22px;
-                    height: 100%;
-                    text: "⌕";
-                    color: #8c96b1;
-                    font-size: 18px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                Text {
-                    x: 42px;
-                    y: 0px;
-                    width: root.width - 80px;
-                    height: 100%;
-                    text: root.query == "" ? "Search shortcuts…" : root.query;
-                    color: root.query == "" ? #737b91 : #edf0fb;
-                    horizontal-alignment: left;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
+                query: root.query;
+                placeholder: "Search shortcuts…";
+                focused: root.searching;
+                hint: "ESC";
             }
             if root.favorite-count > 0: VerticalLayout {
-                spacing: 6px;
-                Text {
-                    text: "FAVORITES";
-                    color: #747d95;
-                    font-size: 10px;
-                }
+                spacing: 7px;
+                SectionLabel { label: "FAVORITES"; }
                 HorizontalLayout {
                     height: 92px;
                     spacing: 8px;
@@ -356,11 +506,9 @@ slint::slint! {
                     }
                 }
             }
-            Text {
+            SectionLabel {
                 visible: root.entry-count > 0;
-                text: "ALL SHORTCUTS";
-                color: #747d95;
-                font-size: 10px;
+                label: "ALL SHORTCUTS";
             }
             ScrollView {
                 visible: root.entry-count > 0;
@@ -368,7 +516,7 @@ slint::slint! {
                     (root.favorite-count > 0 ? 4 : 5) * 102px,
                     root.height - 142px
                         - (root.favorite-count > 0 ? 120px : 0px)
-                        - (root.searching ? 48px : 0px)
+                        - (root.searching ? 49px : 0px)
                 ));
                 content-height: ((root.entries.length + 2) / 3) * 102px;
                 content-y: min(0px, 90px - root.scroll-row * 102px);
@@ -391,34 +539,18 @@ slint::slint! {
                     }
                 }
             }
-            Text {
-                visible: !root.has-entries;
-                vertical-stretch: root.has-entries ? 0 : 1;
-                text: "No shortcuts found";
-                color: #858da2;
-                vertical-alignment: center;
+            if !root.has-entries: EmptyState {
+                title: "No shortcuts found";
+                hint: "Try another word.";
             }
             }
         }
-        Rectangle {
+        WindowFooter {
             x: 0px;
             y: root.height - 32px;
             width: 100%;
-            height: 32px;
-            background: #ffffff03;
-            border-width: 1px;
-            border-color: #ffffff0b;
-            Text {
-                x: 20px;
-                y: 0px;
-                width: root.width - 40px;
-                height: 100%;
-                text: "← → ↑ ↓ Navigate    ·    Enter Select    ·    Space Search    ·    Esc Close search / cancel";
-                color: #858ca0;
-                font-size: 10px;
-                font-weight: 600;
-                vertical-alignment: center;
-            }
+            keys: ["← → ↑ ↓", "Enter", "Space", "Esc"];
+            labels: ["Navigate", "Select", "Search", "Close search / cancel"];
         }
     }
 
@@ -503,505 +635,517 @@ slint::slint! {
             }
         }
 
-        HorizontalLayout {
+        VerticalLayout {
             y: 0px;
             width: 100%;
             height: root.height - 32px;
+            alignment: start;
+            padding: 20px;
+            spacing: 10px;
 
-            VerticalLayout {
-                horizontal-stretch: 1;
-                height: 100%;
-                alignment: start;
-                padding: 12px;
-                spacing: 0px;
-            HorizontalLayout {
-                width: 100%;
-                height: 56px;
-                spacing: 12px;
-                Rectangle {
-                    width: 38px;
-                    height: 38px;
-                    background: #778afa18;
-                    border-width: 1px;
-                    border-color: #aebcff22;
-                    border-radius: 12px;
-                    Text {
-                        x: 0px;
-                        y: 0px;
-                        width: 100%;
-                        height: 100%;
-                        text: "▣";
-                        color: #aebcff;
-                        font-size: 20px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                WindowHeader {
+                    icon: "▣";
+                    title: root.snippet-mode ? "Snippet" : "Clipboard";
+                    subtitle: root.snippet-mode ? "Testi pronti da incollare" : "Elementi copiati di recente";
+                    pill: "Ctrl + Shift + V · Tab cambia vista";
+                    pill-accent: false;
+                }
+
+                HorizontalLayout {
+                    width: 100%;
+                    height: 30px;
+                    spacing: 8px;
+                    ManagerButton {
+                        width: 94px;
+                        label: "Clipboard";
+                        selected: !root.snippet-mode;
+                        clicked => { root.action(0, -1, "", "", ""); }
+                    }
+                    ManagerButton {
+                        width: 86px;
+                        label: "Snippet";
+                        selected: root.snippet-mode;
+                        clicked => { root.action(1, -1, "", "", ""); }
                     }
                 }
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 2px;
-                    Text { text: root.snippet-mode ? "Snippet" : "Clipboard"; color: #f0f2f8; font-size: 16px; font-weight: 650; }
-                    Text { text: root.snippet-mode ? "Testi pronti da incollare" : "Elementi copiati di recente"; color: #8c93a8; font-size: 11px; }
-                }
-                Rectangle { width: 100%; }
+
                 Rectangle {
-                    width: 110px;
-                    height: 27px;
-                    background: #ffffff08;
-                    border-width: 1px;
-                    border-color: #292e3d;
-                    border-radius: 8px;
-                    Text {
-                        x: 0px;
-                        y: 0px;
+                    width: 100%;
+                    height: root.snippet-mode || root.search-open ? 39px : 0px;
+                    clip: true;
+                    animate height { duration: 140ms; easing: ease-out; }
+                    HorizontalLayout {
                         width: 100%;
-                        height: 100%;
-                        text: "Ctrl + Shift + V";
-                        color: #c6cce0;
-                        font-size: 10px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                        height: 39px;
+                        spacing: 8px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 39px;
+                            opacity: root.search-open ? 1 : 0;
+                            clip: true;
+                            animate opacity { duration: 140ms; easing: ease-out; }
+                            SearchField {
+                                width: parent.width;
+                                height: 39px;
+                                query: root.query;
+                                placeholder: root.snippet-mode ? "Cerca snippet…" : "Cerca nella cronologia…";
+                                focused: root.search-focused;
+                                hint: root.snippet-mode ? "/" : "CTRL F";
+                            }
+                        }
+                        if root.snippet-mode: ManagerButton {
+                            width: 126px;
+                            height: 39px;
+                            label: "+  Nuovo snippet";
+                            primary: true;
+                            clicked => { root.action(2, -1, "", "", ""); }
+                        }
                     }
                 }
-            }
-            HorizontalLayout {
-                width: 100%;
-                height: 34px;
-                spacing: 8px;
-                ManagerButton {
-                    width: 94px;
-                    label: "Clipboard";
-                    selected: !root.snippet-mode;
-                    clicked => { root.action(0, -1, "", "", ""); }
-                }
-                ManagerButton {
-                    width: 86px;
-                    label: "Snippet";
-                    selected: root.snippet-mode;
-                    clicked => { root.action(1, -1, "", "", ""); }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                if root.snippet-mode: ManagerButton {
-                    width: 130px;
-                    label: "+  Nuovo snippet";
-                    primary: true;
-                    clicked => { root.action(2, -1, "", "", ""); }
-                }
-            }
-            Rectangle {
-                height: root.search-open ? 39px : 0px;
-                opacity: root.search-open ? 1 : 0;
-                background: #10131bd9;
-                border-width: 1px;
-                border-color: root.search-focused ? #8296ff88 : #292e3d;
-                border-radius: 10px;
-                animate height, opacity { duration: 140ms; easing: ease-out; }
-                Text {
-                    x: 11px;
-                    y: 0px;
-                    width: 22px;
-                    height: 100%;
-                    text: "⌕";
-                    color: #60687c;
-                    font-size: 17px;
-                    vertical-alignment: center;
-                }
-                Text {
-                    x: 40px;
-                    y: 0px;
-                    width: root.width - 115px;
-                    height: 100%;
-                    text: root.query == "" ? (root.snippet-mode ? "Cerca snippet…" : "Cerca nella cronologia…") : root.query;
-                    color: root.query == "" ? #60687c : #f0f2f8;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-            if !root.snippet-mode && pinned-entries.length > 0: VerticalLayout {
-                width: 100%;
-                alignment: start;
-                spacing: 5px;
-                Text {
-                    width: 100%;
-                    text: "FISSATI";
-                    color: #60687c;
-                    font-size: 9px;
-                    font-weight: 700;
-                    letter-spacing: 1px;
-                    horizontal-alignment: left;
-                }
-                ScrollView {
-                    width: 100%;
-                    height: min(pinned-entries.length * 53px, 120px);
-                    content-height: pinned-entries.length * 53px;
-                    content-y: min(0px, self.height - (root.pinned-current + 1) * 53px);
-                    animate content-y { duration: 140ms; easing: ease-out; }
-                    VerticalLayout {
+
+                if !root.snippet-mode && pinned-entries.length > 0: VerticalLayout {
+                    width: root.preview-content == "" ? root.width - 40px : root.width - 304px;
+                    alignment: start;
+                    spacing: 5px;
+                    SectionLabel { label: "FISSATI"; }
+                    ScrollView {
                         width: 100%;
-                        height: pinned-entries.length * 53px;
-                        alignment: start;
-                        spacing: 5px;
-                        for entry[idx] in pinned-entries: Rectangle {
+                        height: min(pinned-entries.length * 53px, 120px);
+                        content-height: pinned-entries.length * 53px;
+                        content-y: min(0px, self.height - (root.pinned-current + 1) * 53px);
+                        animate content-y { duration: 140ms; easing: ease-out; }
+                        VerticalLayout {
                             width: 100%;
-                            height: 48px;
-                            background: idx == root.pinned-current ? #7188fa24 : #f5cb790a;
-                            border-width: idx == root.pinned-current ? 1px : 0px;
-                            border-color: #94a6ff45;
-                            border-radius: 10px;
-                            animate background, border-color { duration: 110ms; easing: ease-out; }
-                            HorizontalLayout {
+                            height: pinned-entries.length * 53px;
+                            alignment: start;
+                            spacing: 5px;
+                            for entry[idx] in pinned-entries: Rectangle {
                                 width: 100%;
-                                padding-left: 2px;
-                                spacing: 10px;
-                                Text { width: 30px; text: "★"; color: #f5cb79; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
-                                VerticalLayout {
-                                    alignment: center;
-                                    spacing: 2px;
-                                    Text { text: entry; color: #f0f2f8; font-size: 12px; font-weight: idx == root.pinned-current ? 650 : 550; overflow: elide; }
-                                    Text { text: root.pinned-types[idx]; color: #60687c; font-size: 10px; }
+                                height: 48px;
+                                background: idx == root.pinned-current
+                                    ? @linear-gradient(90deg, #7188fa22 0%, #7188fa0b 100%)
+                                    : #ffffff04;
+                                border-width: 1px;
+                                border-color: idx == root.pinned-current ? #94a6ff45 : #ffffff00;
+                                border-radius: 10px;
+                                animate background, border-color { duration: 110ms; easing: ease-out; }
+                                HorizontalLayout {
+                                    width: 100%;
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 10px;
+                                    Text {
+                                        width: 24px;
+                                        text: "★";
+                                        color: #f5cb79;
+                                        font-size: 16px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text {
+                                            text: entry;
+                                            color: idx == root.pinned-current ? #f0f2f8 : #c5cada;
+                                            font-size: 12px;
+                                            font-weight: idx == root.pinned-current ? 650 : 550;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: root.pinned-types[idx];
+                                            color: #60687c;
+                                            font-size: 10px;
+                                            overflow: elide;
+                                        }
+                                    }
                                 }
-                                Rectangle { width: 100%; }
                             }
                         }
                     }
                 }
-            }
-            if entries.length > 0: VerticalLayout {
-                width: 100%;
-                alignment: start;
-                vertical-stretch: 1;
-                spacing: 5px;
-                HorizontalLayout {
-                    width: 100%;
-                    Text {
-                        text: root.snippet-mode ? "SNIPPET" : "RECENTI";
-                        color: #60687c;
-                        font-size: 9px;
-                        font-weight: 700;
-                        letter-spacing: 1px;
-                        horizontal-alignment: left;
-                    }
-                    Rectangle { width: 100%; }
-                    Text {
-                        text: "· " + root.entries.length + (root.entries.length == 1 ? " elemento" : " elementi");
-                        color: #60687c;
-                        font-size: 9px;
-                    }
-                }
-                ScrollView {
-                    width: 100%;
-                    height: max(
-                        80px,
-                        root.height - 162px
-                            - (root.search-open ? 39px : 0px)
-                            - (!root.snippet-mode && root.pinned-entries.length > 0
-                                ? 16px + min(root.pinned-entries.length * 53px, 120px)
-                                : 0px)
-                    );
+
+                if entries.length > 0: VerticalLayout {
+                    width: root.preview-content == "" ? root.width - 40px : root.width - 304px;
+                    alignment: start;
                     vertical-stretch: 1;
-                    content-height: entries.length * (root.snippet-mode ? 77px : 53px);
-                    content-y: min(
-                        0px,
-                        self.height - (root.entry-current + 1) * (root.snippet-mode ? 77px : 53px)
-                    );
-                    animate content-y { duration: 140ms; easing: ease-out; }
-                    VerticalLayout {
+                    spacing: 5px;
+                    SectionLabel {
+                        label: root.snippet-mode ? "SNIPPET" : "RECENTI";
+                        count: "· " + root.entries.length + (root.entries.length == 1 ? " elemento" : " elementi");
+                    }
+                    ScrollView {
                         width: 100%;
-                        height: entries.length * (root.snippet-mode ? 77px : 53px);
-                        alignment: start;
-                        spacing: 5px;
-                for entry[idx] in entries: Rectangle {
-                    width: 100%;
-                    height: root.snippet-mode ? 72px : 48px;
-                    background: root.pinned-entries.length + idx == root.current
-                        ? #7188fa22
-                        : (root.snippet-mode ? #ffffff04 : #ffffff07);
-                    border-width: root.pinned-entries.length + idx == root.current ? 1px : 0px;
-                    border-color: root.pinned-entries.length + idx == root.current ? #94a6ff45 : #ffffff00;
-                    border-radius: 10px;
-                    opacity: root.pinned-entries.length + idx == root.current ? 1 : 0.92;
-                    animate background, border-color, opacity { duration: 140ms; easing: ease-out; }
-                            HorizontalLayout {
-                                width: root.snippet-mode ? parent.width - 128px : parent.width;
-                                padding: 2px;
-                                spacing: 8px;
-                                Text {
-                                    visible: !root.snippet-mode;
-                                    width: root.snippet-mode ? 0px : 30px;
-                                    text: "☆";
-                                    color: #7d8499;
-                                    font-size: 16px;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    alignment: center;
-                                    spacing: 2px;
+                        height: max(
+                            80px,
+                            root.height - 189px
+                                - ((root.snippet-mode || root.search-open) ? 39px : 0px)
+                                - (!root.snippet-mode && root.pinned-entries.length > 0
+                                    ? 29px + min(root.pinned-entries.length * 53px, 120px)
+                                    : 0px)
+                        );
+                        vertical-stretch: 1;
+                        content-height: entries.length * (root.snippet-mode ? 77px : 53px);
+                        content-y: min(
+                            0px,
+                            self.height - (root.entry-current + 1) * (root.snippet-mode ? 77px : 53px)
+                        );
+                        animate content-y { duration: 140ms; easing: ease-out; }
+                        VerticalLayout {
+                            width: 100%;
+                            height: entries.length * (root.snippet-mode ? 77px : 53px);
+                            alignment: start;
+                            spacing: 5px;
+                            for entry[idx] in entries: Rectangle {
+                                width: 100%;
+                                height: root.snippet-mode ? 72px : 48px;
+                                background: root.pinned-entries.length + idx == root.current
+                                    ? @linear-gradient(90deg, #7188fa22 0%, #7188fa0b 100%)
+                                    : #ffffff04;
+                                border-width: 1px;
+                                border-color: root.pinned-entries.length + idx == root.current ? #94a6ff45 : #ffffff00;
+                                border-radius: 10px;
+                                opacity: root.pinned-entries.length + idx == root.current ? 1 : 0.92;
+                                animate background, border-color, opacity { duration: 140ms; easing: ease-out; }
+                                HorizontalLayout {
+                                    x: 0px;
+                                    y: 0px;
+                                    width: root.snippet-mode ? parent.width - 128px : parent.width;
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 8px;
                                     Text {
-                                        text: entry.label;
-                                        color: #f0f2f8;
-                                        font-size: 12px;
-                                        font-weight: root.pinned-entries.length + idx == root.current ? 650 : 550;
-                                        overflow: elide;
+                                        visible: !root.snippet-mode;
+                                        width: root.snippet-mode ? 0px : 24px;
+                                        text: "☆";
+                                        color: #7d8499;
+                                        font-size: 16px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
                                     }
-                                    Text {
-                                        text: entry.detail;
-                                        color: #60687c;
-                                        font-size: 10px;
-                                        overflow: elide;
-                                    }
-                                    if root.snippet-mode && entry.tags.length > 0: HorizontalLayout {
-                                        width: 100%;
-                                        height: 18px;
-                                        spacing: 4px;
-                                        for tag in entry.tags: Rectangle {
-                                            width: 76px;
-                                            height: 17px;
-                                            background: tag.tint;
-                                            border-width: 1px;
-                                            border-color: tag.tint;
-                                            border-radius: 5px;
-                                            Text {
-                                                x: 5px;
-                                                width: parent.width - 10px;
-                                                height: 100%;
-                                                text: tag.label;
-                                                color: tag.foreground;
-                                                font-size: 9px;
-                                                font-weight: 650;
-                                                vertical-alignment: center;
-                                                overflow: elide;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text {
+                                            text: entry.label;
+                                            color: root.pinned-entries.length + idx == root.current ? #f0f2f8 : #c5cada;
+                                            font-size: 12px;
+                                            font-weight: root.pinned-entries.length + idx == root.current ? 650 : 550;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: entry.detail;
+                                            color: #60687c;
+                                            font-size: 10px;
+                                            overflow: elide;
+                                        }
+                                        if root.snippet-mode && entry.tags.length > 0: HorizontalLayout {
+                                            width: 100%;
+                                            height: 18px;
+                                            spacing: 4px;
+                                            for tag in entry.tags: Rectangle {
+                                                width: 76px;
+                                                height: 17px;
+                                                background: tag.tint;
+                                                border-width: 1px;
+                                                border-color: tag.border;
+                                                border-radius: 5px;
+                                                Text {
+                                                    x: 5px;
+                                                    width: parent.width - 10px;
+                                                    height: 100%;
+                                                    text: tag.label;
+                                                    color: tag.foreground;
+                                                    font-size: 9px;
+                                                    font-weight: 650;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
+                                                }
                                             }
                                         }
                                     }
                                 }
-                        }
-                        if root.snippet-mode: HorizontalLayout {
-                            x: parent.width - 76px;
-                            y: (parent.height - 30px) / 2;
-                            width: 72px;
-                            height: 30px;
-                            spacing: 4px;
-                            ManagerIconButton {
-                                icon: "✎";
-                                clicked => { root.action(3, idx, "", "", ""); }
+                                if root.snippet-mode: HorizontalLayout {
+                                    x: parent.width - 68px;
+                                    y: (parent.height - 30px) / 2;
+                                    width: 64px;
+                                    height: 30px;
+                                    spacing: 4px;
+                                    ManagerIconButton {
+                                        icon: "✎";
+                                        clicked => { root.action(3, idx, "", "", ""); }
+                                    }
+                                    ManagerIconButton {
+                                        icon: "✕";
+                                        danger: true;
+                                        clicked => { root.action(4, idx, "", "", ""); }
+                                    }
+                                }
                             }
-                            ManagerIconButton {
-                                icon: "✕";
-                                danger: true;
-                                clicked => { root.action(4, idx, "", "", ""); }
-                            }
-                        }
                         }
                     }
                 }
-            }
-            if pinned-entries.length + entries.length == 0: Text {
-                vertical-stretch: 1;
-                text: root.snippet-mode
-                    ? (root.query == "" ? "Non hai ancora snippet" : "Nessuno snippet trovato")
-                    : (root.query == "" ? "La cronologia è vuota" : "Nessun elemento trovato");
-                color: #8c93a8;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-            }
-            // preview-content is empty only when no row is selected; stored text is never empty.
+
+                if pinned-entries.length + entries.length == 0: EmptyState {
+                    width: root.preview-content == "" ? root.width - 40px : root.width - 304px;
+                    title: root.snippet-mode
+                        ? (root.query == "" ? "Non hai ancora snippet" : "Nessuno snippet trovato")
+                        : (root.query == "" ? "La cronologia è vuota" : "Nessun elemento trovato");
+                    hint: root.query == ""
+                        ? (root.snippet-mode
+                            ? "Premi Ins o + Nuovo snippet per crearne uno."
+                            : "Copia un testo per ritrovarlo qui.")
+                        : "Prova con un'altra parola.";
+                }
+        }
+
+        // preview-content is empty only when no row is selected; stored text is never empty.
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            clip: true;
             Rectangle {
-                width: root.preview-content == "" ? 0px : 262px;
-                height: 100%;
-                clip: true;
-                Rectangle {
-                    x: root.preview-content == "" ? 262px : 0px;
-                    y: 112px;
-                    width: 250px;
-                    height: root.height - 156px;
-                    opacity: root.preview-content == "" ? 0 : 1;
-                    background: #1b2030f5;
-                    border-width: 1px;
-                    border-color: #8799dc55;
-                    border-radius: 12px;
-                    animate x, opacity { duration: 180ms; easing: ease-out; }
-                    Rectangle {
-                        x: 14px;
-                        y: 12px;
-                        width: parent.width - 28px;
-                        height: parent.height - 24px;
-                        Text {
-                            y: 0px;
-                            width: 100%;
-                            text: root.preview-title;
-                            color: #dce2ff;
-                            font-size: 12px;
-                            font-weight: 650;
-                            overflow: elide;
-                        }
-                        Rectangle {
-                            y: 25px;
-                            width: 100%;
-                            height: 1px;
-                            background: #8799dc35;
-                        }
-                        ScrollView {
-                            y: 36px;
-                            width: 100%;
-                            height: parent.height - 36px;
-                            Text {
-                                y: 0px;
-                                width: 100%;
-                                text: root.preview-content;
-                                color: #e2e5ef;
-                                font-size: 11px;
-                                wrap: word-wrap;
-                                horizontal-alignment: left;
-                                vertical-alignment: top;
-                            }
-                        }
+                x: root.preview-content == "" ? root.width : root.width - 264px;
+                y: (root.snippet-mode || root.search-open) ? 176px : 137px;
+                width: 250px;
+                height: root.height - 56px - ((root.snippet-mode || root.search-open) ? 176px : 137px);
+                opacity: root.preview-content == "" ? 0 : 1;
+                background: #1b2030f5;
+                border-width: 1px;
+                border-color: #8799dc55;
+                border-radius: 12px;
+                drop-shadow-color: #00000080;
+                drop-shadow-blur: 24px;
+                drop-shadow-offset-y: 10px;
+                animate x, opacity { duration: 180ms; easing: ease-out; }
+                Text {
+                    x: 14px;
+                    y: 14px;
+                    width: parent.width - 28px;
+                    text: root.preview-title;
+                    color: #dce2ff;
+                    font-size: 12px;
+                    font-weight: 650;
+                    overflow: elide;
+                }
+                ScrollView {
+                    x: 14px;
+                    y: 39px;
+                    width: parent.width - 28px;
+                    height: parent.height - 53px;
+                    Text {
+                        y: 0px;
+                        width: 100%;
+                        text: root.preview-content;
+                        color: #e2e5ef;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                        horizontal-alignment: left;
+                        vertical-alignment: top;
                     }
                 }
             }
         }
-        Text {
-            x: 12px;
-            y: root.height - 24px;
-            width: root.width - 24px;
-            height: 14px;
-            text: root.snippet-mode
-                ? (root.delete-confirmation
-                    ? "Invio conferma eliminazione    ·    Esc annulla"
-                    : "↑ ↓ naviga    ·    Invio incolla    ·    F2 modifica    ·    Ins nuovo    ·    Del elimina    ·    Tab Clipboard")
-                : "↑ ↓ naviga    ·    F2 fissa    ·    Invio ripristina    ·    Del elimina    ·    Spazio cerca    ·    Tab Snippet    ·    Esc ricerca/chiudi";
-            color: #858ca0;
-            font-size: 10px;
-            font-weight: 600;
+
+        WindowFooter {
+            x: 0px;
+            y: root.height - 32px;
+            width: 100%;
+            keys: root.snippet-mode
+                ? (root.delete-confirmation ? ["Invio", "Esc"] : ["↑ ↓", "Invio", "F2", "Ins", "Del", "Tab"])
+                : ["↑ ↓", "F2", "Invio", "Del", "Spazio", "Tab", "Esc"];
+            labels: root.snippet-mode
+                ? (root.delete-confirmation ? ["conferma eliminazione", "annulla"] : ["naviga", "incolla", "modifica", "nuovo", "elimina", "Clipboard"])
+                : ["naviga", "fissa", "ripristina", "elimina", "cerca", "Snippet", "ricerca/chiudi"];
         }
+
         snippet-editor-overlay := Rectangle {
             visible: root.snippet-editor-open;
             opacity: root.snippet-editor-open ? 1 : 0;
-            animate y, opacity { duration: 180ms; easing: ease-out; }
-            x: 12px;
-            y: root.snippet-editor-open ? 12px : 20px;
-            width: root.width - 24px;
-            height: root.height - 24px;
-            background: #141720;
-            border-width: 1px;
-            border-color: #ffffff20;
-            border-radius: 14px;
-            FocusScope {
-                width: 100%;
-                height: 100%;
-                key-pressed(event) => {
-                    if (event.text == Key.Escape) {
-                        root.action(6, -1, "", "", "");
-                        accept
-                    } else {
-                        reject
+            animate opacity { duration: 160ms; easing: ease-out; }
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #05070bcc;
+
+            Rectangle {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: min(520px, root.width - 28px);
+                height: min(480px, root.height - 56px);
+                background: #141720;
+                border-width: 1px;
+                border-color: #ffffff20;
+                border-radius: 16px;
+                drop-shadow-color: #000000b0;
+                drop-shadow-blur: 30px;
+                drop-shadow-offset-y: 12px;
+                FocusScope {
+                    width: 100%;
+                    height: 100%;
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) {
+                            root.action(6, -1, "", "", "");
+                            accept
+                        } else {
+                            reject
+                        }
+                    }
+                    VerticalLayout {
+                        padding: 22px;
+                        spacing: 10px;
+                        Text {
+                            text: root.snippet-title == "" ? "Nuovo snippet" : "Modifica snippet";
+                            color: #f0f2f8;
+                            font-size: 17px;
+                            font-weight: 650;
+                        }
+                        Text {
+                            text: "Aggiungi un testo e, se vuoi, uno o più hashtag.";
+                            color: #8c93a8;
+                            font-size: 12px;
+                        }
+                        if root.snippet-editor-error != "": Text {
+                            text: root.snippet-editor-error;
+                            color: #fda4af;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                        Text { text: "Nome"; color: #8c93a8; font-size: 11px; }
+                        Rectangle {
+                            height: 36px;
+                            background: rgb(11, 14, 21);
+                            border-width: 1px;
+                            border-color: snippet-title-input.has-focus ? #8296ff88 : #292e3d;
+                            border-radius: 8px;
+                            snippet-title-input := TextInput {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: 100%;
+                                text <=> root.snippet-title;
+                                color: #f0f2f8;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Text { text: "Testo da incollare"; color: #8c93a8; font-size: 11px; }
+                        Rectangle {
+                            vertical-stretch: 1;
+                            background: rgb(11, 14, 21);
+                            border-width: 1px;
+                            border-color: snippet-content-input.has-focus ? #8296ff88 : #292e3d;
+                            border-radius: 8px;
+                            snippet-content-scroll := ScrollView {
+                                x: 10px;
+                                y: 8px;
+                                width: parent.width - 20px;
+                                height: parent.height - 16px;
+                                content-width: self.visible-width;
+                                content-height: max(self.visible-height, snippet-content-input.preferred-height);
+                                snippet-content-input := TextInput {
+                                    single-line: false;
+                                    wrap: word-wrap;
+                                    page-height: snippet-content-scroll.visible-height;
+                                    text <=> root.snippet-content;
+                                    color: #f0f2f8;
+                                    font-size: 12px;
+                                    selection-background-color: #3d3d5c;
+                                    selection-foreground-color: #ffffff;
+                                }
+                            }
+                        }
+                        Text { text: "Tag separati da virgola (es. #lavoro, #email)"; color: #8c93a8; font-size: 11px; }
+                        Rectangle {
+                            height: 36px;
+                            background: rgb(11, 14, 21);
+                            border-width: 1px;
+                            border-color: snippet-tags-input.has-focus ? #8296ff88 : #292e3d;
+                            border-radius: 8px;
+                            snippet-tags-input := TextInput {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: 100%;
+                                text <=> root.snippet-tags;
+                                color: #f0f2f8;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 8px;
+                            ManagerButton {
+                                width: 84px;
+                                label: "Annulla";
+                                quiet: true;
+                                clicked => { root.action(6, -1, "", "", ""); }
+                            }
+                            ManagerButton {
+                                width: 136px;
+                                label: root.snippet-editor-new ? "Aggiungi snippet" : "Salva modifiche";
+                                primary: true;
+                                clicked => { root.action(5, -1, root.snippet-title, root.snippet-content, root.snippet-tags); }
+                            }
+                        }
                     }
                 }
+            }
+        }
+
+        if root.delete-confirmation: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #05070bcc;
+            Rectangle {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: min(520px, root.width - 28px);
+                height: 196px;
+                background: #141720;
+                border-width: 1px;
+                border-color: #ffffff20;
+                border-radius: 16px;
+                drop-shadow-color: #000000b0;
+                drop-shadow-blur: 30px;
+                drop-shadow-offset-y: 12px;
                 VerticalLayout {
-                    padding: 18px;
-                    spacing: 9px;
+                    padding: 22px;
+                    spacing: 10px;
                     Text {
-                        text: root.snippet-title == "" ? "Nuovo snippet" : "Modifica snippet";
+                        text: "Eliminare lo snippet?";
                         color: #f0f2f8;
                         font-size: 17px;
                         font-weight: 650;
                     }
-                    if root.snippet-editor-error != "": Text {
-                        text: root.snippet-editor-error;
-                        color: #fda4af;
-                        font-size: 11px;
+                    Text {
+                        text: "Vuoi eliminare \"" + root.delete-title + "\"? Questa azione non può essere annullata.";
+                        color: #8c93a8;
+                        font-size: 12px;
+                        wrap: word-wrap;
                     }
-                    Text { text: "Nome"; color: #8c93a8; font-size: 11px; }
-                    Rectangle {
-                        height: 32px;
-                        background: #10131b;
-                        border-width: 1px;
-                        border-color: #505064;
-                        snippet-title-input := TextInput {
-                            x: 8px;
-                            width: parent.width - 16px;
-                            height: 100%;
-                            text <=> root.snippet-title;
-                            color: #f0f2f8;
-                            vertical-alignment: center;
-                        }
-                    }
-                    Text { text: "Testo da incollare"; color: #8c93a8; font-size: 11px; }
-                    Rectangle {
-                        vertical-stretch: 1;
-                        background: #10131b;
-                        border-width: 1px;
-                        border-color: #505064;
-                        snippet-content-input := TextEdit {
-                            x: 8px;
-                            y: 6px;
-                            width: parent.width - 16px;
-                            height: parent.height - 12px;
-                            text <=> root.snippet-content;
-                        }
-                    }
-                    Text { text: "Tag separati da virgola (es. #lavoro, #email)"; color: #8c93a8; font-size: 11px; }
-                    Rectangle {
-                        height: 32px;
-                        background: #10131b;
-                        border-width: 1px;
-                        border-color: #505064;
-                        snippet-tags-input := TextInput {
-                            x: 8px;
-                            width: parent.width - 16px;
-                            height: 100%;
-                            text <=> root.snippet-tags;
-                            color: #f0f2f8;
-                            vertical-alignment: center;
-                        }
-                    }
+                    Rectangle { vertical-stretch: 1; }
                     HorizontalLayout {
                         alignment: end;
                         spacing: 8px;
                         ManagerButton {
-                            width: 76px;
+                            width: 84px;
                             label: "Annulla";
-                            clicked => { root.action(6, -1, "", "", ""); }
+                            quiet: true;
+                            clicked => { root.action(8, -1, "", "", ""); }
                         }
                         ManagerButton {
-                            width: 126px;
-                            label: root.snippet-editor-new ? "Aggiungi snippet" : "Salva modifiche";
-                            primary: true;
-                            clicked => { root.action(5, -1, root.snippet-title, root.snippet-content, root.snippet-tags); }
+                            width: 96px;
+                            label: "Elimina";
+                            danger: true;
+                            clicked => { root.action(7, -1, "", "", ""); }
                         }
-                    }
-                }
-            }
-        }
-        if root.delete-confirmation: Rectangle {
-            opacity: 1;
-            x: root.width / 2 - 180px;
-            y: root.height / 2 - 65px;
-            width: 360px;
-            height: 130px;
-            background: #1b1f2b;
-            border-width: 1px;
-            border-color: #ffffff20;
-            border-radius: 14px;
-            VerticalLayout {
-                padding: 16px;
-                spacing: 10px;
-                Text { text: "Eliminare \"" + root.delete-title + "\"?"; color: #f0f2f8; font-size: 14px; }
-                Text { text: "Invio conferma · Esc annulla"; color: #8c93a8; font-size: 11px; }
-                HorizontalLayout {
-                    alignment: end;
-                    ManagerButton {
-                        width: 78px;
-                        label: "Annulla";
-                        clicked => { root.action(8, -1, "", "", ""); }
-                    }
-                    ManagerButton {
-                        width: 78px;
-                        label: "Elimina";
-                        danger: true;
-                        clicked => { root.action(7, -1, "", "", ""); }
                     }
                 }
             }
@@ -1544,6 +1688,7 @@ fn snippet_tag_model(tags: &[crate::snippets::Tag]) -> ModelRc<SnippetTagView> {
                 )
                 .into(),
                 tint: tag_background(&tag.normalized),
+                border: tag_border(&tag.normalized),
                 foreground: tag_color(&tag.normalized),
             })
             .collect::<Vec<_>>(),
@@ -1569,6 +1714,17 @@ fn tag_background(tag: &str) -> slint::Color {
         3 => slint::Color::from_argb_u8(26, 244, 63, 94),
         4 => slint::Color::from_argb_u8(26, 245, 158, 11),
         _ => slint::Color::from_argb_u8(26, 249, 115, 22),
+    }
+}
+
+fn tag_border(tag: &str) -> slint::Color {
+    match tag_color_index(tag) {
+        0 => slint::Color::from_argb_u8(51, 139, 92, 246),
+        1 => slint::Color::from_argb_u8(51, 14, 165, 233),
+        2 => slint::Color::from_argb_u8(51, 34, 197, 94),
+        3 => slint::Color::from_argb_u8(51, 244, 63, 94),
+        4 => slint::Color::from_argb_u8(51, 245, 158, 11),
+        _ => slint::Color::from_argb_u8(51, 249, 115, 22),
     }
 }
 
@@ -2001,7 +2157,7 @@ pub(crate) fn debug_snapshot_catalog_editor() -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{selected_grid_row, split_keycaps, tag_color};
+    use super::{selected_grid_row, split_keycaps, tag_border, tag_color};
 
     #[test]
     fn horizontal_selection_changes_do_not_scroll_to_another_grid_row() {
@@ -2027,5 +2183,7 @@ mod tests {
     fn snippet_tag_colors_are_stable_and_distinguish_common_tags() {
         assert_eq!(tag_color("work"), tag_color("work"));
         assert_ne!(tag_color("work"), tag_color("email"));
+        assert_eq!(tag_border("work"), tag_border("work"));
+        assert_ne!(tag_border("work"), tag_border("email"));
     }
 }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Unify the clipboard and snippet manager with the shortcut overlay and UI
+  prototype: shared window header, search field, section labels, list cards,
+  fixed keyboard footer, compact snippet actions, centered modal editor and
+  delete dialogs with a dimmed backdrop, and tag borders.
 - Add a debug-build-only headless driver (`--debug`) with a loopback JSON
   endpoint to simulate keyboard input, foreground windows, clipboard and
   deliveries for every feature, an isolated `--data-dir` database, and an
