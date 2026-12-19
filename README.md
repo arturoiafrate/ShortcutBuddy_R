@@ -45,11 +45,14 @@ as the same Windows user can still decrypt the data while the app is running.
 Timestamps, pin state, content kind, entry count and byte sizes remain in
 plaintext. For responsiveness, ShortcutBuddy keeps the decrypted clipboard and
 snippet list in memory while the app runs and updates it in place after
-changes; no clipboard or snippet text is written to logs. Do not delete
-`history.key`: losing it or the Windows user profile
-makes the encrypted data unrecoverable, and startup stops with an error instead
-of overwriting the database. Copies or backups made before the upgrade may
-still contain plaintext.
+changes; no clipboard or snippet text is written to logs. Database writes run
+on a background writer thread, and SQLite uses WAL mode with
+`synchronous=NORMAL`: a sudden power loss may lose the most recent changes,
+while the database stays consistent, and pending writes are flushed on normal
+exit. Do not delete `history.key`: losing it or the Windows user profile makes
+the encrypted data unrecoverable, and startup stops with an error instead of
+overwriting the database. Copies or backups made before the upgrade may still
+contain plaintext.
 
 Open history from the tray or with **Ctrl+Shift+V**. This global shortcut is
 reserved by ShortcutBuddy instead of being passed through as “paste as plain
@@ -187,6 +190,10 @@ state and the Slint view models (`runtime`, `overlay`, `history`,
 | `wait` | `ms` | lets real timers (300 ms preview, 10 ms delivery) run |
 | `target-reset` | — | clears the `--real-io` target log |
 | `quit` | — | exits the app cleanly |
+
+Each `/command` waits for queued database writes and applies their results
+before responding, so state and snapshots stay deterministic despite the
+background writer thread.
 
 In simulated mode the shortcuts and pastes that would be sent to the
 destination are recorded in `debug.delivered` instead of reaching the desktop;

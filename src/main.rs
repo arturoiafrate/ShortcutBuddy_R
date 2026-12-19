@@ -17,6 +17,8 @@ mod snippets;
 mod storage;
 #[cfg(windows)]
 mod ui;
+#[cfg(any(windows, test))]
+mod writer;
 
 #[cfg(windows)]
 fn main() {

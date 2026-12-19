@@ -38,13 +38,19 @@ impl std::error::Error for CryptoError {}
 
 pub(crate) struct Cipher {
     cipher: Aes256Gcm,
+    key: [u8; KEY_BYTES],
 }
 
 impl Cipher {
     pub(crate) fn from_key(key: &[u8; KEY_BYTES]) -> Self {
         Self {
             cipher: Aes256Gcm::new_from_slice(key).expect("AES-256 key has a fixed valid length"),
+            key: *key,
         }
+    }
+
+    pub(crate) fn duplicate(&self) -> Self {
+        Self::from_key(&self.key)
     }
 
     pub(crate) fn generate_key() -> Result<[u8; KEY_BYTES], CryptoError> {

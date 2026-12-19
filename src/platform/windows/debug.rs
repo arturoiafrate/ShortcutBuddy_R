@@ -391,7 +391,7 @@ fn ok_with(result: Value) -> Value {
 }
 
 fn run_command(request: Value) -> Value {
-    match request["cmd"].as_str().unwrap_or("") {
+    let response = match request["cmd"].as_str().unwrap_or("") {
         "state" => ok_with(snapshot()),
         "key" => command_key(&request),
         "type" => command_type(&request),
@@ -409,7 +409,9 @@ fn run_command(request: Value) -> Value {
             ok_with(Value::Null)
         }
         other => json!({"ok": false, "error": format!("unknown cmd: {other}")}),
-    }
+    };
+    flush_writer_for_debug();
+    response
 }
 
 struct KeySpec {

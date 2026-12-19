@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Offload clipboard captures, pin toggles, history and snippet deletions,
+  snippet saves and catalog usage counters to a single FIFO database writer
+  thread with a bounded queue. Clipboard captures are dropped only when the
+  queue is full; pins and deletions update the in-memory snapshot immediately
+  and reload it if the write fails; snippet saves keep the editor open until
+  the writer acknowledges them; pending writes are drained on normal exit.
+  Enable SQLite WAL with `synchronous=NORMAL` and make the debug driver flush
+  the writer before returning each command.
 - Render only a window of 40 snippet or recent clipboard rows around the
   selection and at most 12 pinned rows, shifting in pages only when the
   selection leaves the current window. The section header shows the total

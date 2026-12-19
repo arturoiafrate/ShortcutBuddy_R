@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -90,6 +90,7 @@ pub(crate) struct CatalogShortcut {
 impl History {
     pub(crate) fn open(path: impl AsRef<Path>, cipher: Cipher) -> rusqlite::Result<Self> {
         let connection = Connection::open(path)?;
+        connection.busy_timeout(Duration::from_millis(2_000))?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         let now = unix_time_seconds()?;
         let schema_version: i64 =
@@ -207,6 +208,17 @@ impl History {
         seed_default_catalog(&connection)?;
         Self::prune_expired_at(&connection, now)?;
         Self::merge_duplicate_history(&connection, &cipher)?;
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
+        let _: String = connection.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+        Ok(Self { connection, cipher })
+    }
+
+    pub(crate) fn open_writer(path: impl AsRef<Path>, cipher: Cipher) -> rusqlite::Result<Self> {
+        let connection = Connection::open(path)?;
+        connection.busy_timeout(Duration::from_millis(2_000))?;
+        connection.pragma_update(None, "foreign_keys", "ON")?;
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
+        let _: String = connection.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
         Ok(Self { connection, cipher })
     }
 
@@ -1337,6 +1349,8 @@ mod tests {
     impl Drop for TempDb {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(self.0.with_extension("sqlite-wal"));
+            let _ = std::fs::remove_file(self.0.with_extension("sqlite-shm"));
         }
     }
 
@@ -2594,6 +2608,27 @@ mod tests {
                 .collect::<Vec<_>>(),
             [saved_id]
         );
+    }
+
+    #[test]
+    fn writer_and_reader_share_wal_with_normal_synchronous() {
+        let db = TempDb::new();
+        let reader = open(&db.0);
+        let writer = History::open_writer(&db.0, test_cipher()).unwrap();
+        for history in [&reader, &writer] {
+            let mode: String = history
+                .connection
+                .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(mode.to_lowercase(), "wal");
+            let synchronous: i64 = history
+                .connection
+                .query_row("PRAGMA synchronous", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(synchronous, 1);
+        }
+        assert!(writer.toggle_pin(1).unwrap().is_none());
+        assert!(reader.entries().unwrap().is_empty());
     }
 
     #[test]

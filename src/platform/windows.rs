@@ -8,7 +8,10 @@ use crate::{
     crypto::{Cipher, KEY_BYTES},
     history_cache::HistoryCache,
     quick_actions, snippets,
-    storage::{CatalogProfile, CatalogShortcut, History, Snippet, encrypted_schema_version},
+    storage::{
+        CatalogProfile, CatalogShortcut, History, SavedCapture, Snippet, encrypted_schema_version,
+    },
+    writer::Writer,
 };
 use std::{
     cell::RefCell,
@@ -98,6 +101,7 @@ struct Runtime {
     pending_catalog_delivery: Option<CatalogDelivery>,
     monitor: MonitorState,
     history: History,
+    writer: Option<Writer>,
     capture_enabled: bool,
     capture_paused: bool,
     capture_toggle: HotkeyState,
@@ -121,6 +125,7 @@ struct Runtime {
     snippet_matches: Vec<usize>,
     snippet_editor_visible: bool,
     snippet_editor_mode: SnippetEditorMode,
+    snippet_saving: bool,
     delete_confirmation: bool,
     pending_snippet_delete: Option<i64>,
     delete_title: String,
@@ -257,6 +262,68 @@ struct HotkeyState {
 
 static RUNTIME: OnceLock<Mutex<Runtime>> = OnceLock::new();
 
+type UiCompletion = Box<dyn FnOnce() + Send + 'static>;
+
+static WRITER_COMPLETIONS: OnceLock<Mutex<Vec<UiCompletion>>> = OnceLock::new();
+
+fn writer_completions() -> &'static Mutex<Vec<UiCompletion>> {
+    WRITER_COMPLETIONS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn queue_writer_completion(completion: impl FnOnce() + Send + 'static) {
+    writer_completions()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push(Box::new(completion));
+}
+
+fn schedule_writer_drain() {
+    WRITER_TIMER.with(|timer| {
+        timer.borrow_mut().start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(10),
+            drain_writer_completions,
+        );
+    });
+}
+
+fn drain_writer_completions() {
+    loop {
+        let completions = std::mem::take(
+            &mut *writer_completions()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
+        if completions.is_empty() {
+            break;
+        }
+        for completion in completions {
+            completion();
+        }
+    }
+    let pending = with_runtime(|runtime| {
+        runtime
+            .writer
+            .as_ref()
+            .is_some_and(|writer| writer.pending() > 0)
+    });
+    let queue_empty = writer_completions()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_empty();
+    if !pending && queue_empty {
+        WRITER_TIMER.with(|timer| timer.borrow().stop());
+    }
+}
+
+#[cfg(debug_assertions)]
+fn flush_writer_for_debug() {
+    let flushed = with_runtime(|runtime| runtime.writer.as_ref().is_none_or(Writer::flush));
+    if flushed {
+        drain_writer_completions();
+    }
+}
+
 struct Hooks {
     keyboard: HHOOK,
     foreground: HWINEVENTHOOK,
@@ -274,6 +341,7 @@ thread_local! {
     static DELIVERY_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HISTORY_PASTE_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HISTORY_FOCUS_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
+    static WRITER_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
     static BOOT_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -316,8 +384,13 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(debug_assertions))]
     let database_path = history_database_path()?;
     let cipher = load_or_create_cipher(&database_path)?;
-    let history = History::open(database_path, cipher)
+    let writer_cipher = cipher.duplicate();
+    let history = History::open(&database_path, cipher)
         .map_err(|_| "could not open ShortcutBuddy clipboard history database")?;
+    let writer_history = History::open_writer(&database_path, writer_cipher)
+        .map_err(|_| "could not open ShortcutBuddy database writer")?;
+    let writer = Writer::spawn(writer_history, 64)
+        .map_err(|_| "could not start ShortcutBuddy database writer")?;
     let capture_enabled = history
         .capture_enabled()
         .map_err(|_| "could not read ShortcutBuddy clipboard capture setting")?;
@@ -349,6 +422,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             pending_catalog_delivery: None,
             monitor: MonitorState::default(),
             history,
+            writer: Some(writer),
             capture_enabled,
             capture_paused: false,
             capture_toggle: HotkeyState::default(),
@@ -372,6 +446,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             snippet_matches: Vec::new(),
             snippet_editor_visible: false,
             snippet_editor_mode: SnippetEditorMode::Closed,
+            snippet_saving: false,
             delete_confirmation: false,
             pending_snippet_delete: None,
             delete_title: String::new(),
@@ -442,6 +517,14 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     BOOT_TIMER.with(|timer| timer.borrow().stop());
     DELIVERY_TIMER.with(|timer| timer.borrow().stop());
     HISTORY_PASTE_TIMER.with(|timer| timer.borrow().stop());
+    WRITER_TIMER.with(|timer| timer.borrow().stop());
+    writer_completions()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+    if let Some(writer) = with_runtime(|runtime| runtime.writer.take()) {
+        drop(writer);
+    }
     unhook();
     remove_tray();
     eprintln!("ShortcutBuddy input monitor stopped.");
@@ -889,27 +972,38 @@ fn capture_clipboard_text(text: String) {
     if !clipboard::should_capture(true, false, &text) {
         return;
     }
-    let history_open = history_is_open();
-    let (saved, history_visible) = with_runtime(|runtime| {
+    let queued = with_runtime(|runtime| {
         if !runtime.capture_enabled || runtime.capture_paused {
-            return (Ok(false), false);
+            return None;
         }
-        let saved = match runtime.history.capture_text(&text) {
-            Ok(Some(capture)) => {
+        let writer = runtime.writer.as_ref()?;
+        Some(writer.try_enqueue(move |history| {
+            let result = history.capture_text(&text).map_err(|_| ());
+            queue_writer_completion(move || finish_capture(result));
+        }))
+    });
+    match queued {
+        Some(true) => schedule_writer_drain(),
+        Some(false) => eprintln!("[clipboard] writer queue full; capture dropped"),
+        None => {}
+    }
+}
+
+fn finish_capture(result: Result<Option<SavedCapture>, ()>) {
+    match result {
+        Ok(Some(capture)) => {
+            let visible = with_runtime(|runtime| {
                 if runtime.cache_loaded {
                     runtime.cache.apply_capture(capture);
                 }
-                Ok(true)
+                runtime.history_visible
+            });
+            if visible || history_is_open() {
+                update_history_view();
             }
-            Ok(None) => Ok(false),
-            Err(_) => Err(()),
-        };
-        (saved, runtime.history_visible)
-    });
-    match saved {
-        Ok(true) if history_open || history_visible => update_history_view(),
-        Err(_) => eprintln!("[clipboard] could not save clipboard text"),
-        _ => {}
+        }
+        Ok(None) => {}
+        Err(()) => eprintln!("[clipboard] could not save clipboard text"),
     }
 }
 
@@ -3229,6 +3323,67 @@ fn refresh_history_filters(runtime: &mut Runtime) {
     runtime.snippet_matches = runtime.cache.filter_snippets(&runtime.snippet_query);
 }
 
+fn reload_history_cache(runtime: &mut Runtime) -> rusqlite::Result<()> {
+    let selected_entry_id = if runtime.history_visible && !runtime.snippet_mode {
+        selected_entry_in(runtime).map(|entry| entry.id)
+    } else {
+        None
+    };
+    let selected_snippet_id = if runtime.history_visible && runtime.snippet_mode {
+        selected_snippet_in(runtime).map(|snippet| snippet.id)
+    } else {
+        None
+    };
+    let entries = runtime.history.entries()?;
+    let snippets = runtime.history.snippets()?;
+    runtime.cache = HistoryCache::new(entries, snippets);
+    runtime.cache_loaded = true;
+    refresh_history_filters(runtime);
+    runtime.history_selected = runtime
+        .history_selected
+        .min(runtime.history_matches.len().saturating_sub(1));
+    runtime.snippet_selected = runtime
+        .snippet_selected
+        .min(runtime.snippet_matches.len().saturating_sub(1));
+    if let Some(id) = selected_entry_id {
+        runtime.history_selected =
+            runtime
+                .cache
+                .position_of_entry(&runtime.history_matches, id, runtime.history_selected);
+    }
+    if let Some(id) = selected_snippet_id {
+        runtime.snippet_selected = runtime.cache.position_of_snippet(
+            &runtime.snippet_matches,
+            id,
+            runtime.snippet_selected,
+        );
+        runtime.snippet_selected = runtime
+            .snippet_selected
+            .min(runtime.snippet_matches.len().saturating_sub(1));
+    }
+    Ok(())
+}
+
+fn complete_write_failure(message: &'static str) {
+    let reloaded = with_runtime(|runtime| {
+        if !runtime.cache_loaded {
+            return true;
+        }
+        reload_history_cache(runtime).is_ok()
+    });
+    if !reloaded {
+        eprintln!("[clipboard] could not reload manager snapshot");
+    }
+    let visible = with_runtime(|runtime| {
+        runtime.quick_status = message.to_owned();
+        runtime.quick_status_error = true;
+        runtime.history_visible
+    });
+    if visible {
+        update_history_view();
+    }
+}
+
 fn selected_snippet_in(runtime: &Runtime) -> Option<&Snippet> {
     runtime
         .snippet_matches
@@ -3654,13 +3809,9 @@ fn save_snippet(title: &str, content: &str, tags: &str) {
     let Some(save_target) = snippet_save_target(editor_mode) else {
         return;
     };
-    eprintln!(
-        "[snippets] saving {}",
-        match save_target {
-            SnippetSaveTarget::Create => "new item",
-            SnippetSaveTarget::Update(_) => "edit",
-        }
-    );
+    if with_runtime(|runtime| runtime.snippet_saving) {
+        return;
+    }
     let Some(draft) = snippets::draft(title, content, tags) else {
         ui::set_snippet_editor(
             true,
@@ -3672,11 +3823,53 @@ fn save_snippet(title: &str, content: &str, tags: &str) {
         );
         return;
     };
-    let saved = with_runtime(|runtime| match save_target {
-        SnippetSaveTarget::Create => runtime.history.create_snippet(&draft).map(Some),
-        SnippetSaveTarget::Update(id) => runtime.history.update_snippet(id, &draft),
+    let tags_input = tags.to_owned();
+    let queued = with_runtime(|runtime| {
+        let Some(writer) = runtime.writer.as_ref() else {
+            return false;
+        };
+        runtime.snippet_saving = true;
+        let queued = writer.enqueue(move |history| {
+            let result = match save_target {
+                SnippetSaveTarget::Create => history.create_snippet(&draft).map(Some),
+                SnippetSaveTarget::Update(id) => history.update_snippet(id, &draft),
+            }
+            .map_err(|_| ());
+            let title = draft.title;
+            let content = draft.content;
+            queue_writer_completion(move || {
+                finish_snippet_save(result, editor_mode, title, content, tags_input);
+            });
+        });
+        if !queued {
+            runtime.snippet_saving = false;
+        }
+        queued
     });
-    match saved {
+    if queued {
+        schedule_writer_drain();
+    } else {
+        eprintln!("[snippets] could not enqueue snippet save");
+        ui::set_snippet_editor(
+            true,
+            editor_mode == SnippetEditorMode::New,
+            title,
+            content,
+            tags,
+            "Impossibile salvare lo snippet.",
+        );
+    }
+}
+
+fn finish_snippet_save(
+    result: Result<Option<Snippet>, ()>,
+    editor_mode: SnippetEditorMode,
+    title: String,
+    content: String,
+    tags: String,
+) {
+    with_runtime(|runtime| runtime.snippet_saving = false);
+    match result {
         Ok(Some(snippet)) => {
             let saved_id = snippet.id;
             with_runtime(|runtime| {
@@ -3701,20 +3894,20 @@ fn save_snippet(title: &str, content: &str, tags: &str) {
             ui::set_snippet_editor(
                 true,
                 editor_mode == SnippetEditorMode::New,
-                title,
-                content,
-                tags,
+                &title,
+                &content,
+                &tags,
                 "Snippet non trovato.",
             );
         }
-        Err(_) => {
+        Err(()) => {
             eprintln!("[snippets] could not save snippet");
             ui::set_snippet_editor(
                 true,
                 editor_mode == SnippetEditorMode::New,
-                title,
-                content,
-                tags,
+                &title,
+                &content,
+                &tags,
                 "Impossibile salvare lo snippet.",
             );
         }
@@ -3785,25 +3978,37 @@ fn confirm_snippet_delete() {
     let Some(id) = id else {
         return;
     };
-    let result = with_runtime(|runtime| {
-        let result = runtime.history.delete_snippet(id);
-        if result.is_ok() {
-            runtime.cache.remove_snippet(id);
-            refresh_history_filters(runtime);
-            reset_quick_state(runtime);
-            runtime.snippet_selected = runtime
-                .snippet_selected
-                .min(runtime.snippet_matches.len().saturating_sub(1));
-            runtime.delete_confirmation = false;
-            runtime.pending_snippet_delete = None;
-            runtime.delete_title.clear();
+    let queued = with_runtime(|runtime| {
+        if runtime.writer.is_none() {
+            return false;
         }
-        result
+        runtime.cache.remove_snippet(id);
+        refresh_history_filters(runtime);
+        reset_quick_state(runtime);
+        runtime.snippet_selected = runtime
+            .snippet_selected
+            .min(runtime.snippet_matches.len().saturating_sub(1));
+        runtime.delete_confirmation = false;
+        runtime.pending_snippet_delete = None;
+        runtime.delete_title.clear();
+        runtime.writer.as_ref().is_some_and(|writer| {
+            writer.enqueue(move |history| {
+                if history.delete_snippet(id).is_err() {
+                    queue_writer_completion(|| {
+                        eprintln!("[snippets] could not delete snippet");
+                        complete_write_failure("Impossibile eliminare lo snippet.");
+                    });
+                }
+            })
+        })
     });
-    if result.is_err() {
-        eprintln!("[snippets] could not delete snippet");
+    if queued {
+        schedule_writer_drain();
+        update_history_view();
+    } else {
+        eprintln!("[snippets] could not enqueue snippet delete");
+        complete_write_failure("Impossibile eliminare lo snippet.");
     }
-    update_history_view();
 }
 
 fn close_history() {
@@ -4523,50 +4728,106 @@ fn navigate_history_selection(down: bool) {
     update_history_selection();
 }
 
+fn finish_toggle_pin(id: i64, result: Result<crate::storage::TogglePinOutcome, ()>) {
+    match result {
+        Ok(outcome) => {
+            let changed = with_runtime(|runtime| {
+                if !runtime.cache_loaded {
+                    return false;
+                }
+                let mut removed = false;
+                for removed_id in outcome.removed_ids {
+                    removed |= runtime.cache.remove_entry(removed_id);
+                }
+                if outcome.pinned.is_none() {
+                    removed |= runtime.cache.remove_entry(id);
+                }
+                if removed {
+                    refresh_history_filters(runtime);
+                    runtime.history_selected = runtime.cache.position_of_entry(
+                        &runtime.history_matches,
+                        id,
+                        runtime.history_selected,
+                    );
+                }
+                removed && runtime.history_visible
+            });
+            if changed {
+                update_history_view();
+            }
+        }
+        Err(()) => {
+            eprintln!("[clipboard] could not toggle history pin");
+            complete_write_failure("Impossibile aggiornare il fissaggio.");
+        }
+    }
+}
+
 fn toggle_history_pin() {
     clear_quick_state();
-    let result = with_runtime(|runtime| {
-        let Some(id) = selected_entry_in(runtime).map(|entry| entry.id) else {
-            return Ok(());
+    let queued = with_runtime(|runtime| {
+        let Some(entry) = selected_entry_in(runtime) else {
+            return true;
         };
-        let outcome = runtime.history.toggle_pin_tracked(id)?;
-        for removed in outcome.removed_ids {
-            runtime.cache.remove_entry(removed);
+        let id = entry.id;
+        let pinned = !entry.pinned;
+        if runtime.writer.is_none() {
+            return false;
         }
-        if let Some(pinned) = outcome.pinned {
-            runtime.cache.set_pinned(id, pinned);
-        }
+        runtime.cache.set_pinned(id, pinned);
         refresh_history_filters(runtime);
         runtime.history_selected =
             runtime
                 .cache
                 .position_of_entry(&runtime.history_matches, id, runtime.history_selected);
-        Ok::<_, rusqlite::Error>(())
+        runtime.writer.as_ref().is_some_and(|writer| {
+            writer.enqueue(move |history| {
+                let result = history.toggle_pin_tracked(id).map_err(|_| ());
+                queue_writer_completion(move || finish_toggle_pin(id, result));
+            })
+        })
     });
-    match result {
-        Ok(()) => update_history_view(),
-        Err(_) => eprintln!("[clipboard] could not toggle history pin"),
+    if queued {
+        schedule_writer_drain();
+        update_history_view();
+    } else {
+        eprintln!("[clipboard] could not enqueue history pin");
+        complete_write_failure("Impossibile aggiornare il fissaggio.");
     }
 }
 
 fn delete_history_selection() {
     clear_quick_state();
-    let result = with_runtime(|runtime| {
+    let queued = with_runtime(|runtime| {
         let Some(id) = selected_entry_in(runtime).map(|entry| entry.id) else {
-            return Ok(());
+            return true;
         };
-        runtime.history.remove(id)?;
+        if runtime.writer.is_none() {
+            return false;
+        }
         runtime.cache.remove_entry(id);
         refresh_history_filters(runtime);
         runtime.history_selected = runtime
             .history_selected
             .min(runtime.history_matches.len().saturating_sub(1));
-        Ok::<_, rusqlite::Error>(())
+        runtime.writer.as_ref().is_some_and(|writer| {
+            writer.enqueue(move |history| {
+                if history.remove(id).is_err() {
+                    queue_writer_completion(|| {
+                        eprintln!("[clipboard] could not remove history entry");
+                        complete_write_failure("Impossibile rimuovere l'elemento.");
+                    });
+                }
+            })
+        })
     });
-    if result.is_err() {
-        eprintln!("[clipboard] could not remove history entry");
+    if queued {
+        schedule_writer_drain();
+        update_history_view();
+    } else {
+        eprintln!("[clipboard] could not enqueue history delete");
+        complete_write_failure("Impossibile rimuovere l'elemento.");
     }
-    update_history_view();
 }
 
 fn restore_history_selection() {
@@ -5619,11 +5880,18 @@ fn attempt_catalog_delivery() {
     match app_send_events(&events) {
         Ok(()) => {
             record_delivery(Some(destination), &events, &label);
-            with_runtime(|runtime| {
-                if let Err(error) = runtime.history.record_catalog_usage(app_id, shortcut_id) {
-                    eprintln!("[catalog] could not record shortcut use: {error}");
-                }
+            let queued = with_runtime(|runtime| {
+                runtime.writer.as_ref().is_some_and(|writer| {
+                    writer.enqueue(move |history| {
+                        if let Err(error) = history.record_catalog_usage(app_id, shortcut_id) {
+                            eprintln!("[catalog] could not record shortcut use: {error}");
+                        }
+                    })
+                })
             });
+            if !queued {
+                eprintln!("[catalog] could not enqueue shortcut use");
+            }
             eprintln!(
                 "[delivery] sent {label:?} to foreground HWND={:#x}",
                 destination.0
