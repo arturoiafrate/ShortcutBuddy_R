@@ -620,17 +620,63 @@ slint::slint! {
             width: 100%;
             height: 100%;
             key-pressed(event) => {
-                if (!root.snippet-editor-open && event.text == Key.Escape) {
-                    root.action(9, -1, "", "", "");
-                    accept
-                } else if (!root.snippet-editor-open && event.text == Key.UpArrow) {
+                if (root.snippet-editor-open) {
+                    reject
+                } else if (event.text == Key.UpArrow) {
                     root.action(10, -1, "", "", "");
                     accept
-                } else if (!root.snippet-editor-open && event.text == Key.DownArrow) {
+                } else if (event.text == Key.DownArrow) {
                     root.action(11, -1, "", "", "");
                     accept
+                } else if (event.text == Key.Tab) {
+                    if (!event.repeat) {
+                        root.action(root.snippet-mode ? 0 : 1, -1, "", "", "");
+                    }
+                    accept
+                } else if (event.text == Key.Return) {
+                    if (!event.repeat) {
+                        root.action(12, -1, "", "", "");
+                    }
+                    accept
+                } else if (event.text == Key.Escape) {
+                    if (!event.repeat) {
+                        if (root.delete-confirmation) {
+                            root.action(8, -1, "", "", "");
+                        } else if (root.search-open) {
+                            root.action(19, -1, "", "", "");
+                        } else {
+                            root.action(9, -1, "", "", "");
+                        }
+                    }
+                    accept
+                } else if (event.text == Key.F2) {
+                    if (!event.repeat) {
+                        root.action(13, -1, "", "", "");
+                    }
+                    accept
+                } else if (event.text == Key.Insert) {
+                    if (!event.repeat && root.snippet-mode) {
+                        root.action(2, -1, "", "", "");
+                    }
+                    accept
+                } else if (event.text == Key.Delete) {
+                    if (!event.repeat) {
+                        root.action(14, -1, "", "", "");
+                    }
+                    accept
+                } else if (event.text == Key.Backspace) {
+                    root.action(15, -1, "", "", "");
+                    accept
+                } else if (event.text == Key.Space) {
+                    root.action(16, -1, event.modifiers.control ? "ctrl" : "", "", "");
+                    accept
+                } else if (!root.delete-confirmation && root.search-open
+                    && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
+                    && event.text != "") {
+                    root.action(18, -1, event.text, "", "");
+                    accept
                 } else {
-                    reject
+                    accept
                 }
             }
         }
@@ -992,6 +1038,12 @@ slint::slint! {
                         if (event.text == Key.Escape) {
                             root.action(6, -1, "", "", "");
                             accept
+                        } else if (event.modifiers.control && !event.modifiers.alt
+                            && (event.text == "s" || event.text == "S")) {
+                            if (!event.repeat) {
+                                root.action(5, -1, root.snippet-title, root.snippet-content, root.snippet-tags);
+                            }
+                            accept
                         } else {
                             reject
                         }
@@ -1086,8 +1138,8 @@ slint::slint! {
                                 clicked => { root.action(6, -1, "", "", ""); }
                             }
                             ManagerButton {
-                                width: 136px;
-                                label: root.snippet-editor-new ? "Aggiungi snippet" : "Salva modifiche";
+                                width: 184px;
+                                label: root.snippet-editor-new ? "Aggiungi snippet (Ctrl+S)" : "Salva modifiche (Ctrl+S)";
                                 primary: true;
                                 clicked => { root.action(5, -1, root.snippet-title, root.snippet-content, root.snippet-tags); }
                             }
@@ -1290,6 +1342,16 @@ slint::slint! {
                     reject
                 }
             }
+            key-pressed(event) => {
+                if (!root.capture-active
+                    && event.modifiers.control && !event.modifiers.alt
+                    && (event.text == "s" || event.text == "S")) {
+                    root.action(16, 0, root.keys, root.description);
+                    accept
+                } else {
+                    reject
+                }
+            }
 
         VerticalLayout {
             padding: 14px;
@@ -1381,7 +1443,7 @@ slint::slint! {
                             clicked => { root.action(7, 0, "", ""); }
                         }
                         Button {
-                            text: "Save shortcut";
+                            text: "Save shortcut (Ctrl+S)";
                             clicked => { root.action(6, 0, root.keys, root.description); }
                         }
                         Button {
@@ -1610,6 +1672,15 @@ pub(crate) fn hide_history() {
             let _ = component.window().hide();
         }
     });
+}
+
+pub(crate) fn history_window_visible() -> bool {
+    HISTORY.with(|history| {
+        history
+            .borrow()
+            .as_ref()
+            .is_some_and(|component| component.window().is_visible())
+    })
 }
 
 pub(crate) fn set_history_native_backdrop(enabled: bool) {

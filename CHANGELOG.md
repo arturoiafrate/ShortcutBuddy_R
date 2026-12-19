@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fix clipboard manager keyboard shortcuts when its window has focus and after
+  reopening: route all manager keys through the Slint view, keep window
+  visibility and focus in sync, ignore foreground events during activation, and
+  reset the clipboard hotkey so Ctrl+Shift+V reopens with one press.
+- Add Ctrl+S to save the current catalog shortcut and the snippet editor.
 - Unify the clipboard and snippet manager with the shortcut overlay and UI
   prototype: shared window header, search field, section labels, list cards,
   fixed keyboard footer, compact snippet actions, centered modal editor and

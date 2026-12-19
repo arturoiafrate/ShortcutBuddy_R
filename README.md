@@ -55,7 +55,8 @@ and are not affected by clipboard capture being off. Search matches the title,
 text and tags. Select a snippet with the arrows and press **Enter** to paste it
 to the app that opened the manager. Use **Insert** or **+ Nuovo snippet** to add
 one, **F2** or **Modifica** to edit it, and **Delete** or **Elimina** to request
-deletion; press Enter to confirm or Esc to cancel. A snippet requires a title
+deletion; press Enter to confirm or Esc to cancel. Press **Ctrl+S** in the
+snippet editor to save a new or edited snippet. A snippet requires a title
 and text. Text is limited to 1 MiB. Add comma-separated hashtags, up to 32 tags
 of 64 bytes each.
 
@@ -63,6 +64,7 @@ Choose **Modifica catalogo** from the tray menu to edit application profiles
 and shortcuts. A profile is matched by a unique executable file name (for
 example, `myapp.exe`). Select a profile or shortcut, edit its fields, and use
 **Press keys…** to record a combination. Press Esc to cancel key recording.
+Press **Ctrl+S** to save the current shortcut without clicking **Save shortcut**.
 Catalog profiles and their default shortcuts can be edited; default profiles
 and shortcuts cannot be deleted. Deleting a custom profile or shortcut requires
 confirming the delete action a second time. The shortcut reminder pauses while

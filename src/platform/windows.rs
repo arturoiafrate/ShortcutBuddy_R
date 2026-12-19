@@ -83,6 +83,7 @@ struct Runtime {
     history_tab: HotkeyState,
     own_clipboard_sequence: Option<u32>,
     history_visible: bool,
+    history_activating: bool,
     history_key_up_to_swallow: Option<u32>,
     history_search_open: bool,
     history_search_focused: bool,
@@ -218,6 +219,7 @@ thread_local! {
     static BOOT_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static DELIVERY_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HISTORY_PASTE_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
+    static HISTORY_FOCUS_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
     static BOOT_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -286,6 +288,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             history_tab: HotkeyState::default(),
             own_clipboard_sequence: None,
             history_visible: false,
+            history_activating: false,
             history_key_up_to_swallow: None,
             history_search_open: false,
             history_search_focused: false,
@@ -698,6 +701,7 @@ fn capture_clipboard_text(text: String) {
     if !clipboard::should_capture(true, false, &text) {
         return;
     }
+    let history_open = history_is_open();
     let (saved, history_visible) = with_runtime(|runtime| {
         if runtime.capture_enabled && !runtime.capture_paused {
             let saved = runtime.history.save_text(&text);
@@ -706,7 +710,7 @@ fn capture_clipboard_text(text: String) {
         (Ok(false), false)
     });
     match saved {
-        Ok(true) if history_visible => update_history_view(),
+        Ok(true) if history_open || history_visible => update_history_view(),
         Err(_) => eprintln!("[clipboard] could not save clipboard text"),
         _ => {}
     }
@@ -997,6 +1001,7 @@ fn handle_catalog_editor_action(action: i32, index: i32, first: &str, second: &s
             runtime.editor_status = "Press a key combination; Esc cancels".into();
         }),
         15 => handle_catalog_editor_key(first, second == "down"),
+        16 => save_editor_shortcut(second),
         11 => close_catalog_editor(),
         12 => with_runtime(|runtime| {
             let current = runtime
@@ -1841,13 +1846,17 @@ fn open_history() {
         runtime.delete_confirmation = false;
         runtime.pending_snippet_delete = None;
         runtime.history_visible = true;
+        runtime.history_activating = true;
         (runtime.session.cancel(), runtime.overlay_hwnd)
     });
     dispatch(action, overlay_hwnd);
     ui::set_snippet_editor(false, false, "", "", "", "");
     update_history_view();
     if !ui::show_history() {
-        with_runtime(|runtime| runtime.history_visible = false);
+        with_runtime(|runtime| {
+            runtime.history_visible = false;
+            runtime.history_activating = false;
+        });
         eprintln!("[clipboard] could not open history window");
     } else if let Some(hwnd) = ui::history_hwnd() {
         let hwnd = HWND(hwnd as *mut _);
@@ -1855,6 +1864,9 @@ fn open_history() {
         ui::focus_history_manager();
         set_window_icon(hwnd);
         ui::set_history_native_backdrop(set_acrylic_backdrop(hwnd));
+        schedule_history_focus();
+    } else {
+        with_runtime(|runtime| runtime.history_activating = false);
     }
 }
 
@@ -1951,6 +1963,100 @@ fn handle_history_action(
         9 => close_history(),
         10 => navigate_history_selection(false),
         11 => navigate_history_selection(true),
+        12 => {
+            if with_runtime(|runtime| runtime.delete_confirmation) {
+                confirm_snippet_delete();
+            } else if with_runtime(|runtime| runtime.snippet_mode) {
+                paste_snippet_selection();
+            } else {
+                restore_history_selection();
+            }
+        }
+        13 => {
+            if !with_runtime(|runtime| runtime.delete_confirmation) {
+                if with_runtime(|runtime| runtime.snippet_mode) {
+                    handle_history_action(3, -1, "".into(), "".into(), "".into());
+                } else {
+                    toggle_history_pin();
+                }
+            }
+        }
+        14 => {
+            if !with_runtime(|runtime| runtime.delete_confirmation) {
+                if with_runtime(|runtime| runtime.snippet_mode) {
+                    begin_snippet_delete();
+                } else {
+                    delete_history_selection();
+                }
+            }
+        }
+        15 => {
+            with_runtime(|runtime| {
+                if runtime.delete_confirmation || !runtime.history_search_open {
+                    return;
+                }
+                if runtime.snippet_mode {
+                    runtime.snippet_query.pop();
+                    runtime.snippet_selected = 0;
+                } else {
+                    runtime.history_query.pop();
+                    runtime.history_selected = 0;
+                }
+                runtime.history_search_focused = true;
+            });
+            update_history_view();
+        }
+        16 => {
+            let control_down = title == "ctrl";
+            let changed = with_runtime(|runtime| {
+                if runtime.delete_confirmation {
+                    return false;
+                }
+                if !runtime.history_search_open || control_down {
+                    runtime.history_search_open = true;
+                    runtime.history_search_focused = true;
+                } else if runtime.snippet_mode {
+                    runtime.snippet_query.push(' ');
+                } else {
+                    runtime.history_query.push(' ');
+                }
+                true
+            });
+            if changed {
+                update_history_view();
+            }
+        }
+        18 => {
+            let changed = with_runtime(|runtime| {
+                if runtime.delete_confirmation || !runtime.history_search_open {
+                    return false;
+                }
+                if runtime.snippet_mode {
+                    runtime.snippet_query.push_str(&title);
+                } else {
+                    runtime.history_query.push_str(&title);
+                }
+                runtime.history_search_focused = true;
+                true
+            });
+            if changed {
+                update_history_view();
+            }
+        }
+        19 => {
+            with_runtime(|runtime| {
+                if runtime.history_search_open {
+                    runtime.history_search_open = false;
+                    runtime.history_search_focused = false;
+                    if runtime.snippet_mode {
+                        runtime.snippet_query.clear();
+                    } else {
+                        runtime.history_query.clear();
+                    }
+                }
+            });
+            update_history_view();
+        }
         _ => {}
     }
 }
@@ -2058,6 +2164,24 @@ fn focus_history_window() {
     }
 }
 
+fn schedule_history_focus() {
+    HISTORY_FOCUS_TIMER.with(|timer| {
+        timer.borrow_mut().start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(100),
+            || {
+                if history_is_open() {
+                    if app_foreground().map(|id| id.0) != ui::history_hwnd() {
+                        focus_history_window();
+                    }
+                    ui::focus_history_manager();
+                }
+                with_runtime(|runtime| runtime.history_activating = false);
+            },
+        );
+    });
+}
+
 fn activate_history_window() {
     if let Some(hwnd) = ui::history_hwnd() {
         let hwnd = HWND(hwnd as *mut _);
@@ -2113,21 +2237,20 @@ fn confirm_snippet_delete() {
 }
 
 fn close_history() {
-    let was_visible = with_runtime(|runtime| {
-        let visible = runtime.history_visible;
+    HISTORY_FOCUS_TIMER.with(|timer| timer.borrow_mut().stop());
+    with_runtime(|runtime| {
         runtime.history_visible = false;
+        runtime.history_activating = false;
         runtime.history_destination = None;
         runtime.history_tab = HotkeyState::default();
+        runtime.history_hotkey = HotkeyState::default();
         runtime.snippet_editor_visible = false;
         runtime.snippet_editor_mode = SnippetEditorMode::Closed;
         runtime.delete_confirmation = false;
         runtime.pending_snippet_delete = None;
-        visible
     });
-    if was_visible {
-        ui::set_snippet_editor(false, false, "", "", "", "");
-        ui::hide_history();
-    }
+    ui::set_snippet_editor(false, false, "", "", "", "");
+    ui::hide_history();
 }
 
 fn initial_history_selection(entries: &[crate::storage::Entry]) -> usize {
@@ -2332,10 +2455,24 @@ fn clipboard_entry_type(text: &str) -> &'static str {
     }
 }
 
+fn history_is_open() -> bool {
+    if ui::is_headless() {
+        with_runtime(|runtime| runtime.history_visible)
+    } else {
+        ui::history_window_visible()
+    }
+}
+
 fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
+    if !ui::is_headless()
+        && ui::history_hwnd()
+            .is_some_and(|hwnd| app_foreground().is_some_and(|foreground| foreground.0 == hwnd))
+    {
+        return false;
+    }
     if vk == VK_TAB.0 as u32 {
-        let (visible, swallow, toggle) = with_runtime(|runtime| {
-            let visible = runtime.history_visible;
+        let visible = history_is_open();
+        let (swallow, toggle) = with_runtime(|runtime| {
             let (swallow, toggle) = history_tab_edge(&mut runtime.history_tab, down, visible);
             if toggle {
                 runtime.snippet_mode = !runtime.snippet_mode;
@@ -2344,7 +2481,7 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
                 runtime.delete_confirmation = false;
                 runtime.pending_snippet_delete = None;
             }
-            (visible, swallow, toggle)
+            (swallow, toggle)
         });
         if toggle {
             update_history_view();
@@ -2359,7 +2496,7 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
         }
         return visible && swallow;
     }
-    if !with_runtime(|runtime| runtime.history_visible) {
+    if !history_is_open() {
         return false;
     }
     if matches!(
@@ -3395,10 +3532,10 @@ unsafe extern "system" fn win_event(
         let history_window = ui::history_hwnd();
         // Foreground events can arrive late; check the current window, not the event's stale HWND.
         let foreground = app_foreground().map(|id| id.0);
-        let should_close_history = with_runtime(|runtime| {
-            history_should_close(runtime.history_visible, history_window, foreground)
-        });
-        if should_close_history {
+        let activating = with_runtime(|runtime| runtime.history_activating);
+        let close =
+            history_foreground_closes(activating, history_is_open(), history_window, foreground);
+        if close {
             close_history();
         }
     }
@@ -3416,6 +3553,15 @@ fn history_should_close(
     foreground_window: Option<isize>,
 ) -> bool {
     history_visible && foreground_window != history_window
+}
+
+fn history_foreground_closes(
+    activating: bool,
+    history_open: bool,
+    history_window: Option<isize>,
+    foreground_window: Option<isize>,
+) -> bool {
+    !activating && history_should_close(history_open, history_window, foreground_window)
 }
 
 fn timer_fired() {
@@ -4113,6 +4259,11 @@ mod tests {
         assert!(!history_should_close(true, Some(10), Some(10)));
         assert!(history_should_close(true, Some(10), Some(20)));
         assert!(!history_should_close(false, Some(10), Some(20)));
+        assert!(!history_foreground_closes(true, true, Some(10), Some(20)));
+        assert!(!history_foreground_closes(true, true, Some(10), Some(10)));
+        assert!(history_foreground_closes(false, true, Some(10), Some(20)));
+        assert!(!history_foreground_closes(false, true, Some(10), Some(10)));
+        assert!(!history_foreground_closes(false, false, Some(10), Some(20)));
     }
 
     #[test]

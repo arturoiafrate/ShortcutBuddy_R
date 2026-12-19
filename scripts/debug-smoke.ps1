@@ -325,6 +325,35 @@ function Test-SimulatedMode {
         $s = Get-State $app
         Assert-True ($s.runtime.history_visible -eq $false) 'Esc closes the manager'
 
+        # Reopen after a paste: every manager shortcut must still respond.
+        Invoke-Action $app 'open-history' | Out-Null
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $true -and $s.history.snippet_mode -eq $true) 'reopened manager switches to snippets with Tab'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.history.snippet_mode -eq $false) 'reopened manager switches back to clipboard with Tab'
+        Tap-Key $app 'Space'
+        $s = Get-State $app
+        Assert-True ($s.history.search_open -eq $true) 'reopened manager opens search with Space'
+        Tap-Key $app 'Esc'
+        $s = Get-State $app
+        Assert-True ($s.history.search_open -eq $false -and $s.runtime.history_visible -eq $true) 'reopened manager closes only search with Esc'
+        Tap-Key $app 'F2'
+        $s = Get-State $app
+        Assert-True ($s.history.pinned_entries.Count -eq 1) 'reopened manager pins with F2'
+        Tap-Key $app 'F2'
+        $s = Get-State $app
+        Assert-True ($s.history.pinned_entries.Count -eq 0) 'reopened manager unpins with F2'
+        Tap-Key $app 'Enter'
+        Wait-Ms 80
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $false -and $s.debug.clipboard -eq 'alpha clipboard') 'reopened manager pastes with Enter'
+        Invoke-Action $app 'open-history' | Out-Null
+        Tap-Key $app 'Esc'
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $false) 'manager closes again with Esc after repeated reopen'
+
         # capture off ignores clipboard changes, no captures while paused
         Send-Key $app 'Ctrl' 'down' | Out-Null
         Send-Key $app 'Shift' 'down' | Out-Null
