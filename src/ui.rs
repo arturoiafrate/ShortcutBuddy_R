@@ -3472,6 +3472,98 @@ slint::slint! {
         }
     }
 
+    component SettingsExclusionInput inherits Rectangle {
+        in-out property<string> text;
+        in property<string> placeholder;
+        in property<bool> invalid;
+        callback edited(string);
+        callback submitted(string);
+
+        height: 34px;
+        background: rgb(11, 14, 21);
+        border-width: 1px;
+        border-color: root.invalid ? #f43f5e88 : (input.has-focus ? #8296ff88 : #34394a);
+        border-radius: 8px;
+        animate border-color { duration: Motion.fast; easing: ease-out; }
+        Text {
+            x: 10px;
+            width: parent.width - 20px;
+            height: 100%;
+            text: root.text == "" ? root.placeholder : "";
+            color: #60687c;
+            font-size: 11px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        input := TextInput {
+            x: 10px;
+            y: 0px;
+            width: parent.width - 20px;
+            height: 100%;
+            text <=> root.text;
+            color: #f0f2f8;
+            font-size: 11px;
+            single-line: true;
+            vertical-alignment: center;
+            selection-background-color: #3d3d5c;
+            selection-foreground-color: #ffffff;
+            edited => { root.edited(self.text); }
+            accepted => { root.submitted(self.text); }
+        }
+    }
+
+    component SettingsExclusionRow inherits Rectangle {
+        in property<string> name;
+        in property<string> icon-glyph;
+        callback remove();
+
+        height: 38px;
+        background: #ffffff04;
+        border-width: 1px;
+        border-color: #ffffff0b;
+        border-radius: 9px;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 4px;
+            spacing: 9px;
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                background: #778afa18;
+                border-width: 1px;
+                border-color: rgba(158, 175, 255, 0.169);
+                border-radius: 7px;
+                Text {
+                    width: 100%;
+                    height: 100%;
+                    text: root.icon-glyph;
+                    color: rgb(158, 175, 255);
+                    font-family: "Segoe UI Symbol";
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.name;
+                color: #dce2ff;
+                font-family: "Consolas";
+                font-size: 11px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            ManagerIconButton {
+                width: 28px;
+                height: 28px;
+                icon: "×";
+                danger: true;
+                clicked => { root.remove(); }
+            }
+        }
+    }
+
     export component SettingsWindow inherits Window {
         title: "ShortcutBuddy — Impostazioni";
         default-font-family: "Segoe UI";
@@ -3501,6 +3593,12 @@ slint::slint! {
         in property<[string]> pause-keys;
         in property<[string]> history-keys;
         in property<[string]> capture-keys;
+        in property<[string]> shortcut-exclusions;
+        in property<[string]> clipboard-exclusions;
+        in-out property<string> shortcut-exclusion-draft;
+        in-out property<string> clipboard-exclusion-draft;
+        in property<string> shortcut-exclusion-error;
+        in property<string> clipboard-exclusion-error;
         in property<int> recording;
         in property<[string]> capture-tokens;
         in property<int> feedback-action;
@@ -3519,9 +3617,25 @@ slint::slint! {
 
         callback action(int, int, string, string);
 
+        property<length> shortcut-group-height: 66px
+            + (root.shortcut-exclusion-error != "" ? 24px : 0px)
+            + (root.shortcut-exclusions.length == 0
+                ? 54px
+                : root.shortcut-exclusions.length * 43px - 5px);
+        property<length> clipboard-group-height: 66px
+            + (root.clipboard-exclusion-error != "" ? 24px : 0px)
+            + (root.clipboard-exclusions.length == 0
+                ? 54px
+                : root.clipboard-exclusions.length * 43px - 5px);
+        property<length> exclusions-height: 560px
+            + max(0px, root.shortcut-exclusions.length * 43px - 59px)
+            + max(0px, root.clipboard-exclusions.length * 43px - 59px)
+            + (root.shortcut-exclusion-error != "" ? 24px : 0px)
+            + (root.clipboard-exclusion-error != "" ? 24px : 0px);
         property<length> pane-height: root.tab == 0 ? 390px
             : root.tab == 1 ? 540px
             : root.tab == 2 ? 425px
+            : root.tab == 4 ? root.exclusions-height
             : 315px;
 
         changed recording => {
@@ -3704,6 +3818,14 @@ slint::slint! {
                         subtitle: "Conservazione e limiti";
                         active: root.tab == 1;
                         clicked => { root.action(0, 1, "", ""); }
+                    }
+                    SettingsTabButton {
+                        width: 100%;
+                        icon-glyph: "⊘";
+                        title: "Esclusioni";
+                        subtitle: "Scorciatoie e appunti";
+                        active: root.tab == 4;
+                        clicked => { root.action(0, 4, "", ""); }
                     }
                     SettingsTabButton {
                         width: 100%;
@@ -4215,6 +4337,349 @@ slint::slint! {
                         }
                     }
 
+                    if root.tab == 4: VerticalLayout {
+                        width: 100%;
+                        spacing: 10px;
+                        alignment: start;
+                        Text {
+                            text: "Esclusioni";
+                            color: #f0f2f8;
+                            font-size: 17px;
+                            font-weight: 650;
+                        }
+                        Text {
+                            text: "Scegli le applicazioni da ignorare nel promemoria delle scorciatoie e nella cattura appunti. Le due liste sono indipendenti.";
+                            color: #8c93a8;
+                            font-size: 11px;
+                        }
+                        VerticalLayout {
+                            width: 100%;
+                            spacing: 9px;
+                            alignment: start;
+                            HorizontalLayout {
+                                height: 34px;
+                                spacing: 10px;
+                                alignment: start;
+                                Rectangle {
+                                    width: 28px;
+                                    height: 28px;
+                                    background: #778afa18;
+                                    border-width: 1px;
+                                    border-color: rgba(158, 175, 255, 0.169);
+                                    border-radius: 8px;
+                                    Text {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: "⊘";
+                                        color: rgb(158, 175, 255);
+                                        font-family: "Segoe UI Symbol";
+                                        font-size: 13px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 1px;
+                                    Text {
+                                        width: 100%;
+                                        text: "Scorciatoie escluse";
+                                        color: #dce2ff;
+                                        font-size: 13px;
+                                        font-weight: 650;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        width: 100%;
+                                        text: "In queste applicazioni tenere premuto Ctrl non mostra il pannello delle scorciatoie.";
+                                        color: #8c93a8;
+                                        font-size: 10.5px;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                width: 100%;
+                                height: root.shortcut-group-height;
+                                background: #ffffff03;
+                                border-width: 1px;
+                                border-color: #292e3d;
+                                border-radius: 12px;
+                                VerticalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    padding-top: 12px;
+                                    padding-bottom: 12px;
+                                    spacing: 8px;
+                                    alignment: start;
+                                    HorizontalLayout {
+                                        width: 100%;
+                                        height: 34px;
+                                        spacing: 8px;
+                                        alignment: start;
+                                        SettingsExclusionInput {
+                                            horizontal-stretch: 1;
+                                            height: 34px;
+                                            text <=> root.shortcut-exclusion-draft;
+                                            placeholder: "Nome eseguibile (es. app.exe)";
+                                            invalid: root.shortcut-exclusion-error != "";
+                                            edited(value) => { root.action(13, 0, value, ""); }
+                                            submitted(value) => { root.action(14, 0, value, ""); }
+                                        }
+                                        ManagerButton {
+                                            width: 74px;
+                                            height: 34px;
+                                            label: "Aggiungi";
+                                            primary: true;
+                                            clicked => { root.action(14, 0, root.shortcut-exclusion-draft, ""); }
+                                        }
+                                        ManagerButton {
+                                            width: 142px;
+                                            height: 34px;
+                                            label: "Scegli eseguibile…";
+                                            clicked => { root.action(15, 0, "", ""); }
+                                        }
+                                    }
+                                    if root.shortcut-exclusion-error != "": Text {
+                                        width: 100%;
+                                        height: 16px;
+                                        text: root.shortcut-exclusion-error;
+                                        color: #fda4af;
+                                        font-size: 10px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    if root.shortcut-exclusions.length == 0: Rectangle {
+                                        width: 100%;
+                                        height: 54px;
+                                        background: #ffffff02;
+                                        border-width: 1px;
+                                        border-color: #34394a;
+                                        border-radius: 10px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 1px;
+                                            Text {
+                                                text: "Nessuna applicazione esclusa";
+                                                color: #c6cce0;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                                horizontal-alignment: center;
+                                            }
+                                            Text {
+                                                text: "Le scorciatoie continuano a comparire in tutte le app.";
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                                horizontal-alignment: center;
+                                            }
+                                        }
+                                    }
+                                    if root.shortcut-exclusions.length > 0: VerticalLayout {
+                                        width: 100%;
+                                        spacing: 5px;
+                                        alignment: start;
+                                        for app[index] in root.shortcut-exclusions: SettingsExclusionRow {
+                                            height: 38px;
+                                            name: app;
+                                            icon-glyph: "⊘";
+                                            remove => { root.action(16, index, "", ""); }
+                                        }
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                width: 100%;
+                                height: 52px;
+                                background: #ffffff03;
+                                border-width: 1px;
+                                border-color: #ffffff0b;
+                                border-radius: 10px;
+                                VerticalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text {
+                                        text: "Confronto per nome eseguibile";
+                                        color: #c6cce0;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: "Il confronto non distingue maiuscole e minuscole e vale per tutte le app, compreso il profilo generico. Se l’eseguibile non è riconoscibile, il pannello continua a comportarsi come oggi. Sono accettati solo nomi di file che terminano con .exe, senza percorso.";
+                                        color: #8c93a8;
+                                        font-size: 9.5px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            width: 100%;
+                            spacing: 9px;
+                            alignment: start;
+                            HorizontalLayout {
+                                height: 34px;
+                                spacing: 10px;
+                                alignment: start;
+                                Rectangle {
+                                    width: 28px;
+                                    height: 28px;
+                                    background: #778afa18;
+                                    border-width: 1px;
+                                    border-color: rgba(158, 175, 255, 0.169);
+                                    border-radius: 8px;
+                                    Text {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: "▧";
+                                        color: rgb(158, 175, 255);
+                                        font-family: "Segoe UI Symbol";
+                                        font-size: 13px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 1px;
+                                    Text {
+                                        width: 100%;
+                                        text: "Appunti esclusi";
+                                        color: #dce2ff;
+                                        font-size: 13px;
+                                        font-weight: 650;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        width: 100%;
+                                        text: "Il testo copiato da queste applicazioni non viene salvato nella cronologia.";
+                                        color: #8c93a8;
+                                        font-size: 10.5px;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                width: 100%;
+                                height: root.clipboard-group-height;
+                                background: #ffffff03;
+                                border-width: 1px;
+                                border-color: #292e3d;
+                                border-radius: 12px;
+                                VerticalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    padding-top: 12px;
+                                    padding-bottom: 12px;
+                                    spacing: 8px;
+                                    alignment: start;
+                                    HorizontalLayout {
+                                        width: 100%;
+                                        height: 34px;
+                                        spacing: 8px;
+                                        alignment: start;
+                                        SettingsExclusionInput {
+                                            horizontal-stretch: 1;
+                                            height: 34px;
+                                            text <=> root.clipboard-exclusion-draft;
+                                            placeholder: "Nome eseguibile (es. app.exe)";
+                                            invalid: root.clipboard-exclusion-error != "";
+                                            edited(value) => { root.action(17, 0, value, ""); }
+                                            submitted(value) => { root.action(18, 0, value, ""); }
+                                        }
+                                        ManagerButton {
+                                            width: 74px;
+                                            height: 34px;
+                                            label: "Aggiungi";
+                                            primary: true;
+                                            clicked => { root.action(18, 0, root.clipboard-exclusion-draft, ""); }
+                                        }
+                                        ManagerButton {
+                                            width: 142px;
+                                            height: 34px;
+                                            label: "Scegli eseguibile…";
+                                            clicked => { root.action(19, 0, "", ""); }
+                                        }
+                                    }
+                                    if root.clipboard-exclusion-error != "": Text {
+                                        width: 100%;
+                                        height: 16px;
+                                        text: root.clipboard-exclusion-error;
+                                        color: #fda4af;
+                                        font-size: 10px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    if root.clipboard-exclusions.length == 0: Rectangle {
+                                        width: 100%;
+                                        height: 54px;
+                                        background: #ffffff02;
+                                        border-width: 1px;
+                                        border-color: #34394a;
+                                        border-radius: 10px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 1px;
+                                            Text {
+                                                text: "Nessuna applicazione esclusa";
+                                                color: #c6cce0;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                                horizontal-alignment: center;
+                                            }
+                                            Text {
+                                                text: "Il testo copiato viene salvato da tutte le app.";
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                                horizontal-alignment: center;
+                                            }
+                                        }
+                                    }
+                                    if root.clipboard-exclusions.length > 0: VerticalLayout {
+                                        width: 100%;
+                                        spacing: 5px;
+                                        alignment: start;
+                                        for app[index] in root.clipboard-exclusions: SettingsExclusionRow {
+                                            height: 38px;
+                                            name: app;
+                                            icon-glyph: "▧";
+                                            remove => { root.action(20, index, "", ""); }
+                                        }
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                width: 100%;
+                                height: 52px;
+                                background: #ffffff03;
+                                border-width: 1px;
+                                border-color: #ffffff0b;
+                                border-radius: 10px;
+                                VerticalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text {
+                                        text: "Origine e voci già salvate";
+                                        color: #c6cce0;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: "Il programma di origine viene riconosciuto dall’eseguibile della finestra che ha copiato: alcuni programmi che usano processi di servizio possono non essere esclusi. Il testo copiato da un’app esclusa non entra nella cronologia e non aggiorna i duplicati; le voci già salvate restano. Le due liste sono indipendenti.";
+                                        color: #8c93a8;
+                                        font-size: 9.5px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if root.tab == 2: VerticalLayout {
                         width: 100%;
                         spacing: 10px;
@@ -4572,6 +5037,12 @@ pub(crate) struct SettingsView {
     pub(crate) pause_keys: Vec<String>,
     pub(crate) history_keys: Vec<String>,
     pub(crate) capture_keys: Vec<String>,
+    pub(crate) shortcut_exclusions: Vec<String>,
+    pub(crate) clipboard_exclusions: Vec<String>,
+    pub(crate) shortcut_exclusion_draft: String,
+    pub(crate) clipboard_exclusion_draft: String,
+    pub(crate) shortcut_exclusion_error: String,
+    pub(crate) clipboard_exclusion_error: String,
     pub(crate) recording: i32,
     pub(crate) capture_tokens: Vec<String>,
     pub(crate) feedback_action: i32,
@@ -4960,6 +5431,12 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_pause_keys(string_model(&view.pause_keys));
             component.set_history_keys(string_model(&view.history_keys));
             component.set_capture_keys(string_model(&view.capture_keys));
+            component.set_shortcut_exclusions(string_model(&view.shortcut_exclusions));
+            component.set_clipboard_exclusions(string_model(&view.clipboard_exclusions));
+            component.set_shortcut_exclusion_draft(view.shortcut_exclusion_draft.into());
+            component.set_clipboard_exclusion_draft(view.clipboard_exclusion_draft.into());
+            component.set_shortcut_exclusion_error(view.shortcut_exclusion_error.into());
+            component.set_clipboard_exclusion_error(view.clipboard_exclusion_error.into());
             component.set_recording(view.recording);
             component.set_capture_tokens(string_model(&view.capture_tokens));
             component.set_feedback_action(view.feedback_action);
@@ -5752,6 +6229,12 @@ pub(crate) fn debug_snapshot_settings() -> serde_json::Value {
             "pause_keys": tokens(component.get_pause_keys()),
             "history_keys": tokens(component.get_history_keys()),
             "capture_keys": tokens(component.get_capture_keys()),
+            "shortcut_exclusions": tokens(component.get_shortcut_exclusions()),
+            "clipboard_exclusions": tokens(component.get_clipboard_exclusions()),
+            "shortcut_exclusion_draft": component.get_shortcut_exclusion_draft().to_string(),
+            "clipboard_exclusion_draft": component.get_clipboard_exclusion_draft().to_string(),
+            "shortcut_exclusion_error": component.get_shortcut_exclusion_error().to_string(),
+            "clipboard_exclusion_error": component.get_clipboard_exclusion_error().to_string(),
             "recording": component.get_recording(),
             "capture_tokens": tokens(component.get_capture_tokens()),
             "feedback_action": component.get_feedback_action(),

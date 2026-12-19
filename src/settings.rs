@@ -10,6 +10,8 @@ pub(crate) const MAX_HISTORY_MIB_KEY: &str = "clipboard_max_history_mib";
 pub(crate) const PAUSE_HOTKEY_KEY: &str = "hotkey_pause_reminder";
 pub(crate) const HISTORY_HOTKEY_KEY: &str = "hotkey_open_manager";
 pub(crate) const CAPTURE_HOTKEY_KEY: &str = "hotkey_toggle_capture";
+pub(crate) const SHORTCUT_EXCLUSIONS_KEY: &str = "reminder_excluded_apps";
+pub(crate) const CLIPBOARD_EXCLUSIONS_KEY: &str = "clipboard_excluded_apps";
 
 pub(crate) const HOLD_DELAY_MIN_MS: u32 = 200;
 pub(crate) const HOLD_DELAY_MAX_MS: u32 = 1000;
@@ -88,6 +90,77 @@ pub(crate) enum HotkeyError {
     Conflict(HotkeyAction),
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ExclusionError {
+    Empty,
+    Path,
+    Extension,
+    TooLong,
+    Invalid,
+    Duplicate,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ExcludedApps(Vec<String>);
+
+impl ExcludedApps {
+    pub(crate) fn from_json(value: Option<&str>) -> Self {
+        let Some(value) = value else {
+            return Self::default();
+        };
+        let Ok(entries) = serde_json::from_str::<Vec<String>>(value) else {
+            return Self::default();
+        };
+        let mut apps = Vec::new();
+        for entry in entries {
+            if let Ok(normalized) = normalize_excluded_app(&entry)
+                && !apps.contains(&normalized)
+            {
+                apps.push(normalized);
+            }
+        }
+        Self(apps)
+    }
+
+    pub(crate) fn to_json(&self) -> String {
+        serde_json::to_string(&self.0).unwrap_or_else(|_| "[]".to_owned())
+    }
+
+    pub(crate) fn names(&self) -> &[String] {
+        &self.0
+    }
+
+    pub(crate) fn add(&mut self, input: &str) -> Result<(), ExclusionError> {
+        let normalized = normalize_excluded_app(input)?;
+        if self.0.contains(&normalized) {
+            return Err(ExclusionError::Duplicate);
+        }
+        self.0.push(normalized);
+        Ok(())
+    }
+
+    pub(crate) fn remove(&mut self, index: usize) -> bool {
+        if index >= self.0.len() {
+            return false;
+        }
+        self.0.remove(index);
+        true
+    }
+
+    pub(crate) fn contains_executable(&self, executable: Option<&str>) -> bool {
+        let Some(executable) = executable else {
+            return false;
+        };
+        let base_name = executable
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or(executable)
+            .trim()
+            .to_lowercase();
+        self.0.iter().any(|excluded| excluded == &base_name)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Settings {
     hold_delay_ms: u32,
@@ -96,6 +169,8 @@ pub(crate) struct Settings {
     max_entries: u32,
     max_history_mib: u32,
     hotkeys: [Vec<String>; 3],
+    shortcut_exclusions: ExcludedApps,
+    clipboard_exclusions: ExcludedApps,
 }
 
 impl Default for Settings {
@@ -111,6 +186,8 @@ impl Default for Settings {
                 HotkeyAction::History.default_tokens(),
                 HotkeyAction::Capture.default_tokens(),
             ],
+            shortcut_exclusions: ExcludedApps::default(),
+            clipboard_exclusions: ExcludedApps::default(),
         }
     }
 }
@@ -170,6 +247,12 @@ impl Settings {
                 .and_then(|value| parse_bounded(value, MAX_HISTORY_MIB_MIN, MAX_HISTORY_MIB_MAX))
                 .unwrap_or(MAX_HISTORY_MIB_DEFAULT),
             hotkeys,
+            shortcut_exclusions: ExcludedApps::from_json(
+                values.get(SHORTCUT_EXCLUSIONS_KEY).map(String::as_str),
+            ),
+            clipboard_exclusions: ExcludedApps::from_json(
+                values.get(CLIPBOARD_EXCLUSIONS_KEY).map(String::as_str),
+            ),
         }
     }
 
@@ -289,6 +372,42 @@ impl Settings {
         self.hotkeys[action.index() as usize] = normalized;
         Ok(())
     }
+
+    pub(crate) fn shortcut_exclusions(&self) -> &ExcludedApps {
+        &self.shortcut_exclusions
+    }
+
+    pub(crate) fn shortcut_exclusions_mut(&mut self) -> &mut ExcludedApps {
+        &mut self.shortcut_exclusions
+    }
+
+    pub(crate) fn clipboard_exclusions(&self) -> &ExcludedApps {
+        &self.clipboard_exclusions
+    }
+
+    pub(crate) fn clipboard_exclusions_mut(&mut self) -> &mut ExcludedApps {
+        &mut self.clipboard_exclusions
+    }
+}
+
+fn normalize_excluded_app(input: &str) -> Result<String, ExclusionError> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(".exe") {
+        return Err(ExclusionError::Empty);
+    }
+    if trimmed.contains(['\\', '/', ':']) {
+        return Err(ExclusionError::Path);
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(ExclusionError::Invalid);
+    }
+    if !trimmed.to_lowercase().ends_with(".exe") {
+        return Err(ExclusionError::Extension);
+    }
+    if trimmed.chars().count() > 255 {
+        return Err(ExclusionError::TooLong);
+    }
+    Ok(trimmed.to_lowercase())
 }
 
 fn parse_bounded(value: &str, minimum: u32, maximum: u32) -> Option<u32> {
@@ -568,5 +687,51 @@ mod tests {
             settings.hotkey(HotkeyAction::Pause),
             chord(&["Ctrl", "Alt", "K"])
         );
+    }
+
+    #[test]
+    fn exclusion_lists_default_empty_and_normalize_valid_entries() {
+        let defaults = Settings::default();
+        assert!(defaults.shortcut_exclusions().names().is_empty());
+        assert!(defaults.clipboard_exclusions().names().is_empty());
+
+        let loaded = Settings::load(&preferences(&[
+            (
+                SHORTCUT_EXCLUSIONS_KEY,
+                r#"["Registrazione-Demo.EXE","banca.exe","banca.exe","C:\\bad\\app.exe"]"#,
+            ),
+            (CLIPBOARD_EXCLUSIONS_KEY, "not-json"),
+        ]));
+        assert_eq!(
+            loaded.shortcut_exclusions().names(),
+            ["registrazione-demo.exe", "banca.exe"]
+        );
+        assert!(loaded.clipboard_exclusions().names().is_empty());
+    }
+
+    #[test]
+    fn exclusions_validate_names_remove_and_match_basenames_case_insensitively() {
+        let mut apps = ExcludedApps::default();
+        assert_eq!(apps.add(" "), Err(ExclusionError::Empty));
+        assert_eq!(apps.add(".exe"), Err(ExclusionError::Empty));
+        assert_eq!(apps.add(r"C:\Apps\app.exe"), Err(ExclusionError::Path));
+        assert_eq!(apps.add("app"), Err(ExclusionError::Extension));
+        assert_eq!(apps.add("wor\nst.exe"), Err(ExclusionError::Invalid));
+        assert_eq!(
+            apps.add(&format!("{}.exe", "a".repeat(252))),
+            Err(ExclusionError::TooLong)
+        );
+        assert_eq!(apps.add("MyApp.EXE"), Ok(()));
+        assert_eq!(apps.add("myapp.exe"), Err(ExclusionError::Duplicate));
+        assert_eq!(apps.names(), ["myapp.exe"]);
+        assert_eq!(apps.to_json(), r#"["myapp.exe"]"#);
+
+        assert!(apps.contains_executable(Some(r"C:\Program Files\My App\MYAPP.exe")));
+        assert!(apps.contains_executable(Some("myapp.exe")));
+        assert!(!apps.contains_executable(Some(r"C:\Other\myapp-helper.exe")));
+        assert!(!apps.contains_executable(None));
+        assert!(apps.remove(0));
+        assert!(!apps.remove(0));
+        assert!(apps.names().is_empty());
     }
 }

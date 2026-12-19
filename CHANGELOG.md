@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Add an **Esclusioni** section to Settings with two independent lists:
+  **Scorciatoie escluse** and **Appunti esclusi**. Entries accept a manual
+  `.exe` name or a file-dialog selection, are stored normalized without paths
+  and reject duplicates or invalid names inline; the HTML prototype mirrors
+  the unified page. Holding Ctrl in a shortcut-excluded app does not start the
+  reminder overlay. Clipboard capture skips copies whose source app executable
+  (clipboard owner window, falling back to foreground) is excluded, without
+  touching existing history, dedup entries or pasting into excluded apps.
+  Lists persist in the existing `preferences` table (no schema migration), and
+  the debug driver exposes commands, snapshots and a simulated exclusions
+  acceptance section.
 - Simplify the tray menu to **Modifica catalogo**, **Abilita/Disabilita
   cattura**, **Impostazioni…** and **Esci**. The history, temporary capture
   pause/resume and monitor pause/resume entries are removed; Ctrl+Shift+F12 now

@@ -43,7 +43,7 @@ use windows::Win32::Security::Cryptography::{
 };
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
-    GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
     RemoveClipboardFormatListener, SetClipboardData,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
@@ -133,6 +133,10 @@ struct Runtime {
     settings_feedback: String,
     settings_feedback_error: bool,
     settings_pending_limit: Option<PendingLimit>,
+    settings_shortcut_exclusion_draft: String,
+    settings_clipboard_exclusion_draft: String,
+    settings_shortcut_exclusion_error: String,
+    settings_clipboard_exclusion_error: String,
     own_clipboard_sequence: Option<u32>,
     history_visible: bool,
     history_activating: bool,
@@ -508,6 +512,10 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             settings_feedback: String::new(),
             settings_feedback_error: false,
             settings_pending_limit: None,
+            settings_shortcut_exclusion_draft: String::new(),
+            settings_clipboard_exclusion_draft: String::new(),
+            settings_shortcut_exclusion_error: String::new(),
+            settings_clipboard_exclusion_error: String::new(),
             own_clipboard_sequence: None,
             history_visible: false,
             history_activating: false,
@@ -1035,7 +1043,7 @@ unsafe extern "system" fn tray_window_proc(
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
-fn handle_clipboard_update(owner: HWND) {
+fn handle_clipboard_update(listener: HWND) {
     let sequence = unsafe { GetClipboardSequenceNumber() };
     let should_read = with_runtime(|runtime| {
         if runtime.own_clipboard_sequence == Some(sequence) {
@@ -1048,14 +1056,56 @@ fn handle_clipboard_update(owner: HWND) {
     if !should_read {
         return;
     }
-    let Some(text) = read_clipboard_text(Some(owner)) else {
+    let source_owner = unsafe { GetClipboardOwner().ok() };
+    let source_excluded = clipboard_source_excluded(clipboard_source_window(source_owner));
+    if source_excluded {
+        return;
+    }
+    let Some(text) = read_clipboard_text(Some(listener)) else {
         return;
     };
-    capture_clipboard_text(text);
+    capture_clipboard_text(text, false);
 }
 
-fn capture_clipboard_text(text: String) {
-    if !clipboard::should_capture(true, false, &text) {
+fn clipboard_source_window(owner: Option<HWND>) -> Option<WindowId> {
+    if let Some(owner) = owner.filter(|owner| !owner.0.is_null()) {
+        if window_belongs_to_current_process(owner) {
+            return None;
+        }
+        return window_id(owner);
+    }
+    let foreground = app_foreground()?;
+    if !app_is_virtual() && window_belongs_to_current_process(HWND(foreground.0 as *mut _)) {
+        return None;
+    }
+    Some(foreground)
+}
+
+fn window_belongs_to_current_process(hwnd: HWND) -> bool {
+    let mut process_id = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut process_id));
+    }
+    process_id == std::process::id()
+}
+
+fn clipboard_source_excluded(source: Option<WindowId>) -> bool {
+    let Some(source) = source else {
+        return false;
+    };
+    let Some(path) = app_window_executable(source) else {
+        return false;
+    };
+    with_runtime(|runtime| {
+        runtime
+            .settings
+            .clipboard_exclusions()
+            .contains_executable(Some(&path))
+    })
+}
+
+fn capture_clipboard_text(text: String, source_excluded: bool) {
+    if source_excluded || !clipboard::should_capture(true, false, &text) {
         return;
     }
     let queued = with_runtime(|runtime| {
@@ -1313,6 +1363,10 @@ fn open_settings() {
         runtime.settings_feedback.clear();
         runtime.settings_feedback_error = false;
         runtime.settings_pending_limit = None;
+        runtime.settings_shortcut_exclusion_draft.clear();
+        runtime.settings_clipboard_exclusion_draft.clear();
+        runtime.settings_shortcut_exclusion_error.clear();
+        runtime.settings_clipboard_exclusion_error.clear();
     });
     close_history();
     pause_monitor();
@@ -1339,6 +1393,10 @@ fn close_settings() {
         runtime.settings_feedback.clear();
         runtime.settings_feedback_error = false;
         runtime.settings_pending_limit = None;
+        runtime.settings_shortcut_exclusion_draft.clear();
+        runtime.settings_clipboard_exclusion_draft.clear();
+        runtime.settings_shortcut_exclusion_error.clear();
+        runtime.settings_clipboard_exclusion_error.clear();
         runtime.settings_error.clear();
         std::mem::take(&mut runtime.settings_was_running)
     });
@@ -1560,6 +1618,12 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
         pause_keys: runtime.settings.hotkey(HotkeyAction::Pause).to_vec(),
         history_keys: runtime.settings.hotkey(HotkeyAction::History).to_vec(),
         capture_keys: runtime.settings.hotkey(HotkeyAction::Capture).to_vec(),
+        shortcut_exclusions: runtime.settings.shortcut_exclusions().names().to_vec(),
+        clipboard_exclusions: runtime.settings.clipboard_exclusions().names().to_vec(),
+        shortcut_exclusion_draft: runtime.settings_shortcut_exclusion_draft.clone(),
+        clipboard_exclusion_draft: runtime.settings_clipboard_exclusion_draft.clone(),
+        shortcut_exclusion_error: runtime.settings_shortcut_exclusion_error.clone(),
+        clipboard_exclusion_error: runtime.settings_clipboard_exclusion_error.clone(),
         recording,
         capture_tokens,
         feedback_action,
@@ -1817,10 +1881,146 @@ fn handle_settings_capture_key(action_index: i32, token: &str, down: bool) {
     }
 }
 
+#[derive(Clone, Copy)]
+enum SettingsExclusionKind {
+    Shortcut,
+    Clipboard,
+}
+
+impl SettingsExclusionKind {
+    fn preference_key(self) -> &'static str {
+        match self {
+            Self::Shortcut => settings::SHORTCUT_EXCLUSIONS_KEY,
+            Self::Clipboard => settings::CLIPBOARD_EXCLUSIONS_KEY,
+        }
+    }
+
+    fn draft_mut(self, runtime: &mut Runtime) -> &mut String {
+        match self {
+            Self::Shortcut => &mut runtime.settings_shortcut_exclusion_draft,
+            Self::Clipboard => &mut runtime.settings_clipboard_exclusion_draft,
+        }
+    }
+
+    fn error_mut(self, runtime: &mut Runtime) -> &mut String {
+        match self {
+            Self::Shortcut => &mut runtime.settings_shortcut_exclusion_error,
+            Self::Clipboard => &mut runtime.settings_clipboard_exclusion_error,
+        }
+    }
+}
+
+fn settings_exclusion_error_message(error: settings::ExclusionError) -> &'static str {
+    match error {
+        settings::ExclusionError::Empty => {
+            "Inserisci il nome di un eseguibile, per esempio app.exe."
+        }
+        settings::ExclusionError::Path => "Inserisci solo il nome del file, senza percorso.",
+        settings::ExclusionError::Extension => "Il nome deve terminare con .exe.",
+        settings::ExclusionError::TooLong => "Il nome dell’eseguibile è troppo lungo.",
+        settings::ExclusionError::Invalid => "Nome eseguibile non valido.",
+        settings::ExclusionError::Duplicate => "Applicazione già presente nell’elenco.",
+    }
+}
+
+fn save_exclusion_list(
+    runtime: &mut Runtime,
+    kind: SettingsExclusionKind,
+    candidate: Settings,
+    json: &str,
+) {
+    match runtime.history.set_preference(kind.preference_key(), json) {
+        Ok(()) => {
+            runtime.settings = candidate;
+            runtime.settings_error.clear();
+            kind.draft_mut(runtime).clear();
+            kind.error_mut(runtime).clear();
+        }
+        Err(_) => {
+            *kind.error_mut(runtime) = SETTINGS_SAVE_ERROR.into();
+        }
+    }
+}
+
+fn add_settings_exclusion(kind: SettingsExclusionKind, value: &str) {
+    with_runtime(|runtime| {
+        let mut candidate = runtime.settings.clone();
+        let serialized = match kind {
+            SettingsExclusionKind::Shortcut => {
+                match candidate.shortcut_exclusions_mut().add(value) {
+                    Ok(()) => Ok(candidate.shortcut_exclusions().to_json()),
+                    Err(error) => Err(error),
+                }
+            }
+            SettingsExclusionKind::Clipboard => {
+                match candidate.clipboard_exclusions_mut().add(value) {
+                    Ok(()) => Ok(candidate.clipboard_exclusions().to_json()),
+                    Err(error) => Err(error),
+                }
+            }
+        };
+        match serialized {
+            Ok(json) => save_exclusion_list(runtime, kind, candidate, &json),
+            Err(error) => {
+                *kind.draft_mut(runtime) = value.to_owned();
+                *kind.error_mut(runtime) = settings_exclusion_error_message(error).into();
+            }
+        }
+    });
+}
+
+fn remove_settings_exclusion(kind: SettingsExclusionKind, index: i32) {
+    let Ok(index) = usize::try_from(index) else {
+        return;
+    };
+    with_runtime(|runtime| {
+        let mut candidate = runtime.settings.clone();
+        let removed = match kind {
+            SettingsExclusionKind::Shortcut => candidate.shortcut_exclusions_mut().remove(index),
+            SettingsExclusionKind::Clipboard => candidate.clipboard_exclusions_mut().remove(index),
+        };
+        if !removed {
+            return;
+        }
+        let json = match kind {
+            SettingsExclusionKind::Shortcut => candidate.shortcut_exclusions().to_json(),
+            SettingsExclusionKind::Clipboard => candidate.clipboard_exclusions().to_json(),
+        };
+        save_exclusion_list(runtime, kind, candidate, &json);
+    });
+}
+
+fn choose_settings_exclusion_file(kind: SettingsExclusionKind) {
+    let Some(path) = pick_file_dialog(
+        "Scegli eseguibile",
+        "Eseguibili Windows\0*.exe\0Tutti i file\0*.*\0\0",
+    ) else {
+        return;
+    };
+    let Some(name) = path
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+    else {
+        return;
+    };
+    with_runtime(|runtime| *kind.draft_mut(runtime) = name.clone());
+    add_settings_exclusion(kind, &name);
+}
+
+fn set_settings_exclusion_draft(kind: SettingsExclusionKind, value: &str) {
+    with_runtime(|runtime| {
+        *kind.draft_mut(runtime) = value.to_owned();
+        kind.error_mut(runtime).clear();
+    });
+}
+
 fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
     match action {
         0 => {
-            let tab = index.clamp(0, 3);
+            let tab = index;
+            if !(0..=4).contains(&tab) {
+                return;
+            }
             with_runtime(|runtime| {
                 runtime.settings_tab = tab;
                 runtime.settings_error.clear();
@@ -1894,6 +2094,20 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
             close_settings();
             return;
         }
+        13 => set_settings_exclusion_draft(SettingsExclusionKind::Shortcut, first),
+        14 => {
+            set_settings_exclusion_draft(SettingsExclusionKind::Shortcut, first);
+            add_settings_exclusion(SettingsExclusionKind::Shortcut, first);
+        }
+        15 => choose_settings_exclusion_file(SettingsExclusionKind::Shortcut),
+        16 => remove_settings_exclusion(SettingsExclusionKind::Shortcut, index),
+        17 => set_settings_exclusion_draft(SettingsExclusionKind::Clipboard, first),
+        18 => {
+            set_settings_exclusion_draft(SettingsExclusionKind::Clipboard, first);
+            add_settings_exclusion(SettingsExclusionKind::Clipboard, first);
+        }
+        19 => choose_settings_exclusion_file(SettingsExclusionKind::Clipboard),
+        20 => remove_settings_exclusion(SettingsExclusionKind::Clipboard, index),
         _ => {}
     }
     finish_settings_action();
@@ -4287,6 +4501,18 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
 }
 
 // Returns true when the key is consumed and must not reach the foreground app.
+fn shortcut_overlay_excluded(foreground: WindowId) -> bool {
+    let Some(path) = app_window_executable(foreground) else {
+        return false;
+    };
+    with_runtime(|runtime| {
+        runtime
+            .settings
+            .shortcut_exclusions()
+            .contains_executable(Some(&path))
+    })
+}
+
 fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> bool {
     #[cfg(debug_assertions)]
     with_runtime(|runtime| {
@@ -4407,38 +4633,42 @@ fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> boo
     if let Some(mapped) = mapped {
         if down {
             let foreground = app_foreground();
+            let overlay_excluded = matches!(mapped, Key::LeftControl | Key::RightControl)
+                && foreground.is_some_and(shortcut_overlay_excluded);
             if matches!(mapped, Key::LeftControl | Key::RightControl) {
                 eprintln!(
                     "[input] Ctrl down; foreground HWND={}",
                     foreground.map_or_else(|| "none".to_owned(), |id| format!("{:#x}", id.0))
                 );
             }
-            let (action, start_timer, stop_timer, hwnd, delay) = with_runtime(|runtime| {
-                let action =
-                    runtime
-                        .session
-                        .key_down(mapped, runtime.started.elapsed(), foreground);
-                let start_timer = runtime.session.has_pending() && !runtime.timer_active;
-                let stop_timer = !runtime.session.has_pending() && runtime.timer_active;
+            if !overlay_excluded {
+                let (action, start_timer, stop_timer, hwnd, delay) = with_runtime(|runtime| {
+                    let action =
+                        runtime
+                            .session
+                            .key_down(mapped, runtime.started.elapsed(), foreground);
+                    let start_timer = runtime.session.has_pending() && !runtime.timer_active;
+                    let stop_timer = !runtime.session.has_pending() && runtime.timer_active;
+                    if start_timer {
+                        runtime.timer_active = true;
+                    } else if stop_timer {
+                        runtime.timer_active = false;
+                    }
+                    (
+                        action,
+                        start_timer,
+                        stop_timer,
+                        runtime.overlay_hwnd,
+                        runtime.settings.hold_delay_ms(),
+                    )
+                });
                 if start_timer {
-                    runtime.timer_active = true;
+                    start_preview_timer(delay);
                 } else if stop_timer {
-                    runtime.timer_active = false;
+                    stop_preview_timer();
                 }
-                (
-                    action,
-                    start_timer,
-                    stop_timer,
-                    runtime.overlay_hwnd,
-                    runtime.settings.hold_delay_ms(),
-                )
-            });
-            if start_timer {
-                start_preview_timer(delay);
-            } else if stop_timer {
-                stop_preview_timer();
+                dispatch(action, hwnd);
             }
-            dispatch(action, hwnd);
         } else {
             if matches!(mapped, Key::LeftControl | Key::RightControl) {
                 eprintln!("[input] Ctrl up");

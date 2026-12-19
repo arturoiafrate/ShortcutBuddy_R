@@ -155,6 +155,19 @@ only if it was active before; the clipboard manager stays available. The
 Settings window is a single instance. The saved values live in the existing
 `preferences` table, with defaults matching the previous fixed behavior.
 
+The **Esclusioni** section in Settings holds two independent lists:
+**Scorciatoie escluse** and **Appunti esclusi**. Each accepts a manual
+`name.exe` entry or an executable chosen with a file dialog; names are
+case-insensitive, stored without paths and duplicate or invalid entries are
+rejected inline. In the shortcut list, holding Ctrl in an excluded application
+does not start the reminder overlay. In the clipboard list, text copied from an
+excluded application is not saved and does not refresh duplicates; existing
+history entries remain, and pasting into an excluded app still works. The
+clipboard source is detected from the clipboard owner window executable, with
+the current foreground window as fallback, so programs that copy through a
+service process without a recognizable window may not be excluded. Both lists
+apply immediately and persist across restarts.
+
 The Java catalog is seeded automatically in ShortcutBuddy's database from the
 pinned Java project defaults (17 applications and 526 shortcuts). Personal
 Java database changes are not imported.

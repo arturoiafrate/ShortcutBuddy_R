@@ -1107,6 +1107,111 @@ function Test-SettingsMode {
     }
 }
 
+function Test-ExclusionsMode {
+    Write-Host "== Exclusions debug mode =="
+    $dataDir = New-DebugDataDir 'exclusions'
+    $app = $null
+    try {
+        $app = Start-DebugApp $dataDir
+        Invoke-Action $app 'open-settings' | Out-Null
+        Invoke-Action $app 'settings-tab' @{ index = 4 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.settings_tab -eq 4 -and $s.settings.tab -eq 4) 'settings exposes the unified exclusions tab'
+        Assert-True (@($s.settings.shortcut_exclusions).Count -eq 0 -and @($s.settings.clipboard_exclusions).Count -eq 0) 'exclusion lists start empty'
+
+        Invoke-Action $app 'settings-add-shortcut-exclusion' @{ text = 'Registrazione-Demo.EXE' } | Out-Null
+        $s = Get-State $app
+        Assert-True (($s.runtime.shortcut_exclusions -join ',') -eq 'registrazione-demo.exe') 'shortcut exclusion is normalized and stored'
+        Assert-True (($s.settings.shortcut_exclusions -join ',') -eq 'registrazione-demo.exe' -and @($s.settings.clipboard_exclusions).Count -eq 0) 'shortcut exclusion appears only in its list'
+        Assert-True ($s.settings.shortcut_exclusion_draft -eq '' -and $s.settings.shortcut_exclusion_error -eq '') 'successful add clears shortcut draft and error'
+
+        Invoke-Action $app 'settings-add-shortcut-exclusion' @{ text = 'REGISTRAZIONE-demo.exe' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.settings.shortcut_exclusion_error -eq "Applicazione già presente nell’elenco." -and @($s.runtime.shortcut_exclusions).Count -eq 1) 'duplicate shortcut exclusion is rejected case-insensitively'
+        Invoke-Action $app 'settings-add-shortcut-exclusion' @{ text = 'C:\Apps\app.exe' } | Out-Null
+        Assert-True ((Get-State $app).settings.shortcut_exclusion_error -eq 'Inserisci solo il nome del file, senza percorso.') 'path input is rejected with an inline error'
+        Invoke-Action $app 'settings-add-shortcut-exclusion' @{ text = 'app' } | Out-Null
+        Assert-True ((Get-State $app).settings.shortcut_exclusion_error -eq 'Il nome deve terminare con .exe.') 'non-exe input is rejected with an inline error'
+        Invoke-Action $app 'settings-add-shortcut-exclusion' @{ text = 'esclusa.exe' } | Out-Null
+        Invoke-Action $app 'settings-add-clipboard-exclusion' @{ text = 'segreta.exe' } | Out-Null
+        $s = Get-State $app
+        Assert-True (($s.runtime.shortcut_exclusions -join ',') -eq 'registrazione-demo.exe,esclusa.exe') 'multiple shortcut exclusions preserve order'
+        Assert-True (($s.runtime.clipboard_exclusions -join ',') -eq 'segreta.exe') 'clipboard exclusions stay independent'
+        Invoke-Action $app 'settings-remove-shortcut-exclusion' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True (($s.runtime.shortcut_exclusions -join ',') -eq 'esclusa.exe' -and ($s.runtime.clipboard_exclusions -join ',') -eq 'segreta.exe') 'removing one shortcut exclusion keeps the other list'
+        Invoke-Action $app 'settings-close' | Out-Null
+
+        Invoke-Command $app 'foreground' @{ exe = 'esclusa.exe' } | Out-Null
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 380
+        Assert-True ((Get-State $app).overlay.open -eq $false) 'holding Ctrl in a shortcut-excluded app does not show the overlay'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        Invoke-Command $app 'foreground' @{ exe = 'ammessa.exe' } | Out-Null
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 380
+        Assert-True ((Get-State $app).overlay.open -eq $true) 'other apps still show the overlay'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        Tap-Key $app 'Esc' | Out-Null
+
+        Invoke-Action $app 'toggle-capture' | Out-Null
+        Invoke-Command $app 'foreground' @{ exe = 'segreta.exe' } | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ text = 'secret clipboard text' } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        $labels = @($s.history.entries | ForEach-Object { $_.label })
+        Assert-True ($labels -notcontains 'secret clipboard text') 'clipboard copy from an excluded app is not stored'
+        Tap-Key $app 'Esc' | Out-Null
+        Invoke-Command $app 'foreground' @{ exe = 'ammessa.exe' } | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ text = 'public clipboard text' } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        $labels = @($s.history.entries | ForEach-Object { $_.label })
+        Assert-True ($labels -contains 'public clipboard text') 'clipboard copy from another app is stored'
+        Tap-Key $app 'Esc' | Out-Null
+
+        Invoke-Command $app 'foreground' @{ exe = 'segreta.exe' } | Out-Null
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 380
+        Assert-True ((Get-State $app).overlay.open -eq $true) 'clipboard exclusion does not hide the shortcut overlay'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        Tap-Key $app 'Esc' | Out-Null
+        Invoke-Command $app 'foreground' @{ exe = 'esclusa.exe' } | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ text = 'captured from shortcut-excluded app' } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        $labels = @($s.history.entries | ForEach-Object { $_.label })
+        Assert-True ($labels -contains 'captured from shortcut-excluded app') 'shortcut exclusion does not block clipboard capture'
+        Tap-Key $app 'Esc' | Out-Null
+
+        Stop-DebugApp $app
+        $app = $null
+        $app = Start-DebugApp $dataDir
+        $s = Get-State $app
+        Assert-True (($s.runtime.shortcut_exclusions -join ',') -eq 'esclusa.exe' -and ($s.runtime.clipboard_exclusions -join ',') -eq 'segreta.exe') 'exclusion lists persist across restart'
+        Invoke-Action $app 'open-settings' | Out-Null
+        Invoke-Action $app 'settings-tab' @{ index = 4 } | Out-Null
+        $s = Get-State $app
+        Assert-True (($s.settings.shortcut_exclusions -join ',') -eq 'esclusa.exe' -and ($s.settings.clipboard_exclusions -join ',') -eq 'segreta.exe') 'reopened settings shows persisted exclusions'
+        Invoke-Action $app 'settings-remove-clipboard-exclusion' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'settings-close' | Out-Null
+        Invoke-Command $app 'foreground' @{ exe = 'segreta.exe' } | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ text = 'captured after removing exclusion' } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        $labels = @($s.history.entries | ForEach-Object { $_.label })
+        Assert-True ($labels -contains 'captured after removing exclusion') 'removing a clipboard exclusion captures subsequent copies'
+    } finally {
+        Stop-DebugApp $app
+        if (-not $KeepData) {
+            try { Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue } catch {}
+            if ($app) { try { Remove-Item -Force $app.ErrorLog, ($app.ErrorLog + '.stdout') -ErrorAction SilentlyContinue } catch {} }
+        } else {
+            Write-Host "  data kept at $dataDir"
+        }
+    }
+}
+
 function Test-RealIoMode {
     Write-Host "== Real-IO debug mode =="
     $dataDir = New-DebugDataDir 'real'
@@ -1176,6 +1281,7 @@ function Test-RealIoMode {
 if (-not $SkipSimulated) {
     Test-SimulatedMode
     Test-SettingsMode
+    Test-ExclusionsMode
 }
 if (-not $SkipRealIo) { Test-RealIoMode }
 

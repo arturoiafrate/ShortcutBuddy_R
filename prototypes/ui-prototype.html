@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="it">
 <head>
   <meta charset="utf-8">
@@ -1318,6 +1318,118 @@
     }
     .settings-dialog .snippet-form-actions .apply-limit:hover { background: #f43f5e2b; }
     .settings-window .window-foot { border-top: 1px solid #ffffff0b; }
+    .exclusion-panel + .exclusion-panel { margin-top: 18px; }
+    .exclusion-panel-head { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 9px; }
+    .exclusion-panel-icon {
+      display: grid;
+      flex: 0 0 auto;
+      width: 28px;
+      height: 28px;
+      place-items: center;
+      border: 1px solid rgba(158, 175, 255, 0.169);
+      border-radius: 8px;
+      color: var(--accent);
+      background: #778afa18;
+      font-size: 13px;
+    }
+    .exclusion-panel-head h4 { margin: 0 0 2px; color: #dce2ff; font-size: 13px; font-weight: 650; letter-spacing: -.01em; }
+    .exclusion-panel-head p { margin: 0; color: var(--muted); font-size: 10.5px; }
+    .exclusion-group { padding: 12px 14px 12px; }
+    .exclusion-form { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; }
+    .exclusion-input-wrap {
+      display: flex;
+      flex: 1 1 180px;
+      min-width: 0;
+      height: 34px;
+      align-items: center;
+      padding: 0 10px;
+      border: 1px solid #34394a;
+      border-radius: 8px;
+      background: rgb(11, 14, 21);
+    }
+    .exclusion-input-wrap:focus-within { border-color: #8296ff88; box-shadow: 0 0 0 3px #7188fa14; }
+    .exclusion-input-wrap.invalid { border-color: #f43f5e88; }
+    .exclusion-input-wrap input {
+      width: 100%;
+      border: 0;
+      outline: 0;
+      color: var(--text);
+      background: transparent;
+      font: inherit;
+      font-size: 11px;
+    }
+    .exclusion-input-wrap input::placeholder { color: var(--faint); }
+    .exclusion-form .editor-button {
+      display: inline-flex;
+      min-height: 34px;
+      align-items: center;
+      justify-content: center;
+      padding: 0 11px;
+      font-size: 10.5px;
+      white-space: nowrap;
+    }
+    .exclusion-error { margin: 7px 0 0; color: #fda4af; font-size: 10px; line-height: 1.4; }
+    .exclusion-error:empty { display: none; }
+    .exclusion-empty {
+      margin-top: 10px;
+      padding: 15px 12px;
+      border: 1px dashed #34394a;
+      border-radius: 10px;
+      color: var(--muted);
+      background: #ffffff02;
+      font-size: 10.5px;
+      text-align: center;
+    }
+    .exclusion-empty[hidden], .exclusion-list[hidden] { display: none; }
+    .exclusion-empty strong { display: block; margin-bottom: 3px; color: #c6cce0; font-size: 11px; font-weight: 600; }
+    .exclusion-list { display: grid; gap: 5px; margin-top: 10px; }
+    .exclusion-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-height: 38px;
+      padding: 5px 6px 5px 8px;
+      border: 1px solid #ffffff0b;
+      border-radius: 9px;
+      background: #ffffff04;
+    }
+    .exclusion-item-icon {
+      display: grid;
+      flex: 0 0 auto;
+      width: 24px;
+      height: 24px;
+      place-items: center;
+      border: 1px solid rgba(158, 175, 255, 0.169);
+      border-radius: 7px;
+      color: var(--accent);
+      background: #778afa18;
+      font-size: 11px;
+    }
+    .exclusion-item-name {
+      min-width: 0;
+      flex: 1;
+      overflow: hidden;
+      color: #dce2ff;
+      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+      font-size: 11px;
+      font-weight: 600;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .exclusion-remove {
+      flex: 0 0 auto;
+      width: 28px;
+      height: 28px;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      color: var(--muted);
+      background: transparent;
+      cursor: pointer;
+      font: inherit;
+      font-size: 14px;
+    }
+    .exclusion-remove:hover { border-color: #f43f5e33; color: #fda4af; background: #f43f5e12; }
+    .exclusion-remove:focus-visible { outline: 2px solid #8296ff88; outline-offset: 2px; }
 
     .toast {
       position: absolute;
@@ -1736,7 +1848,7 @@ ORDER BY created_at DESC;'>
           <div class="intro">
             <div class="eyebrow">04 — Impostazioni</div>
             <h1>Preferenze, applicate subito.</h1>
-            <p>Una finestra unica dal menu dell’icona di sistema: promemoria, appunti, tasti globali e informazioni. Nessun pulsante Salva.</p>
+            <p>Una finestra unica dal menu dell’icona di sistema: promemoria, appunti, esclusioni, tasti globali e informazioni. Nessun pulsante Salva.</p>
           </div>
           <div class="preview-stage settings-stage">
             <div class="stage-caption"><span class="live-dot"></span> Anteprima finestra Impostazioni · dati dimostrativi</div>
@@ -1756,6 +1868,10 @@ ORDER BY created_at DESC;'>
                   <button class="settings-nav-item" type="button" data-settings-tab="clipboard">
                     <span class="settings-nav-icon" aria-hidden="true">▣</span>
                     <span><strong>Appunti</strong><small>Conservazione e limiti</small></span>
+                  </button>
+                  <button class="settings-nav-item" type="button" data-settings-tab="exclusions">
+                    <span class="settings-nav-icon" aria-hidden="true">⊘</span>
+                    <span><strong>Esclusioni</strong><small>Scorciatoie e appunti</small></span>
                   </button>
                   <button class="settings-nav-item" type="button" data-settings-tab="keys">
                     <span class="settings-nav-icon" aria-hidden="true">⌨</span>
@@ -1871,6 +1987,71 @@ ORDER BY created_at DESC;'>
                     </div>
                   </section>
 
+                  <section class="settings-pane" id="settings-exclusions" aria-labelledby="settings-exclusions-title">
+                    <header class="settings-pane-head">
+                      <h3 id="settings-exclusions-title">Esclusioni</h3>
+                      <p>Scegli le applicazioni da ignorare nel promemoria delle scorciatoie e nella cattura appunti. Le due liste sono indipendenti.</p>
+                    </header>
+
+                    <div class="exclusion-panel" aria-labelledby="shortcut-exclusions-title">
+                      <div class="exclusion-panel-head">
+                        <span class="exclusion-panel-icon" aria-hidden="true">⊘</span>
+                        <div>
+                          <h4 id="shortcut-exclusions-title">Scorciatoie escluse</h4>
+                          <p>In queste applicazioni tenere premuto Ctrl non mostra il pannello delle scorciatoie.</p>
+                        </div>
+                      </div>
+                      <div class="settings-group exclusion-group">
+                        <div class="exclusion-form">
+                          <label class="exclusion-input-wrap" for="shortcut-exclusion-input">
+                            <input id="shortcut-exclusion-input" type="text" placeholder="Nome eseguibile (es. app.exe)" autocomplete="off" spellcheck="false" aria-describedby="shortcut-exclusion-error">
+                          </label>
+                          <button class="editor-button primary" type="button" id="shortcut-exclusion-add">Aggiungi</button>
+                          <button class="editor-button" type="button" data-exclusion-browse="shortcut">Scegli eseguibile…</button>
+                        </div>
+                        <p class="exclusion-error" id="shortcut-exclusion-error" role="alert"></p>
+                        <div class="exclusion-empty" id="shortcut-exclusion-empty">
+                          <strong>Nessuna applicazione esclusa</strong>
+                          <span>Le scorciatoie continuano a comparire in tutte le app.</span>
+                        </div>
+                        <div class="exclusion-list" id="shortcut-exclusion-list" role="list" aria-label="Applicazioni escluse dalle scorciatoie"></div>
+                      </div>
+                      <div class="settings-note">
+                        <strong>Confronto per nome eseguibile</strong><br>
+                        Il confronto non distingue maiuscole e minuscole e vale per tutte le app, compreso il profilo generico. Se l’eseguibile non è riconoscibile, il pannello continua a comportarsi come oggi. Sono accettati solo nomi di file che terminano con <code>.exe</code>, senza percorso.
+                      </div>
+                    </div>
+
+                    <div class="exclusion-panel" aria-labelledby="clipboard-exclusions-title">
+                      <div class="exclusion-panel-head">
+                        <span class="exclusion-panel-icon" aria-hidden="true">▧</span>
+                        <div>
+                          <h4 id="clipboard-exclusions-title">Appunti esclusi</h4>
+                          <p>Il testo copiato da queste applicazioni non viene salvato nella cronologia.</p>
+                        </div>
+                      </div>
+                      <div class="settings-group exclusion-group">
+                        <div class="exclusion-form">
+                          <label class="exclusion-input-wrap" for="clipboard-exclusion-input">
+                            <input id="clipboard-exclusion-input" type="text" placeholder="Nome eseguibile (es. app.exe)" autocomplete="off" spellcheck="false" aria-describedby="clipboard-exclusion-error">
+                          </label>
+                          <button class="editor-button primary" type="button" id="clipboard-exclusion-add">Aggiungi</button>
+                          <button class="editor-button" type="button" data-exclusion-browse="clipboard">Scegli eseguibile…</button>
+                        </div>
+                        <p class="exclusion-error" id="clipboard-exclusion-error" role="alert"></p>
+                        <div class="exclusion-empty" id="clipboard-exclusion-empty">
+                          <strong>Nessuna applicazione esclusa</strong>
+                          <span>Il testo copiato viene salvato da tutte le app.</span>
+                        </div>
+                        <div class="exclusion-list" id="clipboard-exclusion-list" role="list" aria-label="Applicazioni escluse dalla cattura appunti"></div>
+                      </div>
+                      <div class="settings-note">
+                        <strong>Origine e voci già salvate</strong><br>
+                        Il programma di origine viene riconosciuto dall’eseguibile della finestra che ha copiato: alcuni programmi che usano processi di servizio possono non essere esclusi. Il testo copiato da un’app esclusa non entra nella cronologia e non aggiorna i duplicati; le voci già salvate restano. Le due liste sono indipendenti.
+                      </div>
+                    </div>
+                  </section>
+
                   <section class="settings-pane" id="settings-keys" aria-labelledby="settings-keys-title">
                     <header class="settings-pane-head">
                       <h3 id="settings-keys-title">Tasti globali</h3>
@@ -1959,10 +2140,12 @@ ORDER BY created_at DESC;'>
                   <button class="apply-limit" type="button" id="settings-limit-confirm">Applica e riduci</button>
                 </div>
               </dialog>
+              <input type="file" id="shortcut-exclusion-file" accept=".exe" hidden>
+              <input type="file" id="clipboard-exclusion-file" accept=".exe" hidden>
             </section>
             <div class="toast" id="settings-toast" role="status" aria-live="polite"></div>
           </div>
-          <p class="prototype-note">Interazione demo: cambia sezione dalla barra interna, regola ritardo e scala, attiva la cattura, prova ad abbassare conservazione o limiti per vedere la conferma, registra un tasto globale (prova un duplicato come <b>Ctrl+Shift+V</b>) e attiva <b>Demo: simula errore di salvataggio</b> per vedere il ripristino con messaggio. Scala, percentuali e conteggi sono dimostrativi.</p>
+          <p class="prototype-note">Interazione demo: cambia sezione dalla barra interna, regola ritardo e scala, attiva la cattura, prova ad abbassare conservazione o limiti per vedere la conferma, registra un tasto globale (prova un duplicato come <b>Ctrl+Shift+V</b>), aggiungi o rimuovi applicazioni escluse (prova un nome non valido o un duplicato; con <b>Demo: simula errore di salvataggio</b> l’elenco resta invariato) e attiva <b>Demo: simula errore di salvataggio</b> per vedere il ripristino con messaggio. Le liste partono con nomi sintetici; scala, percentuali e conteggi sono dimostrativi.</p>
         </section>
       </div>
     </main>
@@ -3958,7 +4141,9 @@ ORDER BY created_at DESC;'>
         pause: ["Ctrl", "Shift", "F12"],
         history: ["Ctrl", "Shift", "V"],
         capture: ["Ctrl", "Shift", "F11"]
-      }
+      },
+      shortcutExclusions: ["registrazione-demo.exe"],
+      clipboardExclusions: ["banca-demo.exe", "password-demo.exe"]
     };
     const settingsHotkeyActions = ["pause", "history", "capture"];
     const settingsHotkeyNames = {
@@ -4052,6 +4237,81 @@ ORDER BY created_at DESC;'>
       });
     }
 
+    function renderSettingsExclusions() {
+      for (const kind of ["shortcut", "clipboard"]) {
+        const list = kind === "shortcut"
+          ? settingsState.shortcutExclusions
+          : settingsState.clipboardExclusions;
+        const empty = document.querySelector(`#${kind}-exclusion-empty`);
+        const container = document.querySelector(`#${kind}-exclusion-list`);
+        container.innerHTML = list.map((name, index) => `
+          <div class="exclusion-item" role="listitem">
+            <span class="exclusion-item-icon" aria-hidden="true">${kind === "shortcut" ? "⊘" : "▣"}</span>
+            <span class="exclusion-item-name">${settingsEscape(name)}</span>
+            <button class="exclusion-remove" type="button" data-exclusion-remove="${kind}" data-index="${index}" aria-label="Rimuovi ${settingsEscape(name)}" title="Rimuovi">×</button>
+          </div>
+        `).join("");
+        empty.hidden = list.length > 0;
+        container.hidden = list.length === 0;
+      }
+    }
+
+    function setSettingsExclusionError(kind, message) {
+      const error = document.querySelector(`#${kind}-exclusion-error`);
+      const input = document.querySelector(`#${kind}-exclusion-input`);
+      error.textContent = message;
+      input.closest(".exclusion-input-wrap").classList.toggle("invalid", Boolean(message));
+    }
+
+    function normalizeSettingsExclusion(rawValue) {
+      const value = String(rawValue || "").trim();
+      if (!value) return { error: "Inserisci il nome di un eseguibile, per esempio app.exe." };
+      if (/[\\/:]/.test(value)) return { error: "Inserisci solo il nome del file, senza percorso." };
+      if (!/\.exe$/i.test(value)) return { error: "Il nome deve terminare con .exe." };
+      if (value.length > 255) return { error: "Il nome dell’eseguibile è troppo lungo." };
+      return { value: value.toLowerCase() };
+    }
+
+    function settingsExclusionList(kind) {
+      return kind === "shortcut" ? settingsState.shortcutExclusions : settingsState.clipboardExclusions;
+    }
+
+    function addSettingsExclusion(kind, rawValue) {
+      const parsed = normalizeSettingsExclusion(rawValue);
+      if (parsed.error) {
+        setSettingsExclusionError(kind, parsed.error);
+        return false;
+      }
+      const list = settingsExclusionList(kind);
+      if (list.includes(parsed.value)) {
+        setSettingsExclusionError(kind, "Applicazione già presente nell’elenco.");
+        return false;
+      }
+      if (settingsFailSave) {
+        setSettingsExclusionError(kind, "Salvataggio non riuscito. L’elenco è rimasto invariato. (Demo)");
+        return false;
+      }
+      list.push(parsed.value);
+      document.querySelector(`#${kind}-exclusion-input`).value = "";
+      setSettingsExclusionError(kind, "");
+      renderSettingsExclusions();
+      showSettingsToast("Applicazione esclusa (demo)");
+      return true;
+    }
+
+    function removeSettingsExclusion(kind, index) {
+      const list = settingsExclusionList(kind);
+      if (!Number.isInteger(index) || !list[index]) return;
+      if (settingsFailSave) {
+        setSettingsExclusionError(kind, "Salvataggio non riuscito. L’elenco è rimasto invariato. (Demo)");
+        return;
+      }
+      list.splice(index, 1);
+      setSettingsExclusionError(kind, "");
+      renderSettingsExclusions();
+      showSettingsToast("Esclusione rimossa (demo)");
+    }
+
     function renderSettings() {
       document.querySelector("#setting-delay-value").textContent = `${settingsState.delay} ms`;
       settingsDelayInput.value = String(settingsState.delay);
@@ -4076,6 +4336,7 @@ ORDER BY created_at DESC;'>
       document.querySelector("#settings-clipboard-summary").textContent =
         `Cronologia demo: ${settingsEntries.length} voci · ${formatSettingsMiB(bytes)} · ${pinned} fissate`;
       renderSettingsHotkeys();
+      renderSettingsExclusions();
     }
 
     function settingsTrySave(apply) {
@@ -4177,6 +4438,33 @@ ORDER BY created_at DESC;'>
     settingsCaptureToggle.addEventListener("click", () => {
       settingsTrySave(() => { settingsState.capture = !settingsState.capture; });
     });
+
+    for (const kind of ["shortcut", "clipboard"]) {
+      const input = document.querySelector(`#${kind}-exclusion-input`);
+      const file = document.querySelector(`#${kind}-exclusion-file`);
+      input.addEventListener("input", () => setSettingsExclusionError(kind, ""));
+      input.addEventListener("keydown", event => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        addSettingsExclusion(kind, input.value);
+      });
+      document.querySelector(`#${kind}-exclusion-add`).addEventListener("click", () => {
+        addSettingsExclusion(kind, input.value);
+      });
+      document.querySelector(`[data-exclusion-browse="${kind}"]`).addEventListener("click", () => {
+        file.click();
+      });
+      file.addEventListener("change", () => {
+        const selected = file.files && file.files[0];
+        file.value = "";
+        if (selected) addSettingsExclusion(kind, selected.name);
+      });
+    }
+    document.querySelectorAll(".exclusion-list").forEach(container => container.addEventListener("click", event => {
+      const button = event.target.closest("[data-exclusion-remove]");
+      if (!button) return;
+      removeSettingsExclusion(button.dataset.exclusionRemove, Number(button.dataset.index));
+    }));
 
     document.querySelectorAll(".settings-stepper").forEach(stepper => {
       const kind = stepper.dataset.setting;
@@ -4368,3 +4656,4 @@ ORDER BY created_at DESC;'>
   </script>
 </body>
 </html>
+

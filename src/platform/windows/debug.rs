@@ -670,7 +670,7 @@ fn command_clipboard_set(request: &Value) -> Value {
             debug.clipboard = text.to_owned();
         }
     });
-    capture_clipboard_text(text.to_owned());
+    capture_clipboard_text(text.to_owned(), clipboard_source_excluded(app_foreground()));
     ok_with(Value::Null)
 }
 
@@ -795,6 +795,10 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "settings-cancel-limit" => handle_settings_action(10, 0, "", ""),
         "settings-open-folder" => handle_settings_action(11, 0, "", ""),
         "settings-close" => handle_settings_action(12, 0, "", ""),
+        "settings-add-shortcut-exclusion" => handle_settings_action(14, 0, text, ""),
+        "settings-remove-shortcut-exclusion" => handle_settings_action(16, index, "", ""),
+        "settings-add-clipboard-exclusion" => handle_settings_action(18, 0, text, ""),
+        "settings-remove-clipboard-exclusion" => handle_settings_action(20, index, "", ""),
         "toggle-capture" => {
             toggle_capture();
         }
@@ -933,6 +937,8 @@ fn snapshot() -> Value {
                 "history": runtime.settings.hotkey(HotkeyAction::History),
                 "capture": runtime.settings.hotkey(HotkeyAction::Capture),
             },
+            "shortcut_exclusions": runtime.settings.shortcut_exclusions().names(),
+            "clipboard_exclusions": runtime.settings.clipboard_exclusions().names(),
             "snippet_query": runtime.snippet_query,
             "history_query": runtime.history_query,
             "history_search_open": runtime.history_search_open,
