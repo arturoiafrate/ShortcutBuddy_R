@@ -2120,6 +2120,8 @@ fn update_history_view() {
         snippet_mode,
         delete_confirmation,
         delete_title,
+        preview_title,
+        preview_content,
     ) = with_runtime(|runtime| {
         if runtime.snippet_mode {
             let filtered = runtime
@@ -2145,6 +2147,7 @@ fn update_history_view() {
                     tags: snippet.tags.clone(),
                 })
                 .collect();
+            let selected = filtered.get(runtime.snippet_selected);
             (
                 runtime.snippet_query.clone(),
                 runtime.snippet_selected,
@@ -2156,6 +2159,12 @@ fn update_history_view() {
                 true,
                 runtime.delete_confirmation,
                 runtime.delete_title.clone(),
+                selected
+                    .map(|snippet| snippet.title.clone())
+                    .unwrap_or_default(),
+                selected
+                    .map(|snippet| snippet.content.clone())
+                    .unwrap_or_default(),
             )
         } else {
             let filtered = runtime
@@ -2186,6 +2195,7 @@ fn update_history_view() {
                     tags: Vec::new(),
                 })
                 .collect();
+            let selected = filtered.get(runtime.history_selected);
             (
                 runtime.history_query.clone(),
                 runtime.history_selected,
@@ -2197,6 +2207,10 @@ fn update_history_view() {
                 false,
                 false,
                 String::new(),
+                selected
+                    .map(|entry| clipboard_entry_type(&entry.text).to_owned())
+                    .unwrap_or_default(),
+                selected.map(|entry| entry.text.clone()).unwrap_or_default(),
             )
         }
     });
@@ -2206,6 +2220,8 @@ fn update_history_view() {
         pinned_count,
         query: &query,
         current: selected,
+        preview_title: &preview_title,
+        preview_content: &preview_content,
         search_open,
         search_focused,
         snippet_mode,

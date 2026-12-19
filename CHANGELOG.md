@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show the selected clipboard entry or snippet in an animated side preview panel
+  with its full text, and widen the manager window to fit it.
 - Restyle the snippet manager with shortcut-matched controls, compact actions
   and transitions; fix editor focus, Escape navigation, list clipping and
   right-aligned snippet actions; prevent held or repeated Tab key events from
