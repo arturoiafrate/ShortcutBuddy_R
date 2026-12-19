@@ -1,0 +1,572 @@
+use std::collections::HashMap;
+
+use crate::clipboard::{ClipboardRules, LimitKind};
+
+pub(crate) const HOLD_DELAY_KEY: &str = "reminder_hold_delay_ms";
+pub(crate) const OVERLAY_SCALE_KEY: &str = "reminder_overlay_scale_percent";
+pub(crate) const RETENTION_DAYS_KEY: &str = "clipboard_retention_days";
+pub(crate) const MAX_ENTRIES_KEY: &str = "clipboard_max_entries";
+pub(crate) const MAX_HISTORY_MIB_KEY: &str = "clipboard_max_history_mib";
+pub(crate) const PAUSE_HOTKEY_KEY: &str = "hotkey_pause_reminder";
+pub(crate) const HISTORY_HOTKEY_KEY: &str = "hotkey_open_manager";
+pub(crate) const CAPTURE_HOTKEY_KEY: &str = "hotkey_toggle_capture";
+
+pub(crate) const HOLD_DELAY_MIN_MS: u32 = 200;
+pub(crate) const HOLD_DELAY_MAX_MS: u32 = 1000;
+pub(crate) const HOLD_DELAY_STEP_MS: u32 = 50;
+pub(crate) const HOLD_DELAY_DEFAULT_MS: u32 = 300;
+
+pub(crate) const OVERLAY_SCALE_MIN: u32 = 75;
+pub(crate) const OVERLAY_SCALE_MAX: u32 = 125;
+pub(crate) const OVERLAY_SCALE_STEP: u32 = 5;
+pub(crate) const OVERLAY_SCALE_DEFAULT: u32 = 100;
+
+pub(crate) const RETENTION_DAYS_MIN: u32 = 1;
+pub(crate) const RETENTION_DAYS_MAX: u32 = 365;
+pub(crate) const RETENTION_DAYS_DEFAULT: u32 = 30;
+
+pub(crate) const MAX_ENTRIES_MIN: u32 = 50;
+pub(crate) const MAX_ENTRIES_MAX: u32 = 2000;
+pub(crate) const MAX_ENTRIES_STEP: u32 = 50;
+pub(crate) const MAX_ENTRIES_DEFAULT: u32 = 500;
+
+pub(crate) const MAX_HISTORY_MIB_MIN: u32 = 1;
+pub(crate) const MAX_HISTORY_MIB_MAX: u32 = 50;
+pub(crate) const MAX_HISTORY_MIB_STEP: u32 = 1;
+pub(crate) const MAX_HISTORY_MIB_DEFAULT: u32 = 10;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum HotkeyAction {
+    Pause,
+    History,
+    Capture,
+}
+
+impl HotkeyAction {
+    pub(crate) const ALL: [Self; 3] = [Self::Pause, Self::History, Self::Capture];
+
+    pub(crate) fn index(self) -> i32 {
+        match self {
+            Self::Pause => 0,
+            Self::History => 1,
+            Self::Capture => 2,
+        }
+    }
+
+    pub(crate) fn from_index(index: i32) -> Option<Self> {
+        match index {
+            0 => Some(Self::Pause),
+            1 => Some(Self::History),
+            2 => Some(Self::Capture),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn preference_key(self) -> &'static str {
+        match self {
+            Self::Pause => PAUSE_HOTKEY_KEY,
+            Self::History => HISTORY_HOTKEY_KEY,
+            Self::Capture => CAPTURE_HOTKEY_KEY,
+        }
+    }
+
+    fn default_tokens(self) -> Vec<String> {
+        let tokens: &[&str] = match self {
+            Self::Pause => &["Ctrl", "Shift", "F12"],
+            Self::History => &["Ctrl", "Shift", "V"],
+            Self::Capture => &["Ctrl", "Shift", "F11"],
+        };
+        tokens.iter().map(|token| (*token).to_owned()).collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum HotkeyError {
+    Invalid,
+    MissingModifier,
+    UnsupportedKey,
+    Conflict(HotkeyAction),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Settings {
+    hold_delay_ms: u32,
+    overlay_scale_percent: u32,
+    retention_days: u32,
+    max_entries: u32,
+    max_history_mib: u32,
+    hotkeys: [Vec<String>; 3],
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            hold_delay_ms: HOLD_DELAY_DEFAULT_MS,
+            overlay_scale_percent: OVERLAY_SCALE_DEFAULT,
+            retention_days: RETENTION_DAYS_DEFAULT,
+            max_entries: MAX_ENTRIES_DEFAULT,
+            max_history_mib: MAX_HISTORY_MIB_DEFAULT,
+            hotkeys: [
+                HotkeyAction::Pause.default_tokens(),
+                HotkeyAction::History.default_tokens(),
+                HotkeyAction::Capture.default_tokens(),
+            ],
+        }
+    }
+}
+
+impl Settings {
+    pub(crate) fn load(values: &HashMap<String, String>) -> Self {
+        let mut loaded_hotkeys = Vec::with_capacity(3);
+        let mut invalid_hotkey = false;
+        for action in HotkeyAction::ALL {
+            match values.get(action.preference_key()) {
+                Some(value) => match decode_hotkey(value) {
+                    Ok(chord) => loaded_hotkeys.push(chord),
+                    Err(_) => invalid_hotkey = true,
+                },
+                None => loaded_hotkeys.push(action.default_tokens()),
+            }
+        }
+        let unique = !invalid_hotkey
+            && loaded_hotkeys.len() == 3
+            && loaded_hotkeys.iter().enumerate().all(|(index, chord)| {
+                loaded_hotkeys
+                    .iter()
+                    .enumerate()
+                    .all(|(other, candidate)| other == index || candidate != chord)
+            });
+        let hotkeys = if unique {
+            [
+                loaded_hotkeys[0].clone(),
+                loaded_hotkeys[1].clone(),
+                loaded_hotkeys[2].clone(),
+            ]
+        } else {
+            Self::default().hotkeys
+        };
+        Self {
+            hold_delay_ms: values
+                .get(HOLD_DELAY_KEY)
+                .and_then(|value| parse_bounded(value, HOLD_DELAY_MIN_MS, HOLD_DELAY_MAX_MS))
+                .filter(|value| on_step(*value, HOLD_DELAY_MIN_MS, HOLD_DELAY_STEP_MS))
+                .unwrap_or(HOLD_DELAY_DEFAULT_MS),
+            overlay_scale_percent: values
+                .get(OVERLAY_SCALE_KEY)
+                .and_then(|value| parse_bounded(value, OVERLAY_SCALE_MIN, OVERLAY_SCALE_MAX))
+                .filter(|value| on_step(*value, OVERLAY_SCALE_MIN, OVERLAY_SCALE_STEP))
+                .unwrap_or(OVERLAY_SCALE_DEFAULT),
+            retention_days: values
+                .get(RETENTION_DAYS_KEY)
+                .and_then(|value| parse_bounded(value, RETENTION_DAYS_MIN, RETENTION_DAYS_MAX))
+                .unwrap_or(RETENTION_DAYS_DEFAULT),
+            max_entries: values
+                .get(MAX_ENTRIES_KEY)
+                .and_then(|value| parse_bounded(value, MAX_ENTRIES_MIN, MAX_ENTRIES_MAX))
+                .filter(|value| on_step(*value, MAX_ENTRIES_MIN, MAX_ENTRIES_STEP))
+                .unwrap_or(MAX_ENTRIES_DEFAULT),
+            max_history_mib: values
+                .get(MAX_HISTORY_MIB_KEY)
+                .and_then(|value| parse_bounded(value, MAX_HISTORY_MIB_MIN, MAX_HISTORY_MIB_MAX))
+                .unwrap_or(MAX_HISTORY_MIB_DEFAULT),
+            hotkeys,
+        }
+    }
+
+    pub(crate) fn hold_delay_ms(&self) -> u32 {
+        self.hold_delay_ms
+    }
+
+    pub(crate) fn overlay_scale_percent(&self) -> u32 {
+        self.overlay_scale_percent
+    }
+
+    pub(crate) fn retention_days(&self) -> u32 {
+        self.retention_days
+    }
+
+    pub(crate) fn max_entries(&self) -> u32 {
+        self.max_entries
+    }
+
+    pub(crate) fn max_history_mib(&self) -> u32 {
+        self.max_history_mib
+    }
+
+    pub(crate) fn limit_value(&self, kind: LimitKind) -> u32 {
+        match kind {
+            LimitKind::RetentionDays => self.retention_days,
+            LimitKind::MaxEntries => self.max_entries,
+            LimitKind::MaxHistoryMib => self.max_history_mib,
+        }
+    }
+
+    pub(crate) fn limit_step(kind: LimitKind) -> u32 {
+        match kind {
+            LimitKind::RetentionDays => 1,
+            LimitKind::MaxEntries => MAX_ENTRIES_STEP,
+            LimitKind::MaxHistoryMib => MAX_HISTORY_MIB_STEP,
+        }
+    }
+
+    pub(crate) fn limit_min(kind: LimitKind) -> u32 {
+        match kind {
+            LimitKind::RetentionDays => RETENTION_DAYS_MIN,
+            LimitKind::MaxEntries => MAX_ENTRIES_MIN,
+            LimitKind::MaxHistoryMib => MAX_HISTORY_MIB_MIN,
+        }
+    }
+
+    pub(crate) fn limit_max(kind: LimitKind) -> u32 {
+        match kind {
+            LimitKind::RetentionDays => RETENTION_DAYS_MAX,
+            LimitKind::MaxEntries => MAX_ENTRIES_MAX,
+            LimitKind::MaxHistoryMib => MAX_HISTORY_MIB_MAX,
+        }
+    }
+
+    pub(crate) fn clipboard_rules(&self) -> ClipboardRules {
+        ClipboardRules {
+            max_entries: self.max_entries as usize,
+            max_history_bytes: self.max_history_mib as usize * 1024 * 1024,
+            retention_seconds: i64::from(self.retention_days) * 24 * 60 * 60,
+        }
+    }
+
+    pub(crate) fn set_hold_delay_ms(&mut self, value: u32) -> bool {
+        if !in_range(value, HOLD_DELAY_MIN_MS, HOLD_DELAY_MAX_MS)
+            || !on_step(value, HOLD_DELAY_MIN_MS, HOLD_DELAY_STEP_MS)
+        {
+            return false;
+        }
+        self.hold_delay_ms = value;
+        true
+    }
+
+    pub(crate) fn set_overlay_scale_percent(&mut self, value: u32) -> bool {
+        if !in_range(value, OVERLAY_SCALE_MIN, OVERLAY_SCALE_MAX)
+            || !on_step(value, OVERLAY_SCALE_MIN, OVERLAY_SCALE_STEP)
+        {
+            return false;
+        }
+        self.overlay_scale_percent = value;
+        true
+    }
+
+    pub(crate) fn set_limit(&mut self, kind: LimitKind, value: u32) -> bool {
+        let valid = in_range(value, Self::limit_min(kind), Self::limit_max(kind))
+            && on_step(value, Self::limit_min(kind), Self::limit_step(kind));
+        if !valid {
+            return false;
+        }
+        match kind {
+            LimitKind::RetentionDays => self.retention_days = value,
+            LimitKind::MaxEntries => self.max_entries = value,
+            LimitKind::MaxHistoryMib => self.max_history_mib = value,
+        }
+        true
+    }
+
+    pub(crate) fn hotkey(&self, action: HotkeyAction) -> &[String] {
+        &self.hotkeys[action.index() as usize]
+    }
+
+    pub(crate) fn hotkey_json(&self, action: HotkeyAction) -> String {
+        serde_json::to_string(self.hotkey(action)).unwrap_or_else(|_| "[]".to_owned())
+    }
+
+    pub(crate) fn set_hotkey(
+        &mut self,
+        action: HotkeyAction,
+        tokens: &[String],
+    ) -> Result<(), HotkeyError> {
+        let normalized = normalize_hotkey(tokens)?;
+        for other in HotkeyAction::ALL {
+            if other != action && self.hotkey(other) == normalized.as_slice() {
+                return Err(HotkeyError::Conflict(other));
+            }
+        }
+        self.hotkeys[action.index() as usize] = normalized;
+        Ok(())
+    }
+}
+
+fn parse_bounded(value: &str, minimum: u32, maximum: u32) -> Option<u32> {
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|value| in_range(*value, minimum, maximum))
+}
+
+fn in_range(value: u32, minimum: u32, maximum: u32) -> bool {
+    (minimum..=maximum).contains(&value)
+}
+
+fn on_step(value: u32, minimum: u32, step: u32) -> bool {
+    (value - minimum).is_multiple_of(step)
+}
+
+fn decode_hotkey(value: &str) -> Result<Vec<String>, HotkeyError> {
+    let tokens: Vec<String> = serde_json::from_str(value).map_err(|_| HotkeyError::Invalid)?;
+    normalize_hotkey(&tokens)
+}
+
+fn normalize_hotkey(tokens: &[String]) -> Result<Vec<String>, HotkeyError> {
+    if tokens.is_empty() {
+        return Err(HotkeyError::Invalid);
+    }
+    let mut ctrl = false;
+    let mut shift = false;
+    let mut alt = false;
+    let mut primary: Option<String> = None;
+    for token in tokens {
+        if token == "Win" {
+            return Err(HotkeyError::UnsupportedKey);
+        }
+        if let Some(flag) = match token.as_str() {
+            "Ctrl" => Some(&mut ctrl),
+            "Shift" => Some(&mut shift),
+            "Alt" => Some(&mut alt),
+            _ => None,
+        } {
+            if *flag {
+                return Err(HotkeyError::Invalid);
+            }
+            *flag = true;
+            continue;
+        }
+        if primary.is_some() || !is_supported_global_key(token) {
+            return Err(HotkeyError::UnsupportedKey);
+        }
+        primary = Some(token.clone());
+    }
+    if !ctrl && !shift && !alt {
+        return Err(HotkeyError::MissingModifier);
+    }
+    let Some(primary) = primary else {
+        return Err(HotkeyError::Invalid);
+    };
+    let mut normalized = Vec::with_capacity(4);
+    if ctrl {
+        normalized.push("Ctrl".to_owned());
+    }
+    if shift {
+        normalized.push("Shift".to_owned());
+    }
+    if alt {
+        normalized.push("Alt".to_owned());
+    }
+    normalized.push(primary);
+    Ok(normalized)
+}
+
+fn is_supported_global_key(token: &str) -> bool {
+    if token.len() == 1 {
+        let byte = token.as_bytes()[0];
+        return byte.is_ascii_uppercase() || byte.is_ascii_digit();
+    }
+    if matches!(
+        token,
+        "Backspace"
+            | "Tab"
+            | "Enter"
+            | "Escape"
+            | "Space"
+            | "Delete"
+            | "Insert"
+            | "Home"
+            | "End"
+            | "PageUp"
+            | "PageDown"
+            | "Left"
+            | "Up"
+            | "Right"
+            | "Down"
+            | "NumpadAdd"
+            | "NumpadSubtract"
+            | "NumpadDivide"
+    ) {
+        return true;
+    }
+    token
+        .strip_prefix('F')
+        .and_then(|number| number.parse::<u8>().ok())
+        .is_some_and(|number| (1..=24).contains(&number))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn preferences(entries: &[(&str, &str)]) -> HashMap<String, String> {
+        entries
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    fn chord(tokens: &[&str]) -> Vec<String> {
+        tokens.iter().map(|token| (*token).to_owned()).collect()
+    }
+
+    #[test]
+    fn defaults_match_the_previous_fixed_behaviour() {
+        let settings = Settings::default();
+        assert_eq!(settings.hold_delay_ms(), 300);
+        assert_eq!(settings.overlay_scale_percent(), 100);
+        assert_eq!(settings.clipboard_rules(), ClipboardRules::default());
+        assert_eq!(
+            settings.hotkey(HotkeyAction::Pause),
+            chord(&["Ctrl", "Shift", "F12"])
+        );
+        assert_eq!(
+            settings.hotkey(HotkeyAction::History),
+            chord(&["Ctrl", "Shift", "V"])
+        );
+        assert_eq!(
+            settings.hotkey(HotkeyAction::Capture),
+            chord(&["Ctrl", "Shift", "F11"])
+        );
+    }
+
+    #[test]
+    fn missing_and_invalid_preferences_fall_back_to_defaults() {
+        let loaded = Settings::load(&preferences(&[
+            (HOLD_DELAY_KEY, "350"),
+            (OVERLAY_SCALE_KEY, "999"),
+            (RETENTION_DAYS_KEY, "not-a-number"),
+            (MAX_ENTRIES_KEY, "150"),
+            (MAX_HISTORY_MIB_KEY, "0"),
+            (PAUSE_HOTKEY_KEY, r#"["Ctrl","Alt","P"]"#),
+            (HISTORY_HOTKEY_KEY, r#"["Ctrl","Shift","V"]"#),
+            (CAPTURE_HOTKEY_KEY, r#"["Ctrl","Shift","V"]"#),
+        ]));
+        assert_eq!(loaded.hold_delay_ms(), 350);
+        assert_eq!(loaded.overlay_scale_percent(), 100);
+        assert_eq!(loaded.retention_days(), 30);
+        assert_eq!(loaded.max_entries(), 150);
+        assert_eq!(loaded.max_history_mib(), 10);
+        assert_eq!(
+            loaded.hotkey(HotkeyAction::Pause),
+            chord(&["Ctrl", "Shift", "F12"])
+        );
+        assert_eq!(
+            loaded.hotkey(HotkeyAction::History),
+            chord(&["Ctrl", "Shift", "V"])
+        );
+        assert_eq!(
+            loaded.hotkey(HotkeyAction::Capture),
+            chord(&["Ctrl", "Shift", "F11"])
+        );
+    }
+
+    #[test]
+    fn one_stored_hotkey_keeps_its_value_while_missing_ones_use_defaults() {
+        let loaded = Settings::load(&preferences(&[(PAUSE_HOTKEY_KEY, r#"["Ctrl","Alt","P"]"#)]));
+        assert_eq!(
+            loaded.hotkey(HotkeyAction::Pause),
+            chord(&["Ctrl", "Alt", "P"])
+        );
+        assert_eq!(
+            loaded.hotkey(HotkeyAction::History),
+            chord(&["Ctrl", "Shift", "V"])
+        );
+        assert_eq!(
+            loaded.hotkey(HotkeyAction::Capture),
+            chord(&["Ctrl", "Shift", "F11"])
+        );
+    }
+
+    #[test]
+    fn valid_preferences_and_hotkeys_load_and_survive_out_of_order_modifiers() {
+        let loaded = Settings::load(&preferences(&[
+            (HOLD_DELAY_KEY, "750"),
+            (OVERLAY_SCALE_KEY, "125"),
+            (RETENTION_DAYS_KEY, "365"),
+            (MAX_ENTRIES_KEY, "150"),
+            (MAX_HISTORY_MIB_KEY, "25"),
+            (PAUSE_HOTKEY_KEY, r#"["F9","Alt","Ctrl"]"#),
+            (HISTORY_HOTKEY_KEY, r#"["Shift","Ctrl","H"]"#),
+            (CAPTURE_HOTKEY_KEY, r#"["Ctrl","Shift","F11"]"#),
+        ]));
+        assert_eq!(loaded.hold_delay_ms(), 750);
+        assert_eq!(loaded.overlay_scale_percent(), 125);
+        assert_eq!(loaded.retention_days(), 365);
+        assert_eq!(loaded.max_entries(), 150);
+        assert_eq!(loaded.max_history_mib(), 25);
+        assert_eq!(
+            loaded.hotkey(HotkeyAction::Pause),
+            chord(&["Ctrl", "Alt", "F9"])
+        );
+        assert_eq!(
+            loaded.hotkey(HotkeyAction::History),
+            chord(&["Ctrl", "Shift", "H"])
+        );
+    }
+
+    #[test]
+    fn setters_reject_out_of_range_and_off_step_values() {
+        let mut settings = Settings::default();
+        assert!(settings.set_hold_delay_ms(200));
+        assert!(settings.set_hold_delay_ms(1000));
+        assert!(!settings.set_hold_delay_ms(199));
+        assert!(!settings.set_hold_delay_ms(225));
+        assert!(!settings.set_hold_delay_ms(1050));
+        assert!(settings.set_overlay_scale_percent(75));
+        assert!(settings.set_overlay_scale_percent(125));
+        assert!(!settings.set_overlay_scale_percent(80 - 1));
+        assert!(!settings.set_overlay_scale_percent(101));
+        assert!(settings.set_limit(LimitKind::RetentionDays, 1));
+        assert!(settings.set_limit(LimitKind::RetentionDays, 365));
+        assert!(!settings.set_limit(LimitKind::RetentionDays, 0));
+        assert!(!settings.set_limit(LimitKind::RetentionDays, 366));
+        assert!(settings.set_limit(LimitKind::MaxEntries, 50));
+        assert!(settings.set_limit(LimitKind::MaxEntries, 2000));
+        assert!(!settings.set_limit(LimitKind::MaxEntries, 75));
+        assert!(!settings.set_limit(LimitKind::MaxEntries, 2050));
+        assert!(settings.set_limit(LimitKind::MaxHistoryMib, 50));
+        assert!(!settings.set_limit(LimitKind::MaxHistoryMib, 0));
+        assert!(!settings.set_limit(LimitKind::MaxHistoryMib, 51));
+        assert_eq!(
+            settings.clipboard_rules().max_history_bytes,
+            50 * 1024 * 1024
+        );
+    }
+
+    #[test]
+    fn hotkey_validation_requires_a_supported_chord_and_rejects_duplicates() {
+        let mut settings = Settings::default();
+        assert_eq!(
+            settings.set_hotkey(HotkeyAction::Pause, &chord(&["F9"])),
+            Err(HotkeyError::MissingModifier)
+        );
+        assert_eq!(
+            settings.set_hotkey(HotkeyAction::Pause, &chord(&["Ctrl"])),
+            Err(HotkeyError::Invalid)
+        );
+        assert_eq!(
+            settings.set_hotkey(HotkeyAction::Pause, &chord(&["Ctrl", "Win", "K"])),
+            Err(HotkeyError::UnsupportedKey)
+        );
+        assert_eq!(
+            settings.set_hotkey(HotkeyAction::Pause, &chord(&["Ctrl", "?"])),
+            Err(HotkeyError::UnsupportedKey)
+        );
+        assert_eq!(
+            settings.set_hotkey(HotkeyAction::Pause, &chord(&["Ctrl", "Shift", "V"])),
+            Err(HotkeyError::Conflict(HotkeyAction::History))
+        );
+        assert_eq!(
+            settings.hotkey(HotkeyAction::Pause),
+            chord(&["Ctrl", "Shift", "F12"])
+        );
+        assert_eq!(
+            settings.set_hotkey(HotkeyAction::Pause, &chord(&["Alt", "Ctrl", "K"])),
+            Ok(())
+        );
+        assert_eq!(
+            settings.hotkey(HotkeyAction::Pause),
+            chord(&["Ctrl", "Alt", "K"])
+        );
+    }
+}

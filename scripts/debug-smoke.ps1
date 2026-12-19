@@ -952,6 +952,155 @@ function Test-SimulatedMode {
     }
 }
 
+function Test-SettingsMode {
+    Write-Host "== Settings debug mode =="
+    $dataDir = New-DebugDataDir 'settings'
+    $app = $null
+    try {
+        $app = Start-DebugApp $dataDir
+        $s = Get-State $app
+        Assert-True ($s.runtime.monitor -eq 'running') 'settings test starts with monitor running'
+        Assert-True ($s.runtime.hold_delay_ms -eq 300 -and $s.runtime.overlay_scale_percent -eq 100) 'default reminder settings active'
+        Assert-True ($s.runtime.retention_days -eq 30 -and $s.runtime.max_entries -eq 500 -and $s.runtime.max_history_mib -eq 10) 'default clipboard settings active'
+        Assert-True (($s.runtime.hotkeys.pause -join '+') -eq 'Ctrl+Shift+F12') 'default pause hotkey active'
+
+        Invoke-Action $app 'open-settings' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.settings_visible -eq $true -and $s.runtime.monitor -eq 'paused') 'settings opens from the tray action and pauses the reminder'
+        Assert-True ($s.settings.hold_delay_text -eq '300 ms' -and $s.settings.overlay_scale_text -eq '100%') 'settings view exposes initial values'
+        Assert-True ($s.settings.history_summary -like 'Cronologia: 0 voci*') 'settings view summarizes empty history'
+
+        Invoke-Action $app 'settings-set-delay' @{ index = 650 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.hold_delay_ms -eq 650 -and $s.settings.hold_delay_text -eq '650 ms') 'delay slider updates and persists'
+        Invoke-Action $app 'settings-set-delay' @{ index = 625 } | Out-Null
+        Assert-True ((Get-State $app).runtime.hold_delay_ms -eq 650) 'off-step delay is ignored'
+        Invoke-Action $app 'settings-set-scale' @{ index = 120 } | Out-Null
+        Assert-True ((Get-State $app).runtime.overlay_scale_percent -eq 120) 'overlay scale updates'
+        Invoke-Action $app 'settings-set-scale' @{ index = 123 } | Out-Null
+        Assert-True ((Get-State $app).runtime.overlay_scale_percent -eq 120) 'off-step overlay scale is ignored'
+
+        Invoke-Action $app 'settings-tab' @{ index = 1 } | Out-Null
+        Invoke-Action $app 'settings-toggle-capture' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.capture_enabled -eq $true -and $s.settings.capture_enabled -eq $true -and $s.settings.capture_state -eq 'Attiva') 'settings capture switch enables capture'
+        Invoke-Action $app 'toggle-capture' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.capture_enabled -eq $false -and $s.settings.capture_enabled -eq $false -and $s.settings.capture_state -eq 'Disattivata') 'tray capture action syncs the settings view'
+
+        Invoke-Action $app 'settings-tab' @{ index = 2 } | Out-Null
+        Invoke-Action $app 'settings-start-record' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.settings_recording -eq 0 -and $s.settings.recording -eq 0) 'hotkey recording starts'
+        Invoke-Action $app 'settings-record-key' @{ index = 0; text = 'Ctrl'; text2 = 'down' } | Out-Null
+        Invoke-Action $app 'settings-record-key' @{ index = 0; text = 'Shift'; text2 = 'down' } | Out-Null
+        Invoke-Action $app 'settings-record-key' @{ index = 0; text = 'V'; text2 = 'down' } | Out-Null
+        $s = Get-State $app
+        Assert-True (($s.settings.capture_tokens -join ',') -eq 'Ctrl,Shift,V') 'recording shows live key tokens'
+        Invoke-Action $app 'settings-record-key' @{ index = 0; text = 'V'; text2 = 'up' } | Out-Null
+        Invoke-Action $app 'settings-record-key' @{ index = 0; text = 'Shift'; text2 = 'up' } | Out-Null
+        Invoke-Action $app 'settings-record-key' @{ index = 0; text = 'Ctrl'; text2 = 'up' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.settings.feedback_error -eq $true -and $s.settings.feedback_text -like '*Apri gestore appunti*') 'duplicate hotkey names the conflicting action'
+        Assert-True ($s.runtime.settings_recording -eq 0 -and (($s.settings.pause_keys -join '+') -eq 'Ctrl+Shift+F12')) 'duplicate keeps recording and the previous chord'
+        Invoke-Action $app 'settings-record-key' @{ index = 0; text = 'Escape'; text2 = 'down' } | Out-Null
+        Assert-True ((Get-State $app).runtime.settings_recording -eq -1) 'Escape cancels hotkey recording'
+
+        Invoke-Action $app 'settings-start-record' @{ index = 0 } | Out-Null
+        foreach ($keyEvent in @(
+            @('Ctrl', 'down'), @('Alt', 'down'), @('P', 'down'),
+            @('P', 'up'), @('Alt', 'up'), @('Ctrl', 'up')
+        )) {
+            Invoke-Action $app 'settings-record-key' @{ index = 0; text = $keyEvent[0]; text2 = $keyEvent[1] } | Out-Null
+        }
+        $s = Get-State $app
+        Assert-True (($s.settings.pause_keys -join '+') -eq 'Ctrl+Alt+P' -and $s.settings.feedback_error -eq $false) 'valid chord replaces the pause hotkey'
+        Assert-True (($s.runtime.hotkeys.pause -join '+') -eq 'Ctrl+Alt+P' -and $s.runtime.settings_recording -eq -1) 'new hotkey is active and recording stops'
+
+        Invoke-Action $app 'settings-open-folder' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.opened -contains $dataDir) 'open folder action uses the data directory'
+        Invoke-Action $app 'open-settings' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.settings_tab -eq 2 -and $s.runtime.settings_visible -eq $true) 'second open reuses the settings window'
+        Invoke-Action $app 'settings-close' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.settings_visible -eq $false -and $s.runtime.monitor -eq 'running') 'closing settings resumes the previously running reminder'
+
+        Invoke-Command $app 'foreground' @{ exe = 'unknown-app.exe' } | Out-Null
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 300
+        Assert-True ((Get-State $app).overlay.open -eq $false) 'custom delay keeps the overlay closed before 650 ms'
+        Wait-Ms 380
+        Assert-True ((Get-State $app).overlay.open -eq $true) 'custom delay opens the overlay after 650 ms'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Send-Key $app 'Shift' 'down' | Out-Null
+        Tap-Key $app 'F12'
+        Send-Key $app 'Shift' 'up' | Out-Null
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        Assert-True ((Get-State $app).runtime.monitor -eq 'running') 'old pause chord no longer pauses the monitor'
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Send-Key $app 'Alt' 'down' | Out-Null
+        Tap-Key $app 'P'
+        Send-Key $app 'Alt' 'up' | Out-Null
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        Assert-True ((Get-State $app).runtime.monitor -eq 'paused') 'new pause chord pauses the monitor'
+        Invoke-Action $app 'resume-monitor' | Out-Null
+
+        Invoke-Action $app 'pause-monitor' | Out-Null
+        Invoke-Action $app 'open-settings' | Out-Null
+        Invoke-Action $app 'settings-close' | Out-Null
+        Assert-True ((Get-State $app).runtime.monitor -eq 'paused') 'closing settings keeps a pre-paused monitor paused'
+        Invoke-Action $app 'resume-monitor' | Out-Null
+
+        Invoke-Action $app 'toggle-capture' | Out-Null
+        for ($i = 1; $i -le 55; $i++) {
+            Invoke-Command $app 'clipboard-set' @{ text = "entry-$i" } | Out-Null
+        }
+        Invoke-Action $app 'open-settings' | Out-Null
+        Invoke-Action $app 'settings-tab' @{ index = 1 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.settings.history_summary -like 'Cronologia: 55 voci*') 'history summary reflects captured entries'
+        for ($i = 0; $i -lt 8; $i++) {
+            Invoke-Action $app 'settings-max-entries-step' @{ index = -1 } | Out-Null
+        }
+        $s = Get-State $app
+        Assert-True ($s.runtime.max_entries -eq 100 -and $s.settings.limit_open -eq $false) 'non-destructive lowerings apply immediately'
+        Invoke-Action $app 'settings-max-entries-step' @{ index = -1 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.settings.limit_open -eq $true -and $s.settings.limit_removed -eq '5 voci' -and $s.runtime.max_entries -eq 100) 'destructive lowering waits for confirmation'
+        Assert-True ($s.settings.limit_summary -like '*da 100 voci a 50 voci*5 voci*') 'confirmation reports the entries to remove'
+        Invoke-Action $app 'settings-cancel-limit' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.settings.limit_open -eq $false -and $s.runtime.max_entries -eq 100 -and $s.settings.history_summary -like 'Cronologia: 55 voci*') 'cancel keeps limit and entries unchanged'
+        Invoke-Action $app 'settings-max-entries-step' @{ index = -1 } | Out-Null
+        Invoke-Action $app 'settings-confirm-limit' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.max_entries -eq 50 -and $s.settings.max_entries_text -eq '50 voci' -and $s.settings.history_summary -like 'Cronologia: 50 voci*') 'confirm prunes entries and saves the limit'
+
+        Stop-DebugApp $app
+        $app = $null
+        $app = Start-DebugApp $dataDir
+        $s = Get-State $app
+        Assert-True ($s.runtime.hold_delay_ms -eq 650 -and $s.runtime.overlay_scale_percent -eq 120) 'reminder settings persist across restart'
+        Assert-True (($s.runtime.hotkeys.pause -join '+') -eq 'Ctrl+Alt+P') 'custom hotkey persists across restart'
+        Assert-True ($s.runtime.max_entries -eq 50 -and $s.runtime.retention_days -eq 30 -and $s.runtime.max_history_mib -eq 10) 'clipboard limit persists across restart'
+        Invoke-Action $app 'open-settings' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.settings.max_entries_text -eq '50 voci' -and $s.settings.history_summary -like 'Cronologia: 50 voci*') 'reopened settings shows persisted values'
+    } finally {
+        Stop-DebugApp $app
+        if (-not $KeepData) {
+            try { Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue } catch {}
+            if ($app) { try { Remove-Item -Force $app.ErrorLog, ($app.ErrorLog + '.stdout') -ErrorAction SilentlyContinue } catch {} }
+        } else {
+            Write-Host "  data kept at $dataDir"
+        }
+    }
+}
+
 function Test-RealIoMode {
     Write-Host "== Real-IO debug mode =="
     $dataDir = New-DebugDataDir 'real'
@@ -1018,7 +1167,10 @@ function Test-RealIoMode {
     }
 }
 
-if (-not $SkipSimulated) { Test-SimulatedMode }
+if (-not $SkipSimulated) {
+    Test-SimulatedMode
+    Test-SettingsMode
+}
 if (-not $SkipRealIo) { Test-RealIoMode }
 
 if ($script:Failures -gt 0) {

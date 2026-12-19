@@ -976,6 +976,349 @@
     .catalog-status.ok { color: var(--green); }
     .catalog-window .window-foot { border-top: 0; }
 
+    /* Settings window prototype */
+    .settings-stage { min-height: 720px; height: min(88vh, 900px); }
+    .settings-window {
+      display: flex;
+      width: min(960px, calc(100% - 32px));
+      height: min(80vh, 740px);
+      min-height: 600px;
+      flex-direction: column;
+    }
+    .settings-icon {
+      display: grid;
+      place-items: center;
+      color: var(--accent);
+      background: linear-gradient(145deg, #303858, #1b2030);
+    }
+    .settings-body {
+      position: relative;
+      display: grid;
+      flex: 1;
+      grid-template-columns: 214px minmax(0, 1fr);
+      min-height: 0;
+      border-top: 1px solid #ffffff0b;
+    }
+    .settings-nav {
+      display: flex;
+      min-height: 0;
+      flex-direction: column;
+      gap: 4px;
+      padding: 13px 10px;
+      border-right: 1px solid #ffffff0b;
+      background: #0d1017aa;
+    }
+    .settings-nav-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 10px;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      color: var(--muted);
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+      font: inherit;
+    }
+    .settings-nav-item:hover { color: var(--text); background: #ffffff08; }
+    .settings-nav-item.active {
+      border-color: #94a6ff38;
+      color: #dce2ff;
+      background: linear-gradient(90deg, #7188fa22, #7188fa0b);
+    }
+    .settings-nav-icon { flex: 0 0 auto; width: 20px; color: var(--accent); font-size: 15px; text-align: center; }
+    .settings-nav-item:not(.active) .settings-nav-icon { color: #7f89a6; }
+    .settings-nav-item strong { display: block; font-size: 12px; font-weight: 650; }
+    .settings-nav-item small { display: block; margin-top: 1px; color: var(--faint); font-size: 9.5px; }
+    .settings-nav-item.active small { color: #9da8c8; }
+    .settings-panes { min-height: 0; padding: 20px 24px 22px; overflow: auto; }
+    .settings-pane { display: none; }
+    .settings-pane.active { display: block; animation: appear .18s ease-out; }
+    .settings-pane-head { margin-bottom: 14px; }
+    .settings-pane-head h3 { margin: 0 0 3px; font-size: 17px; letter-spacing: -.02em; }
+    .settings-pane-head p { margin: 0; color: var(--muted); font-size: 11px; }
+    .settings-alert {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: 0 0 13px;
+      padding: 9px 11px;
+      border: 1px solid #f43f5e55;
+      border-radius: 9px;
+      color: #fda4af;
+      background: #f43f5e14;
+      font-size: 10.5px;
+      line-height: 1.45;
+    }
+    .settings-alert[hidden] { display: none; }
+    .settings-alert::before {
+      display: grid;
+      flex: 0 0 auto;
+      width: 15px;
+      height: 15px;
+      place-items: center;
+      border-radius: 50%;
+      background: #f43f5e33;
+      color: #fecdd3;
+      content: "!";
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .settings-group {
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #ffffff03;
+    }
+    .settings-group + .settings-group { margin-top: 10px; }
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 22px;
+      padding: 12px 14px;
+    }
+    .setting-row + .setting-row { border-top: 1px solid #ffffff0b; }
+    .setting-copy { min-width: 0; flex: 1; }
+    .setting-copy label, .setting-copy strong { display: block; color: #dce2ff; font-size: 12px; font-weight: 600; }
+    .setting-copy p { margin: 3px 0 0; color: var(--muted); font-size: 10.5px; line-height: 1.45; }
+    .setting-control {
+      display: flex;
+      flex: 0 0 auto;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 5px;
+    }
+    .setting-value {
+      min-width: 70px;
+      color: #dce2ff;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      text-align: right;
+    }
+    .setting-value.active { color: var(--green); }
+    .setting-range {
+      width: 210px;
+      margin: 0;
+      accent-color: var(--accent-strong);
+      cursor: pointer;
+    }
+    .setting-range:focus-visible { outline: 2px solid #8296ff88; outline-offset: 3px; }
+    .setting-range-labels {
+      display: flex;
+      justify-content: space-between;
+      width: 210px;
+      color: var(--faint);
+      font-size: 9px;
+      font-variant-numeric: tabular-nums;
+    }
+    .settings-overlay-preview {
+      position: relative;
+      display: grid;
+      width: 210px;
+      height: 96px;
+      margin-top: 3px;
+      place-items: center;
+      overflow: hidden;
+      border: 1px solid #34394a;
+      border-radius: 9px;
+      background:
+        linear-gradient(#ffffff06 1px, transparent 1px) 0 0 / 100% 16px,
+        linear-gradient(90deg, #ffffff06 1px, transparent 1px) 0 0 / 16px 100%,
+        #0b0e15;
+    }
+    .overlay-mini {
+      display: grid;
+      place-items: center;
+      border: 1px solid #94a6ff55;
+      border-radius: 6px;
+      color: #dce2ff;
+      background: linear-gradient(145deg, #2b3458e6, #171d2de6);
+      box-shadow: 0 5px 16px #0007, inset 0 0 0 1px #ffffff0a;
+      font-size: 9px;
+      font-weight: 600;
+      transition: width .16s ease, height .16s ease;
+    }
+    .settings-switch {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      width: 42px;
+      height: 24px;
+      padding: 2px;
+      border: 1px solid #34394a;
+      border-radius: 999px;
+      background: #0b0e15;
+      cursor: pointer;
+      transition: border-color .15s ease, background .15s ease;
+    }
+    .settings-switch span {
+      display: block;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #7d8499;
+      transition: transform .15s ease, background .15s ease;
+    }
+    .settings-switch:hover { border-color: #4c556c; }
+    .settings-switch:focus-visible { outline: 2px solid #8296ff88; outline-offset: 2px; }
+    .settings-switch.on { border-color: #9eafff66; background: #7188fa33; }
+    .settings-switch.on span { transform: translateX(18px); background: #dce2ff; }
+    .settings-stepper {
+      display: inline-flex;
+      align-items: center;
+      overflow: hidden;
+      border: 1px solid #34394a;
+      border-radius: 8px;
+      background: #0b0e15;
+    }
+    .settings-stepper button {
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border: 0;
+      color: var(--muted);
+      background: transparent;
+      cursor: pointer;
+      font: inherit;
+      font-size: 14px;
+    }
+    .settings-stepper button:hover { color: var(--text); background: #ffffff0c; }
+    .settings-stepper button:focus-visible { outline: 2px solid #8296ff88; outline-offset: -2px; }
+    .settings-stepper output {
+      min-width: 86px;
+      padding: 0 8px;
+      border-right: 1px solid #34394a;
+      border-left: 1px solid #34394a;
+      color: #dce2ff;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      text-align: center;
+    }
+    .settings-summary {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+      padding: 8px 11px;
+      border: 1px solid #ffffff0b;
+      border-radius: 9px;
+      color: var(--muted);
+      background: #ffffff02;
+      font-size: 10px;
+    }
+    .settings-notes { display: grid; gap: 7px; margin-top: 10px; }
+    .settings-note {
+      padding: 10px 12px;
+      border: 1px solid #ffffff0b;
+      border-radius: 10px;
+      color: var(--muted);
+      background: #ffffff03;
+      font-size: 10px;
+      line-height: 1.5;
+    }
+    .settings-note strong { color: #c6cce0; font-size: 10.5px; font-weight: 600; }
+    .settings-key-box { min-width: 158px; min-height: 34px; justify-content: center; padding: 5px 8px; }
+    .settings-key-box .key-placeholder { font-size: 10px; }
+    .hotkey-control { flex-direction: row; align-items: center; gap: 7px; }
+    .hotkey-control .editor-button { min-width: 70px; padding: 8px 10px; }
+    .hotkey-feedback { margin-top: 4px !important; }
+    .hotkey-feedback:empty { display: none; }
+    .hotkey-feedback.error { color: #fda4af; }
+    .hotkey-feedback.ok { color: var(--green); }
+    .about-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+    .about-card {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 5px;
+      padding: 13px 14px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: #ffffff04;
+    }
+    .about-card.wide { grid-column: 1 / -1; }
+    .about-label {
+      color: var(--faint);
+      font-size: 9px;
+      font-weight: 750;
+      letter-spacing: .11em;
+      text-transform: uppercase;
+    }
+    .about-card strong { color: #dce2ff; font-size: 13px; font-weight: 650; }
+    .about-card p { margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.5; }
+    .about-card code {
+      padding: 3px 6px;
+      border: 1px solid #34394a;
+      border-radius: 6px;
+      color: #c6cce0;
+      background: #0b0e15;
+      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+      font-size: 10px;
+      overflow-wrap: anywhere;
+    }
+    .settings-demo-toggle {
+      position: absolute;
+      z-index: 3;
+      top: 14px;
+      right: 18px;
+      padding: 5px 10px;
+      border: 1px dashed #f59e0b55;
+      border-radius: 999px;
+      color: #fcd34d;
+      background: #f59e0b12;
+      cursor: pointer;
+      font: inherit;
+      font-size: 10px;
+    }
+    .settings-demo-toggle:hover { background: #f59e0b20; }
+    .settings-demo-toggle.active { border-color: #f43f5e66; color: #fda4af; background: #f43f5e18; }
+    .settings-dialog { width: min(460px, calc(100% - 28px)); }
+    .settings-dialog .limit-facts {
+      display: grid;
+      gap: 6px;
+      margin: 0 0 12px;
+      padding: 10px 11px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #ffffff04;
+    }
+    .limit-fact { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 11px; }
+    .limit-fact strong { color: #dce2ff; font-weight: 600; text-align: right; }
+    .limit-warning {
+      margin: 0 0 12px !important;
+      padding: 9px 11px;
+      border: 1px solid #f59e0b55;
+      border-radius: 9px;
+      color: #fcd34d !important;
+      background: #f59e0b12;
+      font-size: 10.5px !important;
+      line-height: 1.5;
+    }
+    .limit-warning[hidden] { display: none; }
+    .settings-dialog .snippet-form-actions button {
+      padding: 8px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      color: var(--muted);
+      background: transparent;
+      cursor: pointer;
+      font: inherit;
+      font-size: 11px;
+    }
+    .settings-dialog .snippet-form-actions button:hover { color: var(--text); background: #ffffff0c; }
+    .settings-dialog .snippet-form-actions .apply-limit {
+      border-color: #f43f5e55;
+      color: #fda4af;
+      background: #f43f5e1a;
+    }
+    .settings-dialog .snippet-form-actions .apply-limit:hover { background: #f43f5e2b; }
+    .settings-window .window-foot { border-top: 1px solid #ffffff0b; }
+
     .toast {
       position: absolute;
       right: 18px;
@@ -1046,6 +1389,27 @@
       .shortcut-editor { position: relative; inset: auto; width: auto; margin: 0 12px 12px; transform: translateY(8px); }
       .shortcut-editor.open { transform: translateY(0); }
       .shortcut-editor:not(.open) { display: none; }
+      .settings-stage { min-height: 0; height: auto; padding: 52px 0 22px; }
+      .settings-window { width: calc(100% - 20px); height: auto; min-height: 0; }
+      .settings-body { grid-template-columns: 1fr; }
+      .settings-nav {
+        flex-direction: row;
+        overflow-x: auto;
+        padding: 8px;
+        border-right: 0;
+        border-bottom: 1px solid #ffffff0b;
+      }
+      .settings-nav-item { flex: 0 0 auto; padding: 7px 9px; }
+      .settings-nav-item small { display: none; }
+      .settings-panes { overflow: visible; padding: 16px 14px 18px; }
+      .setting-row { flex-direction: column; align-items: stretch; gap: 9px; }
+      .setting-control { align-items: flex-start; }
+      .setting-range, .setting-range-labels, .settings-overlay-preview { width: min(210px, 100%); }
+      .setting-value { text-align: left; }
+      .hotkey-control { flex-wrap: wrap; }
+      .about-grid { grid-template-columns: 1fr; }
+      .about-card.wide { grid-column: auto; }
+      .settings-demo-toggle { top: 10px; right: 10px; }
     }
   </style>
 </head>
@@ -1059,6 +1423,7 @@
           <button class="nav-item active" data-page="shortcuts"><span class="nav-icon">⌘</span> Scorciatoie</button>
           <button class="nav-item" data-page="clipboard"><span class="nav-icon">▣</span> Clipboard</button>
           <button class="nav-item" data-page="catalog"><span class="nav-icon">▤</span> Catalogo</button>
+          <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span> Impostazioni</button>
         </nav>
       </div>
       <div class="side-note"><strong>Prototipo interattivo</strong>Questa anteprima è indipendente dall’app e usa solo dati dimostrativi.</div>
@@ -1366,6 +1731,239 @@ ORDER BY created_at DESC;'>
           </div>
           <p class="prototype-note">Interazione demo: scegli un profilo, filtra e seleziona una scorciatoia per modificarla nel pannello. <b>F2</b> gestisce i preferiti, <b>Ctrl+S</b> salva, <b>Premi tasti…</b> registra una combinazione da tastiera. Nel dialog profilo puoi caricare un’icona PNG/ICO o simulare l’estrazione da un eseguibile: l’icona resta una bozza finché non premi <b>Salva profilo</b>. I profili e le scorciatoie predefiniti non possono essere eliminati.</p>
         </section>
+
+        <section class="page" id="settings">
+          <div class="intro">
+            <div class="eyebrow">04 — Impostazioni</div>
+            <h1>Preferenze, applicate subito.</h1>
+            <p>Una finestra unica dal menu dell’icona di sistema: promemoria, appunti, tasti globali e informazioni. Nessun pulsante Salva.</p>
+          </div>
+          <div class="preview-stage settings-stage">
+            <div class="stage-caption"><span class="live-dot"></span> Anteprima finestra Impostazioni · dati dimostrativi</div>
+            <button class="settings-demo-toggle" id="settings-fail-toggle" type="button" aria-pressed="false">Demo: simula errore di salvataggio</button>
+            <section class="window settings-window" id="settings-window" aria-label="Anteprima impostazioni">
+              <header class="window-head">
+                <div class="window-icon settings-icon" aria-hidden="true">⚙</div>
+                <div class="window-title"><h2>Impostazioni</h2><p>ShortcutBuddy · le modifiche vengono salvate subito</p></div>
+                <div class="context-pill">Esc chiude</div>
+              </header>
+              <div class="settings-body">
+                <nav class="settings-nav" aria-label="Sezioni impostazioni">
+                  <button class="settings-nav-item active" type="button" data-settings-tab="reminder">
+                    <span class="settings-nav-icon" aria-hidden="true">◷</span>
+                    <span><strong>Promemoria</strong><small>Ritardo e overlay</small></span>
+                  </button>
+                  <button class="settings-nav-item" type="button" data-settings-tab="clipboard">
+                    <span class="settings-nav-icon" aria-hidden="true">▣</span>
+                    <span><strong>Appunti</strong><small>Conservazione e limiti</small></span>
+                  </button>
+                  <button class="settings-nav-item" type="button" data-settings-tab="keys">
+                    <span class="settings-nav-icon" aria-hidden="true">⌨</span>
+                    <span><strong>Tasti globali</strong><small>Tre combinazioni</small></span>
+                  </button>
+                  <button class="settings-nav-item" type="button" data-settings-tab="about">
+                    <span class="settings-nav-icon" aria-hidden="true">ⓘ</span>
+                    <span><strong>Informazioni</strong><small>Versione e dati</small></span>
+                  </button>
+                </nav>
+
+                <div class="settings-panes">
+                  <div class="settings-alert" id="settings-error" role="alert" hidden></div>
+
+                  <section class="settings-pane active" id="settings-reminder" aria-labelledby="settings-reminder-title">
+                    <header class="settings-pane-head">
+                      <h3 id="settings-reminder-title">Promemoria</h3>
+                      <p>Come e quando appare l’overlay delle scorciatoie.</p>
+                    </header>
+                    <div class="settings-group">
+                      <div class="setting-row">
+                        <div class="setting-copy">
+                          <label for="setting-delay">Ritardo attivazione</label>
+                          <p>Quanto tenere premuto Ctrl prima di mostrare l’overlay. Vale dal prossimo Ctrl premuto.</p>
+                        </div>
+                        <div class="setting-control">
+                          <output class="setting-value" id="setting-delay-value" for="setting-delay">300 ms</output>
+                          <input class="setting-range" id="setting-delay" type="range" min="200" max="1000" step="50" value="300" aria-describedby="setting-delay-value">
+                          <div class="setting-range-labels" aria-hidden="true"><span>200 ms</span><span>1000 ms</span></div>
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <div class="setting-copy">
+                          <label for="setting-scale">Dimensione overlay</label>
+                          <p>Scala insieme larghezza e altezza rispetto all’aspetto attuale. 100% mantiene 68% × 70% dello schermo utile.</p>
+                        </div>
+                        <div class="setting-control">
+                          <output class="setting-value" id="setting-scale-value" for="setting-scale">100%</output>
+                          <input class="setting-range" id="setting-scale" type="range" min="75" max="125" step="5" value="100" aria-describedby="setting-scale-value">
+                          <div class="setting-range-labels" aria-hidden="true"><span>75%</span><span>125%</span></div>
+                          <div class="settings-overlay-preview" aria-hidden="true">
+                            <div class="overlay-mini" id="settings-overlay-preview" style="width:68%;height:70%">Overlay</div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="settings-note">
+                      <strong>Sospensione temporanea</strong><br>
+                      Pausa e ripresa del promemoria restano nel menu dell’icona e non vengono salvate. Le animazioni seguono l’impostazione di Windows.
+                    </div>
+                  </section>
+
+                  <section class="settings-pane" id="settings-clipboard" aria-labelledby="settings-clipboard-title">
+                    <header class="settings-pane-head">
+                      <h3 id="settings-clipboard-title">Appunti</h3>
+                      <p>Cattura, conservazione e limiti della cronologia locale.</p>
+                    </header>
+                    <div class="settings-group">
+                      <div class="setting-row">
+                        <div class="setting-copy">
+                          <span id="setting-capture-label" style="display:block;color:#dce2ff;font-size:12px;font-weight:600">Cattura appunti</span>
+                          <p>Stesso stato di Ctrl+Shift+F11 e del menu dell’icona. La pausa temporanea resta solo nel menu.</p>
+                        </div>
+                        <div class="setting-control" style="flex-direction:row;align-items:center;gap:9px">
+                          <span class="setting-value" id="setting-capture-state">Disattivata</span>
+                          <button class="settings-switch" id="setting-capture" type="button" role="switch" aria-checked="false" aria-labelledby="setting-capture-label"><span></span></button>
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <div class="setting-copy">
+                          <strong>Conservazione voci non fissate</strong>
+                          <p>Giorni dall’ultima copia prima dell’eliminazione. Le voci fissate non scadono.</p>
+                        </div>
+                        <div class="setting-control">
+                          <div class="settings-stepper" data-setting="retention" aria-label="Conservazione voci non fissate">
+                            <button type="button" data-step="-1" aria-label="Diminuisci conservazione">−</button>
+                            <output id="setting-retention-value">30 giorni</output>
+                            <button type="button" data-step="1" aria-label="Aumenta conservazione">+</button>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <div class="setting-copy">
+                          <strong>Numero massimo di voci</strong>
+                          <p>Comprende le voci fissate. Se le fissate occupano tutti i posti, le nuove catture vengono ignorate.</p>
+                        </div>
+                        <div class="setting-control">
+                          <div class="settings-stepper" data-setting="maxEntries" aria-label="Numero massimo di voci">
+                            <button type="button" data-step="-1" aria-label="Diminuisci numero massimo di voci">−</button>
+                            <output id="setting-max-entries-value">500 voci</output>
+                            <button type="button" data-step="1" aria-label="Aumenta numero massimo di voci">+</button>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <div class="setting-copy">
+                          <strong>Dimensione massima cronologia</strong>
+                          <p>Comprende le voci fissate. Ridurla elimina le voci non fissate più vecchie dopo la conferma.</p>
+                        </div>
+                        <div class="setting-control">
+                          <div class="settings-stepper" data-setting="maxMiB" aria-label="Dimensione massima cronologia">
+                            <button type="button" data-step="-1" aria-label="Diminuisci dimensione massima">−</button>
+                            <output id="setting-max-mib-value">10 MiB</output>
+                            <button type="button" data-step="1" aria-label="Aumenta dimensione massima">+</button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="settings-summary"><span class="live-dot"></span><span id="settings-clipboard-summary">Cronologia demo: 164 voci · 7,5 MiB · 26 fissate</span></div>
+                    <div class="settings-notes">
+                      <div class="settings-note"><strong>Limiti e voci fissate</strong><br>Abbassare un limite chiede conferma e indica quante voci verranno eliminate. Le voci fissate non vengono mai eliminate e restano conteggiate nei limiti.</div>
+                      <div class="settings-note"><strong>Cifratura sempre attiva</strong><br>Il limite per singola voce resta fisso a 1 MiB. La cifratura AES-256-GCM e la chiave protetta da Windows non hanno un interruttore.</div>
+                    </div>
+                  </section>
+
+                  <section class="settings-pane" id="settings-keys" aria-labelledby="settings-keys-title">
+                    <header class="settings-pane-head">
+                      <h3 id="settings-keys-title">Tasti globali</h3>
+                      <p>Funzionano in qualsiasi applicazione. Premi <b>Modifica</b> e registra una combinazione; Esc annulla.</p>
+                    </header>
+                    <div class="settings-group">
+                      <div class="setting-row hotkey-item" data-hotkey="pause">
+                        <div class="setting-copy">
+                          <strong>Pausa promemoria</strong>
+                          <p>Sospende il promemoria delle scorciatoie. Per riprenderlo usa il menu dell’icona.</p>
+                          <p class="hotkey-feedback" id="hotkey-pause-feedback" role="status"></p>
+                        </div>
+                        <div class="setting-control hotkey-control">
+                          <div class="key-box settings-key-box" id="hotkey-pause-keys" aria-live="polite"></div>
+                          <button class="editor-button" type="button" data-record="pause">Modifica</button>
+                        </div>
+                      </div>
+                      <div class="setting-row hotkey-item" data-hotkey="history">
+                        <div class="setting-copy">
+                          <strong>Apri gestore appunti</strong>
+                          <p>Apre cronologia e snippet. La combinazione viene riservata e non arriva all’app attiva.</p>
+                          <p class="hotkey-feedback" id="hotkey-history-feedback" role="status"></p>
+                        </div>
+                        <div class="setting-control hotkey-control">
+                          <div class="key-box settings-key-box" id="hotkey-history-keys" aria-live="polite"></div>
+                          <button class="editor-button" type="button" data-record="history">Modifica</button>
+                        </div>
+                      </div>
+                      <div class="setting-row hotkey-item" data-hotkey="capture">
+                        <div class="setting-copy">
+                          <strong>Attiva/disattiva cattura appunti</strong>
+                          <p>Stesso interruttore della sezione Appunti e del menu dell’icona.</p>
+                          <p class="hotkey-feedback" id="hotkey-capture-feedback" role="status"></p>
+                        </div>
+                        <div class="setting-control hotkey-control">
+                          <div class="key-box settings-key-box" id="hotkey-capture-keys" aria-live="polite"></div>
+                          <button class="editor-button" type="button" data-record="capture">Modifica</button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="settings-note">
+                      <strong>Conflitti</strong><br>
+                      I conflitti vengono controllati solo tra queste tre azioni. I tasti sono letti con un hook globale, quindi non è possibile sapere se un altro programma usa la stessa combinazione. La vecchia combinazione smette di essere intercettata subito.
+                    </div>
+                  </section>
+
+                  <section class="settings-pane" id="settings-about" aria-labelledby="settings-about-title">
+                    <header class="settings-pane-head">
+                      <h3 id="settings-about-title">Informazioni</h3>
+                      <p>Versione installata e dove sono conservati i dati locali.</p>
+                    </header>
+                    <div class="about-grid">
+                      <div class="about-card">
+                        <span class="about-label">Versione</span>
+                        <strong>0.1.0</strong>
+                        <p>ShortcutBuddy_R · build di anteprima</p>
+                      </div>
+                      <div class="about-card">
+                        <span class="about-label">Cartella dati</span>
+                        <code>%LOCALAPPDATA%\ShortcutBuddy</code>
+                        <p>Contiene <code>history.sqlite</code> e <code>history.key</code>.</p>
+                        <button class="editor-button" type="button" id="settings-open-folder">Apri cartella</button>
+                      </div>
+                      <div class="about-card wide">
+                        <span class="about-label">Cifratura dei dati</span>
+                        <strong>Cronologia e snippet cifrati con AES-256-GCM</strong>
+                        <p>La chiave è in <code>history.key</code>, protetta da Windows per l’utente corrente. Se perdi la chiave o il profilo Windows, i dati non sono recuperabili. La cifratura è sempre attiva.</p>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              </div>
+              <footer class="window-foot">
+                <span><b>Esc</b> chiude</span>
+                <span>Le modifiche vengono applicate subito</span>
+                <span>Nessun pulsante Salva</span>
+              </footer>
+
+              <dialog class="snippet-dialog settings-dialog" id="settings-limit-dialog" aria-labelledby="settings-limit-title">
+                <h3 id="settings-limit-title">Ridurre il limite?</h3>
+                <p id="settings-limit-summary"></p>
+                <div class="limit-facts" id="settings-limit-facts"></div>
+                <p class="limit-warning" id="settings-limit-warning" hidden></p>
+                <div class="snippet-form-actions">
+                  <button type="button" id="settings-limit-cancel">Annulla</button>
+                  <button class="apply-limit" type="button" id="settings-limit-confirm">Applica e riduci</button>
+                </div>
+              </dialog>
+            </section>
+            <div class="toast" id="settings-toast" role="status" aria-live="polite"></div>
+          </div>
+          <p class="prototype-note">Interazione demo: cambia sezione dalla barra interna, regola ritardo e scala, attiva la cattura, prova ad abbassare conservazione o limiti per vedere la conferma, registra un tasto globale (prova un duplicato come <b>Ctrl+Shift+V</b>) e attiva <b>Demo: simula errore di salvataggio</b> per vedere il ripristino con messaggio. Scala, percentuali e conteggi sono dimostrativi.</p>
+        </section>
       </div>
     </main>
   </div>
@@ -1385,6 +1983,10 @@ ORDER BY created_at DESC;'>
 
     function setPage(name) {
       if (name !== "catalog") cancelCatalogCapture();
+      if (name !== "settings") {
+        cancelSettingsRecording();
+        clearSettingsError();
+      }
       if (name !== "clipboard") {
         resetQuickState();
         renderQuickBar();
@@ -2093,6 +2695,7 @@ ORDER BY created_at DESC;'>
     document.addEventListener("keydown", event => {
       const page = document.querySelector(".page.active");
       if (!page) return;
+      if (page.id === "settings") return;
       if (page.id === "catalog") {
         handleCatalogKeydown(event);
         return;
@@ -3336,6 +3939,427 @@ ORDER BY created_at DESC;'>
     document.querySelector("#delete-shortcut-dialog").addEventListener("close", () => {
       pendingDeleteShortcutId = null;
     });
+
+    // --- Settings prototype ---
+    function settingsEscape(value) {
+      return String(value).replace(/[&<>"]/g, character => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;"
+      })[character]);
+    }
+
+    const settingsState = {
+      delay: 300,
+      scale: 100,
+      capture: false,
+      retention: 30,
+      maxEntries: 500,
+      maxMiB: 10,
+      hotkeys: {
+        pause: ["Ctrl", "Shift", "F12"],
+        history: ["Ctrl", "Shift", "V"],
+        capture: ["Ctrl", "Shift", "F11"]
+      }
+    };
+    const settingsHotkeyActions = ["pause", "history", "capture"];
+    const settingsHotkeyNames = {
+      pause: "Pausa promemoria",
+      history: "Apri gestore appunti",
+      capture: "Attiva/disattiva cattura appunti"
+    };
+    const settingsEntries = [];
+    for (let index = 0; index < 26; index += 1) {
+      settingsEntries.push({
+        pinned: true,
+        ageHours: 24 + ((index * 53) % 650),
+        bytes: (48 + ((index * 17) % 40)) * 1024
+      });
+    }
+    for (let index = 0; index < 138; index += 1) {
+      settingsEntries.push({
+        pinned: false,
+        ageHours: (index * 715) / 137,
+        bytes: (18 + ((index * 29) % 49)) * 1024
+      });
+    }
+
+    let settingsFailSave = false;
+    let settingsRecording = null;
+    let settingsHotkeyFeedback = null;
+    let pendingSettingsLimit = null;
+    let settingsToastTimer;
+
+    const settingsNavItems = [...document.querySelectorAll(".settings-nav-item")];
+    const settingsPanes = [...document.querySelectorAll(".settings-pane")];
+    const settingsLimitDialog = document.querySelector("#settings-limit-dialog");
+    const settingsDelayInput = document.querySelector("#setting-delay");
+    const settingsScaleInput = document.querySelector("#setting-scale");
+    const settingsCaptureToggle = document.querySelector("#setting-capture");
+    const settingsFailToggle = document.querySelector("#settings-fail-toggle");
+
+    function formatSettingsMiB(bytes) {
+      return `${(bytes / (1024 * 1024)).toLocaleString("it-IT", {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1
+      })} MiB`;
+    }
+
+    function formatSettingsLimitValue(kind, value) {
+      if (kind === "retention") return `${value} ${value === 1 ? "giorno" : "giorni"}`;
+      if (kind === "maxEntries") return `${value} voci`;
+      return `${value} MiB`;
+    }
+
+    function showSettingsError(message) {
+      const alert = document.querySelector("#settings-error");
+      alert.textContent = message;
+      alert.hidden = false;
+    }
+
+    function clearSettingsError() {
+      const alert = document.querySelector("#settings-error");
+      if (alert) alert.hidden = true;
+    }
+
+    function showSettingsToast(message) {
+      const toast = document.querySelector("#settings-toast");
+      toast.textContent = message;
+      toast.classList.add("show");
+      clearTimeout(settingsToastTimer);
+      settingsToastTimer = setTimeout(() => toast.classList.remove("show"), 1500);
+    }
+
+    function renderSettingsHotkeys() {
+      settingsHotkeyActions.forEach(action => {
+        const box = document.querySelector(`#hotkey-${action}-keys`);
+        const button = document.querySelector(`[data-record="${action}"]`);
+        const feedback = document.querySelector(`#hotkey-${action}-feedback`);
+        const recording = settingsRecording?.action === action;
+        box.classList.toggle("recording", recording);
+        box.classList.toggle("invalid", Boolean(settingsHotkeyFeedback
+          && settingsHotkeyFeedback.action === action
+          && settingsHotkeyFeedback.kind === "error"));
+        button.textContent = recording ? "Annulla" : "Modifica";
+        box.innerHTML = recording
+          ? `<span class="key-placeholder">${settingsEscape(settingsRecording.live || "Premi i tasti…")}</span>`
+          : settingsState.hotkeys[action].map(token => `<kbd>${settingsEscape(token)}</kbd>`).join("");
+        if (settingsHotkeyFeedback && settingsHotkeyFeedback.action === action) {
+          feedback.textContent = settingsHotkeyFeedback.message;
+          feedback.className = `hotkey-feedback ${settingsHotkeyFeedback.kind || ""}`.trim();
+        } else {
+          feedback.textContent = "";
+          feedback.className = "hotkey-feedback";
+        }
+      });
+    }
+
+    function renderSettings() {
+      document.querySelector("#setting-delay-value").textContent = `${settingsState.delay} ms`;
+      settingsDelayInput.value = String(settingsState.delay);
+      document.querySelector("#setting-scale-value").textContent = `${settingsState.scale}%`;
+      settingsScaleInput.value = String(settingsState.scale);
+      const preview = document.querySelector("#settings-overlay-preview");
+      preview.style.width = `${68 * settingsState.scale / 100}%`;
+      preview.style.height = `${70 * settingsState.scale / 100}%`;
+      settingsCaptureToggle.classList.toggle("on", settingsState.capture);
+      settingsCaptureToggle.setAttribute("aria-checked", String(settingsState.capture));
+      const captureState = document.querySelector("#setting-capture-state");
+      captureState.textContent = settingsState.capture ? "Attiva" : "Disattivata";
+      captureState.classList.toggle("active", settingsState.capture);
+      document.querySelector("#setting-retention-value").textContent =
+        formatSettingsLimitValue("retention", settingsState.retention);
+      document.querySelector("#setting-max-entries-value").textContent =
+        formatSettingsLimitValue("maxEntries", settingsState.maxEntries);
+      document.querySelector("#setting-max-mib-value").textContent =
+        formatSettingsLimitValue("maxMiB", settingsState.maxMiB);
+      const pinned = settingsEntries.filter(entry => entry.pinned).length;
+      const bytes = settingsEntries.reduce((total, entry) => total + entry.bytes, 0);
+      document.querySelector("#settings-clipboard-summary").textContent =
+        `Cronologia demo: ${settingsEntries.length} voci · ${formatSettingsMiB(bytes)} · ${pinned} fissate`;
+      renderSettingsHotkeys();
+    }
+
+    function settingsTrySave(apply) {
+      if (settingsFailSave) {
+        renderSettings();
+        showSettingsError("Salvataggio non riuscito. L’impostazione è rimasta al valore precedente. (Demo)");
+        return false;
+      }
+      apply();
+      clearSettingsError();
+      renderSettings();
+      return true;
+    }
+
+    function simulateSettingsLimit(kind, value) {
+      let removed = [];
+      if (kind === "retention") {
+        removed = settingsEntries.filter(entry => !entry.pinned && entry.ageHours > value * 24);
+      } else if (kind === "maxEntries") {
+        const pinnedCount = settingsEntries.filter(entry => entry.pinned).length;
+        const slots = Math.max(0, value - pinnedCount);
+        const newestUnpinned = settingsEntries
+          .filter(entry => !entry.pinned)
+          .sort((left, right) => left.ageHours - right.ageHours);
+        removed = newestUnpinned.slice(slots);
+      } else {
+        const limit = value * 1024 * 1024;
+        let total = settingsEntries.reduce((sum, entry) => sum + entry.bytes, 0);
+        const oldestUnpinned = settingsEntries
+          .filter(entry => !entry.pinned)
+          .sort((left, right) => right.ageHours - left.ageHours);
+        for (const entry of oldestUnpinned) {
+          if (total <= limit) break;
+          removed.push(entry);
+          total -= entry.bytes;
+        }
+      }
+      const removedSet = new Set(removed);
+      const remaining = settingsEntries.filter(entry => !removedSet.has(entry));
+      const removedBytes = removed.reduce((sum, entry) => sum + entry.bytes, 0);
+      const pinnedEntries = remaining.filter(entry => entry.pinned);
+      const pinnedExceeded = kind === "maxEntries"
+        ? pinnedEntries.length > value
+        : kind === "maxMiB"
+          ? pinnedEntries.reduce((sum, entry) => sum + entry.bytes, 0) > value * 1024 * 1024
+          : false;
+      return { removed, removedBytes, pinnedExceeded };
+    }
+
+    function openSettingsLimitDialog(kind, value, simulation) {
+      pendingSettingsLimit = { kind, value, simulation };
+      const titles = {
+        retention: "Ridurre la conservazione?",
+        maxEntries: "Ridurre il numero massimo di voci?",
+        maxMiB: "Ridurre la dimensione massima?"
+      };
+      const names = {
+        retention: "la conservazione",
+        maxEntries: "il numero massimo di voci",
+        maxMiB: "la dimensione massima"
+      };
+      document.querySelector("#settings-limit-title").textContent = titles[kind];
+      document.querySelector("#settings-limit-summary").textContent = simulation.removed.length
+        ? `Riducendo ${names[kind]} da ${formatSettingsLimitValue(kind, settingsState[kind])} a ${formatSettingsLimitValue(kind, value)} verranno eliminate ${simulation.removed.length} voci non fissate. Le voci fissate non vengono toccate.`
+        : `Il nuovo limite non elimina voci, ma le voci fissate occupano già più del limite consentito.`;
+      document.querySelector("#settings-limit-facts").innerHTML = `
+        <div class="limit-fact"><span>Valore</span><strong>${settingsEscape(formatSettingsLimitValue(kind, settingsState[kind]))} → ${settingsEscape(formatSettingsLimitValue(kind, value))}</strong></div>
+        <div class="limit-fact"><span>Voci eliminate</span><strong>${simulation.removed.length} ${simulation.removed.length === 1 ? "voce" : "voci"}</strong></div>
+        <div class="limit-fact"><span>Spazio liberato</span><strong>${settingsEscape(formatSettingsMiB(simulation.removedBytes))}</strong></div>
+      `;
+      const warning = document.querySelector("#settings-limit-warning");
+      warning.hidden = !simulation.pinnedExceeded;
+      warning.textContent = simulation.pinnedExceeded
+        ? "Le voci fissate superano già il nuovo limite: restano tutte e le nuove catture vengono ignorate finché non ne sblocchi o elimini alcune."
+        : "";
+      document.querySelector("#settings-limit-confirm").textContent =
+        simulation.removed.length ? "Applica e riduci" : "Applica";
+      settingsLimitDialog.showModal();
+    }
+
+    settingsNavItems.forEach(button => button.addEventListener("click", () => {
+      const tab = button.dataset.settingsTab;
+      settingsNavItems.forEach(item => item.classList.toggle("active", item === button));
+      settingsPanes.forEach(pane => pane.classList.toggle("active", pane.id === `settings-${tab}`));
+      if (settingsRecording && tab !== "keys") cancelSettingsRecording();
+      clearSettingsError();
+    }));
+
+    settingsDelayInput.addEventListener("input", () => {
+      const delay = Number(settingsDelayInput.value);
+      settingsTrySave(() => { settingsState.delay = delay; });
+    });
+
+    settingsScaleInput.addEventListener("input", () => {
+      const scale = Number(settingsScaleInput.value);
+      settingsTrySave(() => { settingsState.scale = scale; });
+    });
+
+    settingsCaptureToggle.addEventListener("click", () => {
+      settingsTrySave(() => { settingsState.capture = !settingsState.capture; });
+    });
+
+    document.querySelectorAll(".settings-stepper").forEach(stepper => {
+      const kind = stepper.dataset.setting;
+      const bounds = {
+        retention: { min: 1, max: 365, step: 1 },
+        maxEntries: { min: 50, max: 2000, step: 50 },
+        maxMiB: { min: 1, max: 50, step: 1 }
+      }[kind];
+      stepper.querySelectorAll("button").forEach(button => button.addEventListener("click", () => {
+        const direction = Number(button.dataset.step);
+        const candidate = Math.min(bounds.max, Math.max(bounds.min, settingsState[kind] + direction * bounds.step));
+        if (candidate === settingsState[kind]) return;
+        if (candidate < settingsState[kind]) {
+          const simulation = simulateSettingsLimit(kind, candidate);
+          if (simulation.removed.length > 0 || simulation.pinnedExceeded) {
+            openSettingsLimitDialog(kind, candidate, simulation);
+            return;
+          }
+        }
+        if (settingsTrySave(() => { settingsState[kind] = candidate; })) {
+          showSettingsToast("Impostazione salvata (demo)");
+        }
+      }));
+    });
+
+    document.querySelector("#settings-limit-cancel").addEventListener("click", () => {
+      settingsLimitDialog.close();
+    });
+
+    document.querySelector("#settings-limit-confirm").addEventListener("click", () => {
+      if (!pendingSettingsLimit) return;
+      const pending = pendingSettingsLimit;
+      pendingSettingsLimit = null;
+      settingsLimitDialog.close();
+      if (settingsFailSave) {
+        renderSettings();
+        showSettingsError("Salvataggio non riuscito. Il limite è rimasto al valore precedente. (Demo)");
+        return;
+      }
+      const removed = new Set(pending.simulation.removed);
+      for (let index = settingsEntries.length - 1; index >= 0; index -= 1) {
+        if (removed.has(settingsEntries[index])) settingsEntries.splice(index, 1);
+      }
+      settingsState[pending.kind] = pending.value;
+      clearSettingsError();
+      renderSettings();
+      showSettingsToast("Limite aggiornato (demo)");
+    });
+
+    settingsLimitDialog.addEventListener("close", () => {
+      pendingSettingsLimit = null;
+    });
+
+    settingsFailToggle.addEventListener("click", () => {
+      settingsFailSave = !settingsFailSave;
+      settingsFailToggle.classList.toggle("active", settingsFailSave);
+      settingsFailToggle.setAttribute("aria-pressed", String(settingsFailSave));
+      settingsFailToggle.textContent = settingsFailSave
+        ? "Demo: errore attivo"
+        : "Demo: simula errore di salvataggio";
+      if (!settingsFailSave) clearSettingsError();
+    });
+
+    document.querySelector("#settings-open-folder").addEventListener("click", () => {
+      showSettingsToast("Azione demo: apre %LOCALAPPDATA%\\ShortcutBuddy");
+    });
+
+    function startSettingsRecording(action) {
+      settingsRecording = { action, live: "" };
+      settingsHotkeyFeedback = {
+        action,
+        message: "Premi Ctrl, Alt o Shift più un tasto. Esc annulla.",
+        kind: ""
+      };
+      renderSettingsHotkeys();
+    }
+
+    function cancelSettingsRecording(clearFeedback = true) {
+      if (!settingsRecording && !clearFeedback) return;
+      settingsRecording = null;
+      if (clearFeedback) settingsHotkeyFeedback = null;
+      renderSettingsHotkeys();
+    }
+
+    function settingsNormalizeKey(event) {
+      const modifierKeys = ["Control", "Shift", "Alt", "Meta", "AltGraph", "CapsLock", "OS"];
+      if (modifierKeys.includes(event.key)) return null;
+      const namedKeys = {
+        " ": "Space",
+        ArrowUp: "Up",
+        ArrowDown: "Down",
+        ArrowLeft: "Left",
+        ArrowRight: "Right",
+        Delete: "Delete",
+        Backspace: "Backspace",
+        Enter: "Enter",
+        Tab: "Tab",
+        Home: "Home",
+        End: "End",
+        PageUp: "PageUp",
+        PageDown: "PageDown",
+        Insert: "Insert"
+      };
+      if (namedKeys[event.key]) return namedKeys[event.key];
+      if (event.key.length === 1) return event.key.toUpperCase();
+      return event.key;
+    }
+
+    document.querySelectorAll("[data-record]").forEach(button => button.addEventListener("click", () => {
+      const action = button.dataset.record;
+      if (settingsRecording?.action === action) {
+        cancelSettingsRecording();
+      } else {
+        startSettingsRecording(action);
+      }
+    }));
+
+    document.addEventListener("keydown", event => {
+      if (!settingsRecording) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const action = settingsRecording.action;
+      if (event.key === "Escape") {
+        cancelSettingsRecording();
+        return;
+      }
+      const modifiers = [];
+      if (event.ctrlKey) modifiers.push("Ctrl");
+      if (event.altKey) modifiers.push("Alt");
+      if (event.shiftKey) modifiers.push("Shift");
+      const key = settingsNormalizeKey(event);
+      if (!key) {
+        settingsRecording.live = modifiers.length ? `${modifiers.join(" + ")} + …` : "";
+        settingsHotkeyFeedback = {
+          action,
+          message: "Tieni premuto un modificatore e premi un altro tasto. Esc annulla.",
+          kind: ""
+        };
+        renderSettingsHotkeys();
+        return;
+      }
+      if (modifiers.length === 0) {
+        settingsRecording.live = key;
+        settingsHotkeyFeedback = {
+          action,
+          message: "Serve almeno un modificatore: Ctrl, Alt o Shift.",
+          kind: "error"
+        };
+        renderSettingsHotkeys();
+        return;
+      }
+      const tokens = [...modifiers, key];
+      const conflict = Object.entries(settingsState.hotkeys).find(([otherAction, combination]) =>
+        otherAction !== action && combination.join("+") === tokens.join("+"));
+      if (conflict) {
+        settingsRecording.live = tokens.join(" + ");
+        settingsHotkeyFeedback = {
+          action,
+          message: `Combinazione già usata da «${settingsHotkeyNames[conflict[0]]}».`,
+          kind: "error"
+        };
+        renderSettingsHotkeys();
+        return;
+      }
+      if (settingsFailSave) {
+        settingsRecording = null;
+        settingsHotkeyFeedback = null;
+        renderSettingsHotkeys();
+        showSettingsError("Salvataggio non riuscito. Il tasto globale è rimasto quello precedente. (Demo)");
+        return;
+      }
+      settingsState.hotkeys[action] = tokens;
+      settingsRecording = null;
+      settingsHotkeyFeedback = {
+        action,
+        message: "Combinazione aggiornata. La vecchia non è più attiva.",
+        kind: "ok"
+      };
+      clearSettingsError();
+      renderSettingsHotkeys();
+    }, true);
+
+    renderSettings();
 
     renderCatalog();
     const initialCatalogShortcut = currentCatalogProfile()?.shortcuts.find(item => item.id === catalogSelectedShortcutId);

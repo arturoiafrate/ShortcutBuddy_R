@@ -7,7 +7,7 @@ use std::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::clipboard::{
-    ContentKind, EditTextError, MAX_ENTRIES, MAX_HISTORY_BYTES, dedup_key, detect_kind,
+    ClipboardRules, ContentKind, EditTextError, LimitImpact, LimitKind, dedup_key, detect_kind,
     expiration_cutoff, should_capture, validate_edit_text,
 };
 use crate::crypto::{self, Cipher};
@@ -30,6 +30,14 @@ pub(crate) const fn encrypted_schema_version() -> i64 {
 pub(crate) struct History {
     connection: Connection,
     cipher: Cipher,
+    rules: ClipboardRules,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct HistoryStats {
+    pub(crate) entries: usize,
+    pub(crate) bytes: i64,
+    pub(crate) pinned: usize,
 }
 
 fn crypto_error(error: crypto::CryptoError) -> rusqlite::Error {
@@ -242,11 +250,14 @@ impl History {
             )?;
         }
         seed_default_catalog(&connection)?;
-        Self::prune_expired_at(&connection, now)?;
         Self::merge_duplicate_history(&connection, &cipher)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         let _: String = connection.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
-        Ok(Self { connection, cipher })
+        Ok(Self {
+            connection,
+            cipher,
+            rules: ClipboardRules::default(),
+        })
     }
 
     pub(crate) fn open_writer(path: impl AsRef<Path>, cipher: Cipher) -> rusqlite::Result<Self> {
@@ -255,7 +266,193 @@ impl History {
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         let _: String = connection.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
-        Ok(Self { connection, cipher })
+        Ok(Self {
+            connection,
+            cipher,
+            rules: ClipboardRules::default(),
+        })
+    }
+
+    pub(crate) fn set_rules(&mut self, rules: ClipboardRules) {
+        self.rules = rules;
+    }
+
+    pub(crate) fn prune_expired_now(&self) -> rusqlite::Result<()> {
+        Self::prune_expired_at(
+            &self.connection,
+            unix_time_seconds()?,
+            self.rules.retention_seconds,
+        )
+    }
+
+    pub(crate) fn preferences(&self) -> rusqlite::Result<HashMap<String, String>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT key, value FROM preferences")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.collect()
+    }
+
+    pub(crate) fn set_preference(&self, key: &str, value: &str) -> rusqlite::Result<()> {
+        self.connection.execute(
+            "INSERT INTO preferences (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn history_stats(&self) -> rusqlite::Result<HistoryStats> {
+        let now = unix_time_seconds()?;
+        Self::prune_expired_at(&self.connection, now, self.rules.retention_seconds)?;
+        let (entries, bytes, pinned) = self.connection.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(byte_len), 0),
+                    COALESCE(SUM(CASE WHEN is_pinned != 0 THEN 1 ELSE 0 END), 0)
+             FROM clipboard_history",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            },
+        )?;
+        Ok(HistoryStats {
+            entries: entries as usize,
+            bytes,
+            pinned: pinned as usize,
+        })
+    }
+
+    pub(crate) fn limit_impact(
+        &self,
+        kind: LimitKind,
+        value: u32,
+        now: i64,
+    ) -> rusqlite::Result<LimitImpact> {
+        let rows = Self::limit_removal_rows(&self.connection, kind, value, now)?;
+        Self::limit_impact_from_rows(&self.connection, kind, value, &rows)
+    }
+
+    pub(crate) fn apply_clipboard_limit(
+        &mut self,
+        kind: LimitKind,
+        value: u32,
+        preference_key: &str,
+        now: i64,
+    ) -> rusqlite::Result<LimitImpact> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let rows = Self::limit_removal_rows(&transaction, kind, value, now)?;
+        let impact = Self::limit_impact_from_rows(&transaction, kind, value, &rows)?;
+        for (id, _) in &rows {
+            transaction.execute("DELETE FROM clipboard_history WHERE id = ?1", [*id])?;
+        }
+        transaction.execute(
+            "INSERT INTO preferences (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![preference_key, value.to_string()],
+        )?;
+        transaction.commit()?;
+        Ok(impact)
+    }
+
+    fn limit_removal_rows(
+        connection: &Connection,
+        kind: LimitKind,
+        value: u32,
+        now: i64,
+    ) -> rusqlite::Result<Vec<(i64, i64)>> {
+        match kind {
+            LimitKind::RetentionDays => {
+                let cutoff = expiration_cutoff(now, i64::from(value) * 24 * 60 * 60);
+                let mut statement = connection.prepare(
+                    "SELECT id, byte_len FROM clipboard_history
+                     WHERE is_pinned = 0 AND captured_at <= ?1
+                     ORDER BY id ASC",
+                )?;
+                let rows = statement.query_map([cutoff], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+                })?;
+                rows.collect()
+            }
+            LimitKind::MaxEntries => {
+                let count: i64 =
+                    connection.query_row("SELECT COUNT(*) FROM clipboard_history", [], |row| {
+                        row.get(0)
+                    })?;
+                let excess = count - i64::from(value);
+                if excess <= 0 {
+                    return Ok(Vec::new());
+                }
+                let mut statement = connection.prepare(
+                    "SELECT id, byte_len FROM clipboard_history
+                     WHERE is_pinned = 0
+                     ORDER BY id ASC LIMIT ?1",
+                )?;
+                let rows = statement.query_map([excess], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+                })?;
+                rows.collect()
+            }
+            LimitKind::MaxHistoryMib => {
+                let limit = i64::from(value) * 1024 * 1024;
+                let mut total: i64 = connection.query_row(
+                    "SELECT COALESCE(SUM(byte_len), 0) FROM clipboard_history",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if total <= limit {
+                    return Ok(Vec::new());
+                }
+                let mut statement = connection.prepare(
+                    "SELECT id, byte_len FROM clipboard_history
+                     WHERE is_pinned = 0
+                     ORDER BY id ASC",
+                )?;
+                let candidates = statement
+                    .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
+                let mut rows = Vec::new();
+                for candidate in candidates {
+                    let candidate = candidate?;
+                    if total <= limit {
+                        break;
+                    }
+                    total -= candidate.1;
+                    rows.push(candidate);
+                }
+                Ok(rows)
+            }
+        }
+    }
+
+    fn limit_impact_from_rows(
+        connection: &Connection,
+        kind: LimitKind,
+        value: u32,
+        rows: &[(i64, i64)],
+    ) -> rusqlite::Result<LimitImpact> {
+        let (pinned_count, pinned_bytes): (i64, i64) = connection.query_row(
+            "SELECT COALESCE(SUM(CASE WHEN is_pinned != 0 THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN is_pinned != 0 THEN byte_len ELSE 0 END), 0)
+             FROM clipboard_history",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let pinned_exceeded = match kind {
+            LimitKind::RetentionDays => false,
+            LimitKind::MaxEntries => pinned_count > i64::from(value),
+            LimitKind::MaxHistoryMib => pinned_bytes > i64::from(value) * 1024 * 1024,
+        };
+        Ok(LimitImpact {
+            removed_count: rows.len(),
+            removed_bytes: rows.iter().map(|(_, bytes)| *bytes).sum(),
+            pinned_exceeded,
+        })
     }
 
     fn scrub_pending(connection: &Connection) -> rusqlite::Result<bool> {
@@ -710,8 +907,9 @@ impl History {
             .seal(text, crypto::CLIPBOARD_TEXT)
             .map_err(crypto_error)?;
 
-        let mut removed_ids = Self::expired_ids(&self.connection, now)?;
-        Self::prune_expired_at(&self.connection, now)?;
+        let mut removed_ids =
+            Self::expired_ids(&self.connection, now, self.rules.retention_seconds)?;
+        Self::prune_expired_at(&self.connection, now, self.rules.retention_seconds)?;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -746,8 +944,8 @@ impl History {
                 pinned_bytes += existing_text.len() as i64;
             }
         }
-        if pinned_count + 1 > MAX_ENTRIES as i64
-            || pinned_bytes + text.len() as i64 > MAX_HISTORY_BYTES as i64
+        if pinned_count + 1 > self.rules.max_entries as i64
+            || pinned_bytes + text.len() as i64 > self.rules.max_history_bytes as i64
         {
             return Ok(None);
         }
@@ -768,7 +966,7 @@ impl History {
                 transaction.query_row("SELECT COUNT(*) FROM clipboard_history", [], |row| {
                     row.get(0)
                 })?;
-            if count <= MAX_ENTRIES as i64 {
+            if count <= self.rules.max_entries as i64 {
                 break;
             }
             let Some(oldest) = transaction
@@ -792,7 +990,7 @@ impl History {
                 [],
                 |row| row.get(0),
             )?;
-            if total_bytes <= MAX_HISTORY_BYTES as i64 {
+            if total_bytes <= self.rules.max_history_bytes as i64 {
                 break;
             }
             let Some(oldest) = transaction
@@ -835,7 +1033,7 @@ impl History {
     }
 
     fn entries_at(&self, now: i64) -> rusqlite::Result<Vec<Entry>> {
-        Self::prune_expired_at(&self.connection, now)?;
+        Self::prune_expired_at(&self.connection, now, self.rules.retention_seconds)?;
         let cipher = &self.cipher;
         let mut statement = self.connection.prepare(
             "SELECT id, text_cipher, is_pinned, content_kind, captured_at FROM clipboard_history
@@ -864,7 +1062,7 @@ impl History {
 
     #[cfg(test)]
     fn get_at(&self, id: i64, now: i64) -> rusqlite::Result<Option<Entry>> {
-        Self::prune_expired_at(&self.connection, now)?;
+        Self::prune_expired_at(&self.connection, now, self.rules.retention_seconds)?;
         let cipher = &self.cipher;
         self.connection
             .query_row(
@@ -902,8 +1100,8 @@ impl History {
     }
 
     fn toggle_pin_tracked_at(&self, id: i64, now: i64) -> rusqlite::Result<TogglePinOutcome> {
-        let removed_ids = Self::expired_ids(&self.connection, now)?;
-        Self::prune_expired_at(&self.connection, now)?;
+        let removed_ids = Self::expired_ids(&self.connection, now, self.rules.retention_seconds)?;
+        Self::prune_expired_at(&self.connection, now, self.rules.retention_seconds)?;
         let transaction = self.connection.unchecked_transaction()?;
         let pinned = transaction
             .query_row(
@@ -983,7 +1181,7 @@ impl History {
             [id],
             |row| row.get(0),
         )?;
-        if other_bytes.saturating_add(text.len() as i64) > MAX_HISTORY_BYTES as i64 {
+        if other_bytes.saturating_add(text.len() as i64) > self.rules.max_history_bytes as i64 {
             return Ok(UpdateEntryOutcome::HistoryFull);
         }
         transaction.execute(
@@ -1002,19 +1200,29 @@ impl History {
         }))
     }
 
-    fn expired_ids(connection: &Connection, now: i64) -> rusqlite::Result<Vec<i64>> {
+    fn expired_ids(
+        connection: &Connection,
+        now: i64,
+        retention_seconds: i64,
+    ) -> rusqlite::Result<Vec<i64>> {
         let mut statement = connection.prepare(
             "SELECT id FROM clipboard_history WHERE captured_at <= ?1 AND is_pinned = 0",
         )?;
         statement
-            .query_map([expiration_cutoff(now)], |row| row.get(0))?
+            .query_map([expiration_cutoff(now, retention_seconds)], |row| {
+                row.get(0)
+            })?
             .collect()
     }
 
-    fn prune_expired_at(connection: &Connection, now: i64) -> rusqlite::Result<()> {
+    fn prune_expired_at(
+        connection: &Connection,
+        now: i64,
+        retention_seconds: i64,
+    ) -> rusqlite::Result<()> {
         connection.execute(
             "DELETE FROM clipboard_history WHERE captured_at <= ?1 AND is_pinned = 0",
-            [expiration_cutoff(now)],
+            [expiration_cutoff(now, retention_seconds)],
         )?;
         Ok(())
     }
@@ -1582,7 +1790,9 @@ mod tests {
     };
 
     use super::*;
-    use crate::clipboard::{HISTORY_RETENTION_SECONDS, MAX_ENTRY_BYTES, matches_query};
+    use crate::clipboard::{
+        HISTORY_RETENTION_SECONDS, MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_HISTORY_BYTES, matches_query,
+    };
     use crate::history_cache::HistoryCache;
 
     struct TempDb(PathBuf);
@@ -2028,7 +2238,7 @@ mod tests {
         const NOW: i64 = 2_000_000_000;
         let db = TempDb::new();
         let history = open(&db.0);
-        let cutoff = expiration_cutoff(NOW);
+        let cutoff = expiration_cutoff(NOW, HISTORY_RETENTION_SECONDS);
         let insert =
             |text: &str, captured_at: i64| insert_clipboard_at(&history, text, captured_at, false);
         insert("old", cutoff - 1);
@@ -2075,7 +2285,12 @@ mod tests {
         let db = TempDb::new();
         let history = open(&db.0);
         let now = unix_time_seconds().unwrap();
-        insert_clipboard_at(&history, "expired", expiration_cutoff(now) - 1, false);
+        insert_clipboard_at(
+            &history,
+            "expired",
+            expiration_cutoff(now, HISTORY_RETENTION_SECONDS) - 1,
+            false,
+        );
         drop(history);
 
         let history = open(&db.0);
@@ -3070,7 +3285,12 @@ mod tests {
         };
         let db = TempDb::new();
         let mut history = open(&db.0);
-        insert_clipboard_at(&history, "expired", expiration_cutoff(NOW) - 1, false);
+        insert_clipboard_at(
+            &history,
+            "expired",
+            expiration_cutoff(NOW, HISTORY_RETENTION_SECONDS) - 1,
+            false,
+        );
         let mut cache = HistoryCache::new(history.entries().unwrap(), history.snippets().unwrap());
 
         let saved = history.capture_text_at("alpha", NOW).unwrap().unwrap();
@@ -3163,5 +3383,135 @@ mod tests {
         assert!(History::open(&db.0, wrong_key).is_err());
         let reopened = open(&db.0);
         assert_eq!(reopened.entries().unwrap()[0].text, "private");
+    }
+
+    #[test]
+    fn configurable_retention_keeps_old_entries_until_the_configured_cutoff() {
+        let db = TempDb::new();
+        let mut history = open(&db.0);
+        let now = 2_000_000_000;
+        history.set_rules(ClipboardRules {
+            retention_seconds: 90 * 24 * 60 * 60,
+            ..ClipboardRules::default()
+        });
+        insert_clipboard_at(&history, "sixty-days-old", now, false);
+        assert_eq!(
+            history.entries_at(now + 60 * 24 * 60 * 60).unwrap().len(),
+            1
+        );
+        assert!(
+            history
+                .entries_at(now + 90 * 24 * 60 * 60)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn limit_impact_and_apply_evict_oldest_unpinned_and_persist_the_limit() {
+        let db = TempDb::new();
+        let mut history = open(&db.0);
+        let now = 2_000_000_000;
+        let oldest_unpinned = insert_clipboard_at(&history, "old-unpinned", now, false);
+        insert_clipboard_at(&history, "pinned", now, true);
+        insert_clipboard_at(&history, "new-unpinned", now, false);
+
+        let impact = history.limit_impact(LimitKind::MaxEntries, 2, now).unwrap();
+        assert_eq!(impact.removed_count, 1);
+        assert!(!impact.pinned_exceeded);
+        assert_eq!(
+            history.entries().unwrap().len(),
+            3,
+            "impact only inspects the database"
+        );
+
+        let applied = history
+            .apply_clipboard_limit(LimitKind::MaxEntries, 2, "clipboard_max_entries", now)
+            .unwrap();
+        assert_eq!(applied, impact);
+        let remaining = history.entries().unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.iter().all(|entry| entry.id != oldest_unpinned));
+        assert_eq!(
+            history
+                .preferences()
+                .unwrap()
+                .get("clipboard_max_entries")
+                .map(String::as_str),
+            Some("2")
+        );
+
+        let pinned_impact = history.limit_impact(LimitKind::MaxEntries, 0, now).unwrap();
+        assert_eq!(pinned_impact.removed_count, 1);
+        assert!(pinned_impact.pinned_exceeded);
+        let pinned_applied = history
+            .apply_clipboard_limit(LimitKind::MaxEntries, 0, "clipboard_max_entries", now)
+            .unwrap();
+        assert!(pinned_applied.pinned_exceeded);
+        assert_eq!(history.entries().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn lowering_retention_prunes_only_old_unpinned_entries_and_updates_the_preference() {
+        let db = TempDb::new();
+        let mut history = open(&db.0);
+        let now = 2_000_000_000;
+        let old = 10 * 24 * 60 * 60;
+        insert_clipboard_at(&history, "old-unpinned", now - old, false);
+        insert_clipboard_at(&history, "old-pinned", now - old, true);
+        insert_clipboard_at(&history, "recent", now, false);
+
+        let impact = history
+            .limit_impact(LimitKind::RetentionDays, 5, now)
+            .unwrap();
+        assert_eq!(impact.removed_count, 1);
+        assert!(!impact.pinned_exceeded);
+        history
+            .apply_clipboard_limit(LimitKind::RetentionDays, 5, "clipboard_retention_days", now)
+            .unwrap();
+        let texts = history
+            .entries_at(now)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.text)
+            .collect::<Vec<_>>();
+        assert_eq!(texts, ["old-pinned", "recent"]);
+        assert_eq!(
+            history
+                .preferences()
+                .unwrap()
+                .get("clipboard_retention_days")
+                .map(String::as_str),
+            Some("5")
+        );
+    }
+
+    #[test]
+    fn failed_limit_apply_rolls_back_deletions_and_preference() {
+        let db = TempDb::new();
+        let history = open(&db.0);
+        let now = 2_000_000_000;
+        insert_clipboard_at(&history, "first", now, false);
+        insert_clipboard_at(&history, "second", now, false);
+        history
+            .connection
+            .execute_batch(
+                "CREATE TRIGGER reject_history_delete BEFORE DELETE ON clipboard_history
+                 BEGIN SELECT RAISE(ABORT, 'test failure'); END;",
+            )
+            .unwrap();
+        let mut history = history;
+        assert!(
+            history
+                .apply_clipboard_limit(LimitKind::MaxEntries, 1, "clipboard_max_entries", now)
+                .is_err()
+        );
+        assert_eq!(history.entries().unwrap().len(), 2);
+        assert!(
+            !history
+                .preferences()
+                .unwrap()
+                .contains_key("clipboard_max_entries")
+        );
     }
 }

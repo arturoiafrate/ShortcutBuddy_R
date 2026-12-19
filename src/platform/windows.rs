@@ -1,14 +1,19 @@
 use crate::{
     app::{self, Action, Key, MonitorState, Session, WindowId},
     shortcuts::{self, Key as ShortcutKey, KeyEvent, NamedKey},
-    ui::{self, CatalogEditorView, CatalogProfileRowView, CatalogShortcutRowView, Overlay},
+    ui::{
+        self, CatalogEditorView, CatalogProfileRowView, CatalogShortcutRowView, Overlay,
+        SettingsView,
+    },
 };
 use crate::{
-    clipboard,
+    clipboard::{self, LimitImpact, LimitKind},
     crypto::{Cipher, KEY_BYTES},
     history_cache::HistoryCache,
     icons::{self, IconError},
-    quick_actions, snippets,
+    quick_actions, settings,
+    settings::{HotkeyAction, Settings},
+    snippets,
     storage::{
         CatalogProfile, CatalogShortcut, History, IconSource, SavedCapture, Snippet,
         UpdateEntryOutcome, encrypted_schema_version,
@@ -57,9 +62,9 @@ use windows::Win32::UI::Controls::Dialogs::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
     KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, SetFocus, ToUnicodeEx,
-    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F2, VK_F3, VK_F11, VK_F12,
-    VK_INSERT, VK_K, VK_LCONTROL, VK_LEFT, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_SHIFT,
-    VK_SPACE, VK_TAB, VK_UP,
+    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F2, VK_F3, VK_INSERT, VK_K,
+    VK_LCONTROL, VK_LEFT, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_SHIFT, VK_SPACE, VK_TAB,
+    VK_UP,
 };
 use windows::Win32::UI::Shell::{
     ExtractIconExW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
@@ -84,7 +89,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 #[cfg(debug_assertions)]
 mod debug;
 
-const PREVIEW_DELAY_MS: u32 = 300;
 const TO_UNICODE_NO_STATE_CHANGE: u32 = 4;
 const CF_UNICODETEXT: u32 = 13;
 const HISTORY_WINDOW_ROWS: usize = 40;
@@ -116,7 +120,20 @@ struct Runtime {
     capture_paused: bool,
     capture_toggle: HotkeyState,
     history_hotkey: HotkeyState,
+    pause_hotkey: HotkeyState,
     history_tab: HotkeyState,
+    settings: Settings,
+    settings_visible: bool,
+    settings_was_running: bool,
+    settings_tab: i32,
+    data_dir: String,
+    settings_error: String,
+    settings_recording: Option<HotkeyAction>,
+    settings_capture: Option<ShortcutCapture>,
+    settings_feedback_action: Option<HotkeyAction>,
+    settings_feedback: String,
+    settings_feedback_error: bool,
+    settings_pending_limit: Option<PendingLimit>,
     own_clipboard_sequence: Option<u32>,
     history_visible: bool,
     history_activating: bool,
@@ -207,6 +224,13 @@ enum ShortcutCaptureUpdate {
 struct PendingCatalogRestore {
     app_id: i64,
     shortcut_id: i64,
+}
+
+#[derive(Clone, Copy)]
+struct PendingLimit {
+    kind: LimitKind,
+    value: u32,
+    impact: LimitImpact,
 }
 
 #[repr(C)]
@@ -398,6 +422,7 @@ const MENU_TOGGLE_CAPTURE: usize = 5;
 const MENU_CAPTURE_PAUSE: usize = 6;
 const MENU_CAPTURE_RESUME: usize = 7;
 const MENU_CATALOG_EDITOR: usize = 8;
+const MENU_SETTINGS: usize = 9;
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     let debug_config = debug::Config::from_args()?;
@@ -412,10 +437,22 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     #[cfg(not(debug_assertions))]
     let database_path = history_database_path()?;
+    let data_dir = database_path
+        .parent()
+        .map(|directory| directory.display().to_string())
+        .unwrap_or_default();
     let cipher = load_or_create_cipher(&database_path)?;
     let writer_cipher = cipher.duplicate();
-    let history = History::open(&database_path, cipher)
+    let mut history = History::open(&database_path, cipher)
         .map_err(|_| "could not open ShortcutBuddy clipboard history database")?;
+    let preferences = history
+        .preferences()
+        .map_err(|_| "could not read ShortcutBuddy settings")?;
+    let settings = Settings::load(&preferences);
+    history.set_rules(settings.clipboard_rules());
+    history
+        .prune_expired_now()
+        .map_err(|_| "could not apply ShortcutBuddy retention setting")?;
     let writer_history = History::open_writer(&database_path, writer_cipher)
         .map_err(|_| "could not open ShortcutBuddy database writer")?;
     let writer = Writer::spawn(writer_history, 64)
@@ -429,6 +466,13 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         |action, index, first, second| handle_catalog_editor_action(action, index, &first, &second),
         || {
             close_catalog_editor();
+            slint::CloseRequestResponse::HideWindow
+        },
+    )?;
+    ui::init_settings(
+        |action, index, first, second| handle_settings_action(action, index, &first, &second),
+        || {
+            close_settings();
             slint::CloseRequestResponse::HideWindow
         },
     )?;
@@ -456,7 +500,20 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             capture_paused: false,
             capture_toggle: HotkeyState::default(),
             history_hotkey: HotkeyState::default(),
+            pause_hotkey: HotkeyState::default(),
             history_tab: HotkeyState::default(),
+            settings,
+            settings_visible: false,
+            settings_was_running: false,
+            settings_tab: 0,
+            data_dir,
+            settings_error: String::new(),
+            settings_recording: None,
+            settings_capture: None,
+            settings_feedback_action: None,
+            settings_feedback: String::new(),
+            settings_feedback_error: false,
+            settings_pending_limit: None,
             own_clipboard_sequence: None,
             history_visible: false,
             history_activating: false,
@@ -1012,7 +1069,9 @@ fn capture_clipboard_text(text: String) {
             return None;
         }
         let writer = runtime.writer.as_ref()?;
+        let rules = runtime.settings.clipboard_rules();
         Some(writer.try_enqueue(move |history| {
+            history.set_rules(rules);
             let result = history.capture_text(&text).map_err(|_| ());
             queue_writer_completion(move || finish_capture(result));
         }))
@@ -1035,6 +1094,9 @@ fn finish_capture(result: Result<Option<SavedCapture>, ()>) {
             });
             if visible || history_is_open() {
                 update_history_view();
+            }
+            if with_runtime(|runtime| runtime.settings_visible) {
+                refresh_settings_view();
             }
         }
         Ok(None) => {}
@@ -1077,24 +1139,31 @@ fn show_tray_menu(hwnd: HWND) {
     let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
         return;
     };
-    let (active, capture_enabled, capture_paused) = with_runtime(|runtime| {
-        (
-            runtime.monitor == MonitorState::Running,
-            runtime.capture_enabled,
-            runtime.capture_paused,
-        )
-    });
-    let history: Vec<u16> = "Apri cronologia · Ctrl+Shift+V\0".encode_utf16().collect();
+    let (active, capture_enabled, capture_paused, history_label, capture_label) =
+        with_runtime(|runtime| {
+            (
+                runtime.monitor == MonitorState::Running,
+                runtime.capture_enabled,
+                runtime.capture_paused,
+                format!(
+                    "Apri cronologia · {}\0",
+                    hotkey_label(runtime.settings.hotkey(HotkeyAction::History))
+                ),
+                format!(
+                    "{} cattura · {}\0",
+                    if runtime.capture_enabled {
+                        "Disabilita"
+                    } else {
+                        "Abilita"
+                    },
+                    hotkey_label(runtime.settings.hotkey(HotkeyAction::Capture))
+                ),
+            )
+        });
+    let history: Vec<u16> = history_label.encode_utf16().collect();
     let catalog_editor: Vec<u16> = "Modifica catalogo\0".encode_utf16().collect();
-    let capture: Vec<u16> = if capture_enabled {
-        "Disabilita cattura · Ctrl+Shift+F11\0"
-            .encode_utf16()
-            .collect()
-    } else {
-        "Abilita cattura · Ctrl+Shift+F11\0"
-            .encode_utf16()
-            .collect()
-    };
+    let settings_label: Vec<u16> = "Impostazioni…\0".encode_utf16().collect();
+    let capture: Vec<u16> = capture_label.encode_utf16().collect();
     let capture_pause: Vec<u16> = if capture_paused {
         "Riprendi acquisizione\0".encode_utf16().collect()
     } else {
@@ -1115,6 +1184,12 @@ fn show_tray_menu(hwnd: HWND) {
             MF_STRING,
             MENU_CATALOG_EDITOR,
             windows::core::PCWSTR(catalog_editor.as_ptr()),
+        );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            MENU_SETTINGS,
+            windows::core::PCWSTR(settings_label.as_ptr()),
         );
         let _ = AppendMenuW(
             menu,
@@ -1174,7 +1249,10 @@ fn show_tray_menu(hwnd: HWND) {
         match selected.0 as usize {
             MENU_HISTORY => open_history(),
             MENU_CATALOG_EDITOR => open_catalog_editor(),
-            MENU_TOGGLE_CAPTURE => toggle_capture(),
+            MENU_SETTINGS => open_settings(),
+            MENU_TOGGLE_CAPTURE => {
+                toggle_capture();
+            }
             MENU_CAPTURE_PAUSE => pause_capture(),
             MENU_CAPTURE_RESUME => resume_capture(),
             MENU_PAUSE => pause_monitor(),
@@ -1207,6 +1285,9 @@ fn catalog_count(count: usize, singular: &str, plural: &str) -> String {
 }
 
 fn open_catalog_editor() {
+    if with_runtime(|runtime| runtime.settings_visible) {
+        close_settings();
+    }
     let was_running = with_runtime(|runtime| runtime.monitor == MonitorState::Running);
     with_runtime(|runtime| {
         runtime.catalog_editor_was_running = was_running;
@@ -1272,6 +1353,614 @@ fn close_catalog_editor() {
     if resume {
         resume_monitor();
     }
+}
+
+fn open_settings() {
+    if with_runtime(|runtime| runtime.settings_visible) {
+        let _ = ui::show_settings();
+        focus_settings_window();
+        ui::focus_settings_scope();
+        return;
+    }
+    if with_runtime(|runtime| runtime.catalog_editor_visible) {
+        close_catalog_editor();
+    }
+    let was_running = with_runtime(|runtime| runtime.monitor == MonitorState::Running);
+    with_runtime(|runtime| {
+        runtime.settings_was_running = was_running;
+        runtime.settings_visible = true;
+        runtime.settings_tab = 0;
+        runtime.settings_error.clear();
+        runtime.settings_recording = None;
+        runtime.settings_capture = None;
+        runtime.settings_feedback_action = None;
+        runtime.settings_feedback.clear();
+        runtime.settings_feedback_error = false;
+        runtime.settings_pending_limit = None;
+    });
+    close_history();
+    pause_monitor();
+    refresh_settings_view();
+    if !ui::show_settings() {
+        close_settings();
+        eprintln!("[settings] could not open settings window");
+    } else {
+        if let Some(hwnd) = ui::settings_hwnd() {
+            set_window_icon(HWND(hwnd as *mut _));
+        }
+        focus_settings_window();
+        ui::focus_settings_scope();
+    }
+}
+
+fn close_settings() {
+    ui::hide_settings();
+    let resume = with_runtime(|runtime| {
+        runtime.settings_visible = false;
+        runtime.settings_recording = None;
+        runtime.settings_capture = None;
+        runtime.settings_feedback_action = None;
+        runtime.settings_feedback.clear();
+        runtime.settings_feedback_error = false;
+        runtime.settings_pending_limit = None;
+        runtime.settings_error.clear();
+        std::mem::take(&mut runtime.settings_was_running)
+    });
+    if resume {
+        resume_monitor();
+    }
+}
+
+fn focus_settings_window() {
+    if let Some(hwnd) = ui::settings_hwnd() {
+        let hwnd = HWND(hwnd as *mut _);
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+            let _ = SetFocus(Some(hwnd));
+        }
+    }
+}
+
+fn refresh_settings_view() {
+    if !with_runtime(|runtime| runtime.settings_visible) {
+        return;
+    }
+    let view = with_runtime(|runtime| settings_view(runtime));
+    ui::set_settings(view);
+}
+
+fn finish_settings_action() {
+    refresh_settings_view();
+    if with_runtime(|runtime| runtime.settings_visible)
+        && with_runtime(|runtime| runtime.settings_pending_limit.is_none())
+    {
+        ui::focus_settings_scope();
+    }
+}
+
+const SETTINGS_SAVE_ERROR: &str =
+    "Salvataggio non riuscito. L’impostazione è rimasta al valore precedente.";
+
+fn settings_count(count: usize, singular: &str, plural: &str) -> String {
+    format!("{count} {}", if count == 1 { singular } else { plural })
+}
+
+fn format_settings_mib(bytes: i64) -> String {
+    format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0)).replace('.', ",")
+}
+
+fn format_settings_limit(kind: LimitKind, value: u32) -> String {
+    match kind {
+        LimitKind::RetentionDays => settings_count(value as usize, "giorno", "giorni"),
+        LimitKind::MaxEntries => settings_count(value as usize, "voce", "voci"),
+        LimitKind::MaxHistoryMib => format!("{value} MiB"),
+    }
+}
+
+fn limit_preference_key(kind: LimitKind) -> &'static str {
+    match kind {
+        LimitKind::RetentionDays => settings::RETENTION_DAYS_KEY,
+        LimitKind::MaxEntries => settings::MAX_ENTRIES_KEY,
+        LimitKind::MaxHistoryMib => settings::MAX_HISTORY_MIB_KEY,
+    }
+}
+
+fn settings_hotkey_action_name(action: HotkeyAction) -> &'static str {
+    match action {
+        HotkeyAction::Pause => "Pausa promemoria",
+        HotkeyAction::History => "Apri gestore appunti",
+        HotkeyAction::Capture => "Attiva/disattiva cattura appunti",
+    }
+}
+
+fn settings_hotkey_error_message(error: settings::HotkeyError) -> String {
+    match error {
+        settings::HotkeyError::Conflict(other) => format!(
+            "Combinazione già usata da «{}».",
+            settings_hotkey_action_name(other)
+        ),
+        settings::HotkeyError::MissingModifier => {
+            "Serve almeno un modificatore: Ctrl, Alt o Shift.".into()
+        }
+        settings::HotkeyError::UnsupportedKey => {
+            "Tasto non supportato per un tasto globale.".into()
+        }
+        settings::HotkeyError::Invalid => {
+            "Combinazione non valida: premi un modificatore e un tasto.".into()
+        }
+    }
+}
+
+fn settings_view(runtime: &Runtime) -> SettingsView {
+    let stats = runtime.history.history_stats().unwrap_or_default();
+    let recording = runtime
+        .settings_recording
+        .map(HotkeyAction::index)
+        .unwrap_or(-1);
+    let capture_tokens = runtime
+        .settings_capture
+        .as_ref()
+        .map(|capture| capture.tokens.clone())
+        .unwrap_or_default();
+    let feedback_action = runtime
+        .settings_feedback_action
+        .map(HotkeyAction::index)
+        .unwrap_or(-1);
+    let (
+        limit_open,
+        limit_title,
+        limit_summary,
+        limit_value,
+        limit_removed,
+        limit_freed,
+        limit_warning,
+        limit_confirm_label,
+    ) = if let Some(pending) = runtime.settings_pending_limit {
+        let current = runtime.settings.limit_value(pending.kind);
+        let title = match pending.kind {
+            LimitKind::RetentionDays => "Ridurre la conservazione?",
+            LimitKind::MaxEntries => "Ridurre il numero massimo di voci?",
+            LimitKind::MaxHistoryMib => "Ridurre la dimensione massima?",
+        };
+        let name = match pending.kind {
+            LimitKind::RetentionDays => "la conservazione",
+            LimitKind::MaxEntries => "il numero massimo di voci",
+            LimitKind::MaxHistoryMib => "la dimensione massima",
+        };
+        let summary = if pending.impact.removed_count > 0 {
+            let count = pending.impact.removed_count;
+            let verb = if count == 1 {
+                "verrà eliminata"
+            } else {
+                "verranno eliminate"
+            };
+            let adjective = if count == 1 {
+                "non fissata"
+            } else {
+                "non fissate"
+            };
+            let noun = if count == 1 { "voce" } else { "voci" };
+            format!(
+                "Riducendo {name} da {} a {} {verb} {count} {noun} {adjective}. Le voci fissate non vengono toccate.",
+                format_settings_limit(pending.kind, current),
+                format_settings_limit(pending.kind, pending.value),
+            )
+        } else {
+            "Il nuovo limite non elimina voci, ma le voci fissate occupano già più del limite consentito.".into()
+        };
+        let value = format!(
+            "{} → {}",
+            format_settings_limit(pending.kind, current),
+            format_settings_limit(pending.kind, pending.value)
+        );
+        let removed = settings_count(pending.impact.removed_count, "voce", "voci");
+        let freed = format_settings_mib(pending.impact.removed_bytes);
+        let warning = if pending.impact.pinned_exceeded {
+            "Le voci fissate superano già il nuovo limite: restano tutte e le nuove catture vengono ignorate finché non ne sblocchi o elimini alcune.".to_owned()
+        } else {
+            String::new()
+        };
+        let confirm_label = if pending.impact.removed_count > 0 {
+            "Applica e riduci"
+        } else {
+            "Applica"
+        };
+        (
+            true,
+            title.to_owned(),
+            summary,
+            value,
+            removed,
+            freed,
+            warning,
+            confirm_label.to_owned(),
+        )
+    } else {
+        (
+            false,
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+        )
+    };
+    SettingsView {
+        tab: runtime.settings_tab,
+        error_text: runtime.settings_error.clone(),
+        hold_delay: runtime.settings.hold_delay_ms(),
+        hold_delay_text: format!("{} ms", runtime.settings.hold_delay_ms()),
+        overlay_scale: runtime.settings.overlay_scale_percent(),
+        overlay_scale_text: format!("{}%", runtime.settings.overlay_scale_percent()),
+        capture_enabled: runtime.capture_enabled,
+        capture_state: if runtime.capture_enabled {
+            "Attiva".into()
+        } else {
+            "Disattivata".into()
+        },
+        retention_days: runtime.settings.retention_days(),
+        retention_text: format_settings_limit(
+            LimitKind::RetentionDays,
+            runtime.settings.retention_days(),
+        ),
+        max_entries: runtime.settings.max_entries(),
+        max_entries_text: format_settings_limit(
+            LimitKind::MaxEntries,
+            runtime.settings.max_entries(),
+        ),
+        max_history_mib: runtime.settings.max_history_mib(),
+        max_history_text: format_settings_limit(
+            LimitKind::MaxHistoryMib,
+            runtime.settings.max_history_mib(),
+        ),
+        history_summary: format!(
+            "Cronologia: {} · {} · {}",
+            settings_count(stats.entries, "voce", "voci"),
+            format_settings_mib(stats.bytes),
+            settings_count(stats.pinned, "fissata", "fissate")
+        ),
+        pause_keys: runtime.settings.hotkey(HotkeyAction::Pause).to_vec(),
+        history_keys: runtime.settings.hotkey(HotkeyAction::History).to_vec(),
+        capture_keys: runtime.settings.hotkey(HotkeyAction::Capture).to_vec(),
+        recording,
+        capture_tokens,
+        feedback_action,
+        feedback_text: runtime.settings_feedback.clone(),
+        feedback_error: runtime.settings_feedback_error,
+        limit_open,
+        limit_title,
+        limit_summary,
+        limit_value,
+        limit_removed,
+        limit_freed,
+        limit_warning,
+        limit_confirm_label,
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        data_dir: runtime.data_dir.clone(),
+    }
+}
+
+fn clear_settings_feedback(runtime: &mut Runtime) {
+    runtime.settings_feedback_action = None;
+    runtime.settings_feedback.clear();
+    runtime.settings_feedback_error = false;
+}
+
+fn save_settings_candidate(
+    runtime: &mut Runtime,
+    candidate: Settings,
+    key: &str,
+    value: &str,
+) -> bool {
+    match runtime.history.set_preference(key, value) {
+        Ok(()) => {
+            runtime.settings = candidate;
+            runtime.settings_error.clear();
+            true
+        }
+        Err(_) => {
+            runtime.settings_error = SETTINGS_SAVE_ERROR.into();
+            false
+        }
+    }
+}
+
+enum LimitStepOutcome {
+    Unchanged,
+    Pending,
+    Applied { reload_cache: bool },
+}
+
+fn step_settings_limit(kind: LimitKind, delta: i32) {
+    let Ok(now) = crate::storage::unix_time_seconds() else {
+        with_runtime(|runtime| runtime.settings_error = SETTINGS_SAVE_ERROR.into());
+        return;
+    };
+    let outcome = with_runtime(|runtime| {
+        let current = runtime.settings.limit_value(kind);
+        let step = i64::from(Settings::limit_step(kind));
+        let candidate = (i64::from(current) + i64::from(delta) * step).clamp(
+            i64::from(Settings::limit_min(kind)),
+            i64::from(Settings::limit_max(kind)),
+        ) as u32;
+        if candidate == current {
+            return LimitStepOutcome::Unchanged;
+        }
+        let mut next = runtime.settings.clone();
+        if !next.set_limit(kind, candidate) {
+            return LimitStepOutcome::Unchanged;
+        }
+        if candidate < current {
+            match runtime.history.limit_impact(kind, candidate, now) {
+                Ok(impact) if impact.removed_count > 0 || impact.pinned_exceeded => {
+                    runtime.settings_pending_limit = Some(PendingLimit {
+                        kind,
+                        value: candidate,
+                        impact,
+                    });
+                    runtime.settings_error.clear();
+                    return LimitStepOutcome::Pending;
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    runtime.settings_error = SETTINGS_SAVE_ERROR.into();
+                    return LimitStepOutcome::Unchanged;
+                }
+            }
+        }
+        match runtime.history.apply_clipboard_limit(
+            kind,
+            candidate,
+            limit_preference_key(kind),
+            now,
+        ) {
+            Ok(_) => {
+                runtime.settings = next;
+                runtime
+                    .history
+                    .set_rules(runtime.settings.clipboard_rules());
+                runtime.settings_error.clear();
+                runtime.settings_pending_limit = None;
+                LimitStepOutcome::Applied {
+                    reload_cache: runtime.cache_loaded,
+                }
+            }
+            Err(_) => {
+                runtime.settings_error = SETTINGS_SAVE_ERROR.into();
+                LimitStepOutcome::Unchanged
+            }
+        }
+    });
+    if let LimitStepOutcome::Applied { reload_cache } = outcome {
+        if reload_cache {
+            let _ = with_runtime(reload_history_cache);
+        }
+        if with_runtime(|runtime| runtime.history_visible) {
+            update_history_view();
+        }
+    }
+}
+
+fn confirm_settings_limit() {
+    let Ok(now) = crate::storage::unix_time_seconds() else {
+        with_runtime(|runtime| runtime.settings_error = SETTINGS_SAVE_ERROR.into());
+        return;
+    };
+    let pending = with_runtime(|runtime| runtime.settings_pending_limit.take());
+    let Some(pending) = pending else {
+        return;
+    };
+    let applied = with_runtime(|runtime| {
+        let mut next = runtime.settings.clone();
+        if !next.set_limit(pending.kind, pending.value) {
+            runtime.settings_error = SETTINGS_SAVE_ERROR.into();
+            return false;
+        }
+        match runtime.history.apply_clipboard_limit(
+            pending.kind,
+            pending.value,
+            limit_preference_key(pending.kind),
+            now,
+        ) {
+            Ok(_) => {
+                runtime.settings = next;
+                runtime
+                    .history
+                    .set_rules(runtime.settings.clipboard_rules());
+                runtime.settings_error.clear();
+                true
+            }
+            Err(_) => {
+                runtime.settings_error = SETTINGS_SAVE_ERROR.into();
+                false
+            }
+        }
+    });
+    if applied {
+        if with_runtime(|runtime| runtime.cache_loaded) {
+            let _ = with_runtime(reload_history_cache);
+        }
+        if with_runtime(|runtime| runtime.history_visible) {
+            update_history_view();
+        }
+    }
+}
+
+fn start_or_cancel_settings_recording(action: Option<HotkeyAction>) {
+    with_runtime(|runtime| {
+        if runtime.settings_recording.is_some() && runtime.settings_recording == action {
+            runtime.settings_recording = None;
+            runtime.settings_capture = None;
+            clear_settings_feedback(runtime);
+        } else if let Some(action) = action {
+            runtime.settings_recording = Some(action);
+            runtime.settings_capture = Some(ShortcutCapture::default());
+            runtime.settings_feedback_action = Some(action);
+            runtime.settings_feedback = "Premi Ctrl, Alt o Shift più un tasto. Esc annulla.".into();
+            runtime.settings_feedback_error = false;
+            runtime.settings_error.clear();
+            runtime.capture_toggle = HotkeyState::default();
+            runtime.history_hotkey = HotkeyState::default();
+            runtime.pause_hotkey = HotkeyState::default();
+        }
+    });
+}
+
+fn handle_settings_capture_key(action_index: i32, token: &str, down: bool) {
+    let Some(action) = HotkeyAction::from_index(action_index) else {
+        return;
+    };
+    let updated = with_runtime(|runtime| {
+        if runtime.settings_recording != Some(action) {
+            return false;
+        }
+        let Some(mut capture) = runtime.settings_capture.take() else {
+            return false;
+        };
+        match update_shortcut_capture(&mut capture, token, down) {
+            ShortcutCaptureUpdate::Cancel => {
+                runtime.settings_recording = None;
+                runtime.settings_capture = None;
+                clear_settings_feedback(runtime);
+                false
+            }
+            ShortcutCaptureUpdate::Unsupported => {
+                runtime.settings_capture = Some(capture);
+                runtime.settings_feedback_action = Some(action);
+                runtime.settings_feedback = "Tasto non supportato; premi Esc per annullare.".into();
+                runtime.settings_feedback_error = true;
+                false
+            }
+            ShortcutCaptureUpdate::Continue => {
+                runtime.settings_capture = Some(capture);
+                false
+            }
+            ShortcutCaptureUpdate::Complete(tokens) => {
+                let mut candidate = runtime.settings.clone();
+                match candidate.set_hotkey(action, &tokens) {
+                    Ok(()) => {
+                        let value = candidate.hotkey_json(action);
+                        if save_settings_candidate(
+                            runtime,
+                            candidate,
+                            action.preference_key(),
+                            &value,
+                        ) {
+                            runtime.settings_recording = None;
+                            runtime.settings_capture = None;
+                            runtime.settings_feedback_action = Some(action);
+                            runtime.settings_feedback =
+                                "Combinazione aggiornata. La vecchia non è più attiva.".into();
+                            runtime.settings_feedback_error = false;
+                            runtime.capture_toggle = HotkeyState::default();
+                            runtime.history_hotkey = HotkeyState::default();
+                            runtime.pause_hotkey = HotkeyState::default();
+                            true
+                        } else {
+                            runtime.settings_recording = None;
+                            runtime.settings_capture = None;
+                            clear_settings_feedback(runtime);
+                            false
+                        }
+                    }
+                    Err(error) => {
+                        runtime.settings_capture = Some(ShortcutCapture::default());
+                        runtime.settings_feedback_action = Some(action);
+                        runtime.settings_feedback = settings_hotkey_error_message(error);
+                        runtime.settings_feedback_error = true;
+                        false
+                    }
+                }
+            }
+        }
+    });
+    if updated {
+        update_tray();
+    }
+}
+
+fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
+    match action {
+        0 => {
+            let tab = index.clamp(0, 3);
+            with_runtime(|runtime| {
+                runtime.settings_tab = tab;
+                runtime.settings_error.clear();
+                runtime.settings_pending_limit = None;
+                if tab != 2 {
+                    runtime.settings_recording = None;
+                    runtime.settings_capture = None;
+                    clear_settings_feedback(runtime);
+                }
+            });
+        }
+        1 => {
+            if index >= 0 {
+                with_runtime(|runtime| {
+                    let mut candidate = runtime.settings.clone();
+                    if candidate.set_hold_delay_ms(index as u32) {
+                        let value = candidate.hold_delay_ms().to_string();
+                        save_settings_candidate(
+                            runtime,
+                            candidate,
+                            settings::HOLD_DELAY_KEY,
+                            &value,
+                        );
+                    }
+                });
+            }
+        }
+        2 => {
+            if index >= 0 {
+                with_runtime(|runtime| {
+                    let mut candidate = runtime.settings.clone();
+                    if candidate.set_overlay_scale_percent(index as u32) {
+                        let value = candidate.overlay_scale_percent().to_string();
+                        save_settings_candidate(
+                            runtime,
+                            candidate,
+                            settings::OVERLAY_SCALE_KEY,
+                            &value,
+                        );
+                    }
+                });
+            }
+        }
+        3 => {
+            if !toggle_capture() {
+                with_runtime(|runtime| {
+                    runtime.settings_error = SETTINGS_SAVE_ERROR.into();
+                });
+            }
+        }
+        4 => step_settings_limit(LimitKind::RetentionDays, index),
+        5 => step_settings_limit(LimitKind::MaxEntries, index),
+        6 => step_settings_limit(LimitKind::MaxHistoryMib, index),
+        7 => start_or_cancel_settings_recording(HotkeyAction::from_index(index)),
+        8 => handle_settings_capture_key(index, first, second == "down"),
+        9 => confirm_settings_limit(),
+        10 => {
+            with_runtime(|runtime| {
+                runtime.settings_pending_limit = None;
+            });
+        }
+        11 => {
+            let directory = with_runtime(|runtime| runtime.data_dir.clone());
+            if app_open_uri(&directory).is_err() {
+                with_runtime(|runtime| {
+                    runtime.settings_error = "Impossibile aprire la cartella dati.".into();
+                });
+            }
+        }
+        12 => {
+            close_settings();
+            return;
+        }
+        _ => {}
+    }
+    finish_settings_action();
 }
 
 fn editor_modal_open(runtime: &Runtime) -> bool {
@@ -3604,6 +4293,9 @@ fn pause_monitor() {
 }
 
 fn resume_monitor() {
+    if with_runtime(|runtime| runtime.settings_visible) {
+        return;
+    }
     if with_runtime(|runtime| runtime.monitor.resume()) {
         update_tray();
     }
@@ -3611,6 +4303,7 @@ fn resume_monitor() {
 
 fn exit_application() {
     close_history();
+    close_settings();
     pause_monitor();
     with_runtime(|runtime| runtime.monitor.exit());
     remove_tray();
@@ -3664,21 +4357,20 @@ fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> boo
         }
         return false;
     }
-    if vk == VK_F11.0 as u32 {
-        let chord = ctrl_shift_down();
-        let (swallow, toggle) =
-            with_runtime(|runtime| hotkey_edge(&mut runtime.capture_toggle, down, chord));
+    if with_runtime(|runtime| runtime.settings_visible && runtime.settings_recording.is_some()) {
+        return false;
+    }
+    if let Some((swallow, toggle)) = global_hotkey_step(HotkeyAction::Capture, vk, down) {
         if toggle {
-            on_ui_thread(toggle_capture);
+            on_ui_thread(|| {
+                toggle_capture();
+            });
         }
         if swallow {
             return true;
         }
     }
-    if vk == 0x56 {
-        let chord = ctrl_shift_down();
-        let (swallow, open) =
-            with_runtime(|runtime| hotkey_edge(&mut runtime.history_hotkey, down, chord));
+    if let Some((swallow, open)) = global_hotkey_step(HotkeyAction::History, vk, down) {
         if open {
             capture_history_destination(app_foreground());
             on_ui_thread(open_history);
@@ -3687,13 +4379,10 @@ fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> boo
             return true;
         }
     }
-    if down
-        && vk == VK_F12.0 as u32
-        && app_key_down(VK_CONTROL.0 as u32)
-        && app_key_down(VK_SHIFT.0 as u32)
+    if let Some((_, pause)) = global_hotkey_step(HotkeyAction::Pause, vk, down)
+        && pause
     {
         on_ui_thread(pause_monitor);
-        return false;
     }
 
     if !down
@@ -3780,7 +4469,7 @@ fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> boo
                     foreground.map_or_else(|| "none".to_owned(), |id| format!("{:#x}", id.0))
                 );
             }
-            let (action, start_timer, stop_timer, hwnd) = with_runtime(|runtime| {
+            let (action, start_timer, stop_timer, hwnd, delay) = with_runtime(|runtime| {
                 let action =
                     runtime
                         .session
@@ -3792,10 +4481,16 @@ fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> boo
                 } else if stop_timer {
                     runtime.timer_active = false;
                 }
-                (action, start_timer, stop_timer, runtime.overlay_hwnd)
+                (
+                    action,
+                    start_timer,
+                    stop_timer,
+                    runtime.overlay_hwnd,
+                    runtime.settings.hold_delay_ms(),
+                )
             });
             if start_timer {
-                start_preview_timer();
+                start_preview_timer(delay);
             } else if stop_timer {
                 stop_preview_timer();
             }
@@ -3823,22 +4518,36 @@ fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> boo
     false
 }
 
-fn toggle_capture() {
+fn toggle_capture() -> bool {
     let result = with_runtime(|runtime| {
         let enabled = !runtime.capture_enabled;
         runtime.history.set_capture_enabled(enabled)?;
         runtime.capture_enabled = enabled;
         runtime.capture_paused = false;
+        runtime.settings_error.clear();
         Ok::<_, rusqlite::Error>(enabled)
     });
-    match result {
-        Ok(enabled) => eprintln!(
-            "[clipboard] capture {}",
-            if enabled { "enabled" } else { "disabled" }
-        ),
-        Err(_) => eprintln!("[clipboard] could not update capture setting"),
-    }
+    let saved = match result {
+        Ok(enabled) => {
+            eprintln!(
+                "[clipboard] capture {}",
+                if enabled { "enabled" } else { "disabled" }
+            );
+            true
+        }
+        Err(_) => {
+            eprintln!("[clipboard] could not update capture setting");
+            false
+        }
+    };
     update_tray();
+    if with_runtime(|runtime| runtime.settings_visible) {
+        if !saved {
+            with_runtime(|runtime| runtime.settings_error = SETTINGS_SAVE_ERROR.into());
+        }
+        refresh_settings_view();
+    }
+    saved
 }
 
 fn pause_capture() {
@@ -3878,9 +4587,10 @@ fn open_history() {
             runtime.cache = HistoryCache::new(entries, snippets);
             runtime.cache_loaded = true;
         } else if let Ok(now) = crate::storage::unix_time_seconds() {
+            let retention = runtime.settings.clipboard_rules().retention_seconds;
             runtime
                 .cache
-                .prune_expired(clipboard::expiration_cutoff(now));
+                .prune_expired(clipboard::expiration_cutoff(now, retention));
         }
         runtime.history_query.clear();
         runtime.snippet_query.clear();
@@ -4470,7 +5180,9 @@ fn save_clipboard_edit(content: &str) {
             return false;
         };
         runtime.snippet_saving = true;
+        let rules = runtime.settings.clipboard_rules();
         let queued = writer.enqueue(move |history| {
+            history.set_rules(rules);
             let result = history.update_entry_text(id, &text).map_err(|_| ());
             queue_writer_completion(move || finish_clipboard_edit(result, &text));
         });
@@ -4510,15 +5222,18 @@ fn finish_clipboard_edit(result: Result<UpdateEntryOutcome, ()>, text: &str) {
             update_history_view();
         }
         Ok(outcome) => {
-            let message = match outcome {
-                UpdateEntryOutcome::NotFound => "Elemento non trovato.",
-                UpdateEntryOutcome::Duplicate => "Esiste già un elemento con questo testo.",
-                UpdateEntryOutcome::Invalid => "Il testo non può essere vuoto.",
-                UpdateEntryOutcome::TooLarge => "Testo troppo grande: massimo 1 MiB.",
-                UpdateEntryOutcome::HistoryFull => "La cronologia supererebbe il limite di 10 MiB.",
+            let message: String = match outcome {
+                UpdateEntryOutcome::NotFound => "Elemento non trovato.".into(),
+                UpdateEntryOutcome::Duplicate => "Esiste già un elemento con questo testo.".into(),
+                UpdateEntryOutcome::Invalid => "Il testo non può essere vuoto.".into(),
+                UpdateEntryOutcome::TooLarge => "Testo troppo grande: massimo 1 MiB.".into(),
+                UpdateEntryOutcome::HistoryFull => format!(
+                    "La cronologia supererebbe il limite di {} MiB.",
+                    with_runtime(|runtime| runtime.settings.max_history_mib())
+                ),
                 UpdateEntryOutcome::Updated(_) => unreachable!(),
             };
-            ui::set_clipboard_editor(true, text, message);
+            ui::set_clipboard_editor(true, text, &message);
         }
         Err(()) => {
             eprintln!("[clipboard] could not update history entry");
@@ -4756,9 +5471,10 @@ fn close_history() {
 fn capture_history_destination(foreground: Option<WindowId>) {
     let history_hwnd = ui::history_hwnd();
     let overlay_hwnd = ui::hwnd();
+    let settings_hwnd = ui::settings_hwnd();
     let tray_hwnd = TRAY.with(|tray| tray.borrow().as_ref().map(|tray| tray.hwnd.0 as isize));
     let foreground = foreground.filter(|window| {
-        ![history_hwnd, overlay_hwnd, tray_hwnd]
+        ![history_hwnd, overlay_hwnd, settings_hwnd, tray_hwnd]
             .into_iter()
             .flatten()
             .any(|hwnd| hwnd == window.0)
@@ -5511,8 +6227,10 @@ fn toggle_history_pin() {
             runtime
                 .cache
                 .position_of_entry(&runtime.history_matches, id, runtime.history_selected);
+        let rules = runtime.settings.clipboard_rules();
         runtime.writer.as_ref().is_some_and(|writer| {
             writer.enqueue(move |history| {
+                history.set_rules(rules);
                 let result = history.toggle_pin_tracked(id).map_err(|_| ());
                 queue_writer_completion(move || finish_toggle_pin(id, result));
             })
@@ -6381,11 +7099,12 @@ fn timer_fired() {
     let (action, hwnd) = with_runtime(|runtime| {
         runtime.timer_active = false;
         (
-            runtime.session.timer(
+            runtime.session.timer_with_delay(
                 runtime.started.elapsed(),
                 foreground,
                 target_exists,
                 profile,
+                Duration::from_millis(u64::from(runtime.settings.hold_delay_ms())),
             ),
             runtime.overlay_hwnd,
         )
@@ -6398,11 +7117,11 @@ fn timer_fired() {
     dispatch(action, hwnd);
 }
 
-fn start_preview_timer() {
+fn start_preview_timer(delay_ms: u32) {
     PREVIEW_TIMER.with(|timer| {
         timer.borrow_mut().start(
             slint::TimerMode::SingleShot,
-            std::time::Duration::from_millis(PREVIEW_DELAY_MS as u64),
+            std::time::Duration::from_millis(u64::from(delay_ms)),
             timer_fired,
         );
     });
@@ -6816,7 +7535,8 @@ fn show_overlay(hwnd: isize, destination: WindowId) {
         return;
     }
     let hwnd = HWND(hwnd as *mut _);
-    let bounds = shortcut_overlay_bounds_for_window(HWND(destination.0 as *mut _));
+    let scale = with_runtime(|runtime| runtime.settings.overlay_scale_percent());
+    let bounds = shortcut_overlay_bounds_for_window(HWND(destination.0 as *mut _), scale);
     unsafe {
         if let Some(bounds) = bounds {
             let _ = SetWindowPos(
@@ -6844,7 +7564,7 @@ fn show_overlay(hwnd: isize, destination: WindowId) {
     }
 }
 
-fn shortcut_overlay_bounds_for_window(destination: HWND) -> Option<RECT> {
+fn shortcut_overlay_bounds_for_window(destination: HWND, scale_percent: u32) -> Option<RECT> {
     let monitor = unsafe { MonitorFromWindow(destination, MONITOR_DEFAULTTONEAREST) };
     if monitor.0.is_null() {
         return None;
@@ -6858,14 +7578,17 @@ fn shortcut_overlay_bounds_for_window(destination: HWND) -> Option<RECT> {
         return None;
     }
 
-    Some(shortcut_overlay_bounds(info.rcWork))
+    Some(shortcut_overlay_bounds(info.rcWork, scale_percent))
 }
 
-fn shortcut_overlay_bounds(work_area: RECT) -> RECT {
+fn shortcut_overlay_bounds(work_area: RECT, scale_percent: u32) -> RECT {
     let work_width = (work_area.right - work_area.left).max(1);
     let work_height = (work_area.bottom - work_area.top).max(1);
-    let width = (work_width * 68 / 100).clamp(1, work_width);
-    let height = (work_height * 70 / 100).clamp(1, work_height);
+    let scale = i64::from(scale_percent);
+    let width =
+        ((i64::from(work_width) * 68 * scale) / 10_000).clamp(1, i64::from(work_width)) as i32;
+    let height =
+        ((i64::from(work_height) * 70 * scale) / 10_000).clamp(1, i64::from(work_height)) as i32;
     let left = work_area.left + (work_width - width) / 2;
     let top = work_area.top + (work_height - height) / 2;
     RECT {
@@ -7083,8 +7806,82 @@ fn snippet_save_target(mode: SnippetEditorMode) -> Option<SnippetSaveTarget> {
     }
 }
 
-fn ctrl_shift_down() -> bool {
-    app_key_down(VK_CONTROL.0 as u32) && app_key_down(VK_SHIFT.0 as u32) && !app_key_down(0x12)
+fn hotkey_label(tokens: &[String]) -> String {
+    tokens.join("+")
+}
+
+fn global_hotkey_step(action: HotkeyAction, vk: u32, down: bool) -> Option<(bool, bool)> {
+    let (primary, wants_ctrl, wants_shift, wants_alt) = with_runtime(|runtime| {
+        let tokens = runtime.settings.hotkey(action);
+        let primary = tokens.last().and_then(|token| token_virtual_key(token))?;
+        let wants = |name: &str| tokens.iter().any(|token| token == name);
+        Some((primary, wants("Ctrl"), wants("Shift"), wants("Alt")))
+    })?;
+    if primary != vk {
+        return None;
+    }
+    let chord_down = global_hotkey_modifiers_match(wants_ctrl, wants_shift, wants_alt);
+    Some(with_runtime(|runtime| {
+        let state = match action {
+            HotkeyAction::Pause => &mut runtime.pause_hotkey,
+            HotkeyAction::History => &mut runtime.history_hotkey,
+            HotkeyAction::Capture => &mut runtime.capture_toggle,
+        };
+        hotkey_edge(state, down, chord_down)
+    }))
+}
+
+fn token_virtual_key(token: &str) -> Option<u32> {
+    let mut chars = token.chars();
+    if token.len() == 1 {
+        let character = chars.next()?;
+        if character.is_ascii_uppercase() {
+            return Some(character as u32);
+        }
+        if character.is_ascii_digit() {
+            return Some(0x30 + character as u32 - '0' as u32);
+        }
+    }
+    if let Some(number) = token
+        .strip_prefix('F')
+        .and_then(|value| value.parse::<u8>().ok())
+        && (1..=24).contains(&number)
+    {
+        return Some(0x70 + u32::from(number - 1));
+    }
+    let vk = match token {
+        "Backspace" => 0x08,
+        "Tab" => 0x09,
+        "Enter" => 0x0D,
+        "Escape" => 0x1B,
+        "Space" => 0x20,
+        "Delete" => 0x2E,
+        "Insert" => 0x2D,
+        "Home" => 0x24,
+        "End" => 0x23,
+        "PageUp" => 0x21,
+        "PageDown" => 0x22,
+        "Left" => 0x25,
+        "Up" => 0x26,
+        "Right" => 0x27,
+        "Down" => 0x28,
+        "NumpadAdd" => 0x6B,
+        "NumpadSubtract" => 0x6D,
+        "NumpadDivide" => 0x6F,
+        _ => return None,
+    };
+    Some(vk)
+}
+
+fn global_hotkey_modifiers_match(wants_ctrl: bool, wants_shift: bool, wants_alt: bool) -> bool {
+    let ctrl = app_key_down(VK_CONTROL.0 as u32);
+    let shift = app_key_down(VK_SHIFT.0 as u32);
+    let alt = app_key_down(0x12);
+    ctrl == wants_ctrl
+        && shift == wants_shift
+        && alt == wants_alt
+        && !app_key_down(0x5B)
+        && !app_key_down(0x5C)
 }
 
 #[cfg(test)]
@@ -7161,7 +7958,7 @@ mod tests {
             right: 0,
             bottom: 1040,
         };
-        let bounds = shortcut_overlay_bounds(work_area);
+        let bounds = shortcut_overlay_bounds(work_area, 100);
         assert_eq!(
             (bounds.left, bounds.top, bounds.right, bounds.bottom),
             (-1613, 190, -308, 890)
@@ -7176,11 +7973,41 @@ mod tests {
             right: 900,
             bottom: 650,
         };
-        let bounds = shortcut_overlay_bounds(work_area);
+        let bounds = shortcut_overlay_bounds(work_area, 100);
         assert_eq!(
             (bounds.left, bounds.top, bounds.right, bounds.bottom),
             (228, 140, 772, 560)
         );
+    }
+
+    #[test]
+    fn shortcut_overlay_bounds_follow_the_configured_scale() {
+        let work_area = RECT {
+            left: 100,
+            top: 50,
+            right: 900,
+            bottom: 650,
+        };
+        let bounds = shortcut_overlay_bounds(work_area, 125);
+        assert_eq!(
+            (bounds.left, bounds.top, bounds.right, bounds.bottom),
+            (160, 87, 840, 612)
+        );
+        let small = shortcut_overlay_bounds(work_area, 75);
+        assert_eq!(
+            (small.right - small.left, small.bottom - small.top),
+            (408, 315)
+        );
+    }
+
+    #[test]
+    fn global_hotkey_tokens_map_to_virtual_keys() {
+        assert_eq!(token_virtual_key("V"), Some(0x56));
+        assert_eq!(token_virtual_key("5"), Some(0x35));
+        assert_eq!(token_virtual_key("F12"), Some(0x7B));
+        assert_eq!(token_virtual_key("Backspace"), Some(0x08));
+        assert_eq!(token_virtual_key("NumpadDivide"), Some(0x6F));
+        assert_eq!(token_virtual_key("?"), None);
     }
 
     #[test]

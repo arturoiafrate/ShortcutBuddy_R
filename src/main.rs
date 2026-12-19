@@ -12,6 +12,8 @@ mod icons;
 mod platform;
 #[cfg(any(windows, test))]
 mod quick_actions;
+#[cfg(any(windows, test))]
+mod settings;
 mod shortcuts;
 #[cfg(any(windows, test))]
 mod snippets;

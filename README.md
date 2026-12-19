@@ -32,11 +32,12 @@ Clipboard capture is off on first launch. Press **Ctrl+Shift+F11** or use the
 tray menu to enable or disable it; that choice persists across restarts. The
 tray menu can also pause and resume capture temporarily. ShortcutBuddy stores
 text history locally in `%LOCALAPPDATA%\ShortcutBuddy\history.sqlite`, with
-limits of 1 MiB per entry, 500 entries and 10 MiB total. History entries expire
-30 days after their last copy; copying the same text again refreshes its age and
-moves it to the top. Text that differs only in line endings or trailing
-whitespace counts as the same entry and keeps the latest version.
-ShortcutBuddy captures text only.
+default limits of 1 MiB per entry, 500 entries, 10 MiB total and 30 days of
+retention. The entry size is fixed; the entry count (50–2000), total size
+(1–50 MiB) and retention (1–365 days for unpinned entries) can be changed in
+Settings. Copying the same text again refreshes its age and moves it to the
+top. Text that differs only in line endings or trailing whitespace counts as
+the same entry and keeps the latest version. ShortcutBuddy captures text only.
 Clipboard text, snippet titles, contents and tags are encrypted at rest with
 AES-256-GCM. The random data key is stored in `history.key` beside the
 database, protected for the current Windows user with Windows DPAPI. This
@@ -134,6 +135,25 @@ switching to another profile, shortcut or filter until they are saved; closing
 the catalog window discards them. The shortcut reminder pauses while the
 editor is open and resumes on close if it was active before.
 
+Choose **Impostazioni…** from the tray menu to open the Settings window. It
+has four sections: **Promemoria** (Ctrl hold delay 200–1000 ms, overlay scale
+75–125%), **Appunti** (capture switch, retention days, maximum entries and
+total size, with the current history summary), **Tasti globali** (the three
+global shortcuts, recorded like catalog shortcuts) and **Informazioni**
+(version, data folder and encryption note). Changes are validated, applied and
+saved immediately; there is no Save button. A failed save keeps the previous
+value and shows an inline error. Lowering retention or a limit asks for
+confirmation and reports how many unpinned entries will be removed; pinned
+entries are never removed and still count toward limits, so they can exceed a
+lowered limit and block new captures until unpinned. Global shortcuts require
+Ctrl, Alt or Shift plus a supported key, must be unique among the three
+actions, and the old chord stops being intercepted immediately. Conflicts with
+other programs cannot be detected because the shortcuts are read with a global
+hook. While Settings is open the reminder is suspended and resumes on close
+only if it was active before; the clipboard manager stays available. The
+Settings window is a single instance. The saved values live in the existing
+`preferences` table, with defaults matching the previous fixed behavior.
+
 The Java catalog is seeded automatically in ShortcutBuddy's database from the
 pinned Java project defaults (17 applications and 526 shortcuts). Personal
 Java database changes are not imported.
@@ -193,7 +213,8 @@ no tray icon and never displays or focuses Slint windows.
 
 `GET http://127.0.0.1:<port>/state` returns a JSON snapshot of the internal
 state and the Slint view models (`runtime`, `overlay`, `history`,
-`catalog_editor`, `debug`). `POST /command` accepts a JSON object with `cmd`:
+`catalog_editor`, `settings`, `debug`). `POST /command` accepts a JSON object
+with `cmd`:
 
 | cmd | fields | effect |
 | --- | --- | --- |
@@ -205,8 +226,8 @@ state and the Slint view models (`runtime`, `overlay`, `history`,
 | `close-window` | optional `id` | destroys the destination, as when the user closes it |
 | `clipboard-set` | `text` | simulates an external copy through the normal capture rules |
 | `clipboard-get` | — | reads the simulated (or real) clipboard |
-| `action` | `name`, optional `index`/`text` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-catalog-editor`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `editor-upload-icon`, `editor-extract-icon`, `editor-reset-icon`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute`. The icon actions stage synthetic PNGs in simulated mode and never read personal files. |
-| `wait` | `ms` | lets real timers (300 ms preview, 10 ms delivery) run |
+| `action` | `name`, optional `index`/`text`/`text2` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-catalog-editor`, `open-settings`, `settings-set-delay`, `settings-set-scale`, `settings-tab`, `settings-toggle-capture`, `settings-retention-step`, `settings-max-entries-step`, `settings-max-history-step`, `settings-start-record`, `settings-record-key` (with `text` as the key token and `text2` = `down`/`up`), `settings-confirm-limit`, `settings-cancel-limit`, `settings-open-folder`, `settings-close`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `editor-upload-icon`, `editor-extract-icon`, `editor-reset-icon`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute`. The icon actions stage synthetic PNGs in simulated mode and never read personal files. |
+| `wait` | `ms` | lets real timers (configured preview delay, 10 ms delivery) run |
 | `target-reset` | — | clears the `--real-io` target log |
 | `quit` | — | exits the app cleanly |
 
@@ -229,10 +250,11 @@ powershell -ExecutionPolicy Bypass -File scripts\debug-smoke.ps1
 
 It drives simulated mode end to end (overlay, search, catalog favorites and
 default restore, clipboard capture, editing and paste, snippets, catalog editor,
-hotkeys, pause/resume and persistence across restart) and then the opt-in
-`--real-io` checks (real foreground activation, `SendInput`, system clipboard
-and paste into the debug target window). Pass `-SkipRealIo` to avoid the
-temporary focus change, or `-SkipSimulated` to run only the real-IO checks.
+settings and persistence, hotkeys, pause/resume and persistence across restart)
+and then the opt-in `--real-io` checks (real foreground activation, `SendInput`,
+system clipboard and paste into the debug target window). Pass `-SkipRealIo` to
+avoid the temporary focus change, or `-SkipSimulated` to run only the real-IO
+checks.
 
 The debug driver verifies application logic and the view models. It does not
 replace manual checks of the physical keyboard hook, real foreground-app

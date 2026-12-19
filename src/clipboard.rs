@@ -4,6 +4,37 @@ pub(crate) const MAX_HISTORY_BYTES: usize = 10 * 1024 * 1024;
 pub(crate) const HISTORY_RETENTION_SECONDS: i64 = 30 * 24 * 60 * 60;
 const JSON_SHAPE_LIMIT: usize = 64 * 1024;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ClipboardRules {
+    pub(crate) max_entries: usize,
+    pub(crate) max_history_bytes: usize,
+    pub(crate) retention_seconds: i64,
+}
+
+impl Default for ClipboardRules {
+    fn default() -> Self {
+        Self {
+            max_entries: MAX_ENTRIES,
+            max_history_bytes: MAX_HISTORY_BYTES,
+            retention_seconds: HISTORY_RETENTION_SECONDS,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LimitKind {
+    RetentionDays,
+    MaxEntries,
+    MaxHistoryMib,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct LimitImpact {
+    pub(crate) removed_count: usize,
+    pub(crate) removed_bytes: i64,
+    pub(crate) pinned_exceeded: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ContentKind {
     Json,
@@ -244,8 +275,8 @@ fn looks_like_sql(text: &str) -> bool {
     leader && (flat.contains(';') || flat.contains(" where ") || flat.contains(" values "))
 }
 
-pub(crate) fn expiration_cutoff(now: i64) -> i64 {
-    now.saturating_sub(HISTORY_RETENTION_SECONDS)
+pub(crate) fn expiration_cutoff(now: i64, retention_seconds: i64) -> i64 {
+    now.saturating_sub(retention_seconds)
 }
 
 pub(crate) fn should_capture(enabled: bool, paused: bool, text: &str) -> bool {
@@ -344,10 +375,16 @@ mod tests {
     }
 
     #[test]
-    fn expiration_cutoff_uses_a_saturating_thirty_day_window() {
+    fn expiration_cutoff_uses_the_given_window_with_saturating_arithmetic() {
         let now = 2_000_000_000;
-        assert_eq!(expiration_cutoff(now), now - HISTORY_RETENTION_SECONDS);
-        assert_eq!(expiration_cutoff(i64::MIN), i64::MIN);
+        assert_eq!(
+            expiration_cutoff(now, HISTORY_RETENTION_SECONDS),
+            now - HISTORY_RETENTION_SECONDS
+        );
+        assert_eq!(
+            expiration_cutoff(i64::MIN, HISTORY_RETENTION_SECONDS),
+            i64::MIN
+        );
     }
 
     #[test]

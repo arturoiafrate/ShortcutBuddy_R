@@ -143,6 +143,7 @@ impl Session {
         None
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn timer(
         &mut self,
         now: Duration,
@@ -150,10 +151,19 @@ impl Session {
         destination_exists: bool,
         profile: ProfileId,
     ) -> Option<Action> {
+        self.timer_with_delay(now, foreground, destination_exists, profile, PREVIEW_DELAY)
+    }
+
+    pub(crate) fn timer_with_delay(
+        &mut self,
+        now: Duration,
+        foreground: Option<WindowId>,
+        destination_exists: bool,
+        profile: ProfileId,
+        delay: Duration,
+    ) -> Option<Action> {
         let pending = self.pending?;
-        if !self.control_down()
-            || self.right_alt
-            || now.saturating_sub(pending.started_at) < PREVIEW_DELAY
+        if !self.control_down() || self.right_alt || now.saturating_sub(pending.started_at) < delay
         {
             return None;
         }
@@ -330,6 +340,35 @@ mod tests {
         assert!(!delivery_is_ready(A, Some(A), false, false));
         assert!(!delivery_is_ready(A, Some(A), true, true));
         assert!(!delivery_is_ready(A, None, true, false));
+    }
+
+    #[test]
+    fn custom_preview_delay_is_honoured_by_the_hold_timer() {
+        let mut session = Session::default();
+        let _ = session.key_down(Key::LeftControl, T0, Some(A));
+        assert_eq!(
+            session.timer_with_delay(
+                Duration::from_millis(400),
+                Some(A),
+                true,
+                ProfileId::Generic,
+                Duration::from_millis(500),
+            ),
+            None
+        );
+        assert_eq!(
+            session.timer_with_delay(
+                Duration::from_millis(500),
+                Some(A),
+                true,
+                ProfileId::Generic,
+                Duration::from_millis(500),
+            ),
+            Some(Action::Show {
+                destination: A,
+                profile: ProfileId::Generic
+            })
+        );
     }
 
     #[test]

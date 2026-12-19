@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Add a Settings window reachable from the tray menu with four sections:
+  Promemoria (Ctrl hold delay 200–1000 ms, overlay scale 75–125%), Appunti
+  (capture switch synced with the tray and Ctrl+Shift+F11, retention 1–365
+  days, maximum entries 50–2000, maximum history size 1–50 MiB), Tasti globali
+  (recordable pause/open-manager/toggle-capture shortcuts with duplicate
+  rejection) and Informazioni (version, data folder, encryption note). Changes
+  apply and save immediately; failed saves keep the previous value with an
+  inline error. Lowering retention or a limit asks for confirmation, reports
+  the unpinned entries it will remove and prunes atomically with the saved
+  preference; pinned entries are never removed and can exceed the new limit.
+  The reminder pauses while Settings is open and resumes on close only if it
+  was active before. Existing installs keep the previous fixed defaults; all
+  values live in the existing `preferences` table without a schema migration,
+  and the debug driver exposes settings state and actions plus a new simulated
+  settings acceptance section. The HTML prototype also includes the settings
+  screen.
 - Add application icons for catalog profiles: the shortcut overlay header and
   the catalog editor show the active app's icon, falling back to the existing
   glyph or initial. The foreground executable's icon is extracted in the

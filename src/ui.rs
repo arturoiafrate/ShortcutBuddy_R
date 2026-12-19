@@ -30,6 +30,8 @@ thread_local! {
     static SNIPPET_FOCUS_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static CATALOG_EDITOR: RefCell<Option<CatalogEditor>> =
         const { RefCell::new(None) };
+    static SETTINGS: RefCell<Option<SettingsWindow>> =
+        const { RefCell::new(None) };
     static ICON_CACHE: RefCell<HashMap<(i64, i64), slint::Image>> =
         RefCell::new(HashMap::new());
     static DRAFT_ICON_CACHE: RefCell<Option<(u64, slint::Image)>> =
@@ -3171,6 +3173,1379 @@ slint::slint! {
         }
         }
     }
+
+    component SettingsTabButton inherits Rectangle {
+        in property<string> icon-glyph;
+        in property<string> title;
+        in property<string> subtitle;
+        in property<bool> active;
+        callback clicked();
+
+        height: 50px;
+        border-width: 1px;
+        border-radius: 10px;
+        background: area.has-hover && !root.active ? #ffffff08 : (root.active ? #778afa22 : transparent);
+        border-color: root.active ? rgba(148, 166, 255, 0.27) : transparent;
+        animate background, border-color { duration: Motion.fast; easing: ease-out; }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 8px;
+            spacing: 10px;
+            alignment: start;
+            Text {
+                width: 20px;
+                text: root.icon-glyph;
+                color: root.active ? rgb(158, 175, 255) : rgb(127, 137, 166);
+                font-family: "Segoe UI Symbol";
+                font-size: 15px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                vertical-stretch: 1;
+                alignment: center;
+                spacing: 1px;
+                Text {
+                    width: 100%;
+                    text: root.title;
+                    color: root.active ? #dce2ff : #8c93a8;
+                    font-size: 12px;
+                    font-weight: 650;
+                }
+                Text {
+                    width: 100%;
+                    text: root.subtitle;
+                    color: root.active ? #9da8c8 : #60687c;
+                    font-size: 9.5px;
+                }
+            }
+        }
+        area := TouchArea {
+            clicked => { root.clicked(); }
+        }
+    }
+
+    component SettingsSlider inherits Rectangle {
+        in property<int> value;
+        in property<int> minimum;
+        in property<int> maximum;
+        callback changed(int);
+
+        height: 22px;
+        property<float> ratio: clamp(
+            (root.value - root.minimum) / max(1, root.maximum - root.minimum),
+            0.0,
+            1.0
+        );
+        Rectangle {
+            x: 0px;
+            y: 9px;
+            width: 100%;
+            height: 4px;
+            border-radius: 2px;
+            background: #292e3d;
+        }
+        Rectangle {
+            x: 0px;
+            y: 9px;
+            width: root.width * root.ratio;
+            height: 4px;
+            border-radius: 2px;
+            background: #8296ff;
+        }
+        Rectangle {
+            x: (root.width - 16px) * root.ratio;
+            y: 3px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: #dce2ff;
+            border-width: 1px;
+            border-color: #8296ff;
+        }
+        area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.changed(round(root.minimum
+                    + clamp(self.mouse-x / root.width, 0.0, 1.0)
+                        * (root.maximum - root.minimum)));
+            }
+            moved => {
+                if (self.pressed) {
+                    root.changed(round(root.minimum
+                        + clamp(self.mouse-x / root.width, 0.0, 1.0)
+                            * (root.maximum - root.minimum)));
+                }
+            }
+        }
+    }
+
+    component SettingsStepper inherits Rectangle {
+        in property<string> text;
+        callback decrement();
+        callback increment();
+
+        width: 154px;
+        height: 32px;
+        background: rgb(11, 14, 21);
+        border-width: 1px;
+        border-color: #34394a;
+        border-radius: 8px;
+        Rectangle {
+            x: 30px;
+            y: 0px;
+            width: 1px;
+            height: 100%;
+            background: #34394a;
+        }
+        Rectangle {
+            x: parent.width - 31px;
+            y: 0px;
+            width: 1px;
+            height: 100%;
+            background: #34394a;
+        }
+        left-area := TouchArea {
+            x: 0px;
+            y: 0px;
+            width: 30px;
+            height: 100%;
+            mouse-cursor: pointer;
+            clicked => { root.decrement(); }
+            Text {
+                width: 100%;
+                height: 100%;
+                text: "−";
+                color: left-area.has-hover ? #f0f2f8 : #8c93a8;
+                font-size: 14px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        right-area := TouchArea {
+            x: parent.width - 30px;
+            y: 0px;
+            width: 30px;
+            height: 100%;
+            mouse-cursor: pointer;
+            clicked => { root.increment(); }
+            Text {
+                width: 100%;
+                height: 100%;
+                text: "+";
+                color: right-area.has-hover ? #f0f2f8 : #8c93a8;
+                font-size: 14px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            x: 31px;
+            width: parent.width - 62px;
+            height: 100%;
+            text: root.text;
+            color: #dce2ff;
+            font-size: 11px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    component SettingsSwitch inherits Rectangle {
+        in property<bool> checked;
+        callback toggled();
+
+        width: 42px;
+        height: 24px;
+        border-width: 1px;
+        border-radius: 12px;
+        background: root.checked ? #7188fa44 : rgb(11, 14, 21);
+        border-color: root.checked ? rgba(158, 175, 255, 0.4) : #34394a;
+        animate background, border-color { duration: Motion.fast; easing: ease-out; }
+        Rectangle {
+            x: root.checked ? 19px : 2px;
+            y: 2px;
+            width: 18px;
+            height: 18px;
+            border-radius: 9px;
+            background: root.checked ? #dce2ff : #7d8499;
+            animate x, background { duration: Motion.fast; easing: ease-out; }
+        }
+        area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggled(); }
+        }
+    }
+
+    component SettingsHotkeyRow inherits Rectangle {
+        in property<string> title;
+        in property<string> description;
+        in property<[string]> keys;
+        in property<bool> recording;
+        in property<[string]> capture-tokens;
+        in property<string> feedback;
+        in property<bool> feedback-error;
+        callback record();
+
+        height: 94px;
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 3px;
+                Text {
+                    width: 100%;
+                    text: root.title;
+                    color: #dce2ff;
+                    font-size: 12px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    width: 100%;
+                    text: root.description;
+                    color: #8c93a8;
+                    font-size: 10.5px;
+                    wrap: word-wrap;
+                }
+                if root.feedback != "": Text {
+                    width: 100%;
+                    text: root.feedback;
+                    color: root.feedback-error ? #fda4af : #8c93a8;
+                    font-size: 10px;
+                    wrap: word-wrap;
+                }
+            }
+            Rectangle {
+                width: 220px;
+                height: 34px;
+                background: rgb(11, 14, 21);
+                border-width: 1px;
+                border-color: root.recording ? #8296ffaa : (root.feedback-error && root.feedback != "" ? #f43f5e88 : #34394a);
+                border-radius: 8px;
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 5px;
+                    alignment: center;
+                    if root.recording && root.capture-tokens.length == 0: Text {
+                        text: "Premi i tasti…";
+                        color: #60687c;
+                        font-size: 10px;
+                    }
+                    if root.recording: HorizontalLayout {
+                        spacing: 5px;
+                        alignment: center;
+                        for key in root.capture-tokens: ShortcutKeycap {
+                            label: key;
+                            selected: true;
+                        }
+                    }
+                    if !root.recording: HorizontalLayout {
+                        spacing: 5px;
+                        alignment: center;
+                        for key in root.keys: ShortcutKeycap {
+                            label: key;
+                            selected: false;
+                        }
+                    }
+                }
+            }
+            ManagerButton {
+                width: 78px;
+                label: root.recording ? "Annulla" : "Modifica";
+                clicked => { root.record(); }
+            }
+        }
+    }
+
+    export component SettingsWindow inherits Window {
+        title: "ShortcutBuddy — Impostazioni";
+        default-font-family: "Segoe UI";
+        no-frame: true;
+        always-on-top: true;
+        preferred-width: 960px;
+        preferred-height: 740px;
+        min-width: 900px;
+        min-height: 720px;
+        background: #11141d;
+
+        in property<int> tab;
+        in property<string> error-text;
+        in property<int> hold-delay;
+        in property<string> hold-delay-text;
+        in property<int> overlay-scale;
+        in property<string> overlay-scale-text;
+        in property<bool> capture-enabled;
+        in property<string> capture-state;
+        in property<int> retention-days;
+        in property<string> retention-text;
+        in property<int> max-entries;
+        in property<string> max-entries-text;
+        in property<int> max-history-mib;
+        in property<string> max-history-text;
+        in property<string> history-summary;
+        in property<[string]> pause-keys;
+        in property<[string]> history-keys;
+        in property<[string]> capture-keys;
+        in property<int> recording;
+        in property<[string]> capture-tokens;
+        in property<int> feedback-action;
+        in property<string> feedback-text;
+        in property<bool> feedback-error;
+        in property<bool> limit-open;
+        in property<string> limit-title;
+        in property<string> limit-summary;
+        in property<string> limit-value;
+        in property<string> limit-removed;
+        in property<string> limit-freed;
+        in property<string> limit-warning;
+        in property<string> limit-confirm-label;
+        in property<string> version;
+        in property<string> data-dir;
+
+        callback action(int, int, string, string);
+
+        changed recording => {
+            if (root.recording >= 0) {
+                settings-key-scope.focus();
+            }
+        }
+
+        changed limit-open => {
+            if (root.limit-open) {
+                settings-limit-scope.focus();
+            } else {
+                settings-key-scope.focus();
+            }
+        }
+
+        public function focus-settings-scope() {
+            settings-key-scope.focus();
+        }
+
+        function capture-token(event: KeyEvent) -> string {
+            if (event.text == Key.Control) { return "Ctrl"; }
+            if (event.text == Key.Shift) { return "Shift"; }
+            if (event.text == Key.Alt) { return "Alt"; }
+            if (event.text == Key.Meta) { return "Win"; }
+            if (event.text == Key.Escape) { return "Escape"; }
+            if (event.text == Key.Return) { return "Enter"; }
+            if (event.text == Key.Space) { return "Space"; }
+            if (event.text == Key.Backspace) { return "Backspace"; }
+            if (event.text == Key.Tab) { return "Tab"; }
+            if (event.text == Key.Delete) { return "Delete"; }
+            if (event.text == Key.Insert) { return "Insert"; }
+            if (event.text == Key.Home) { return "Home"; }
+            if (event.text == Key.End) { return "End"; }
+            if (event.text == Key.PageUp) { return "PageUp"; }
+            if (event.text == Key.PageDown) { return "PageDown"; }
+            if (event.text == Key.LeftArrow) { return "Left"; }
+            if (event.text == Key.UpArrow) { return "Up"; }
+            if (event.text == Key.RightArrow) { return "Right"; }
+            if (event.text == Key.DownArrow) { return "Down"; }
+            if (event.text == Key.F1) { return "F1"; }
+            if (event.text == Key.F2) { return "F2"; }
+            if (event.text == Key.F3) { return "F3"; }
+            if (event.text == Key.F4) { return "F4"; }
+            if (event.text == Key.F5) { return "F5"; }
+            if (event.text == Key.F6) { return "F6"; }
+            if (event.text == Key.F7) { return "F7"; }
+            if (event.text == Key.F8) { return "F8"; }
+            if (event.text == Key.F9) { return "F9"; }
+            if (event.text == Key.F10) { return "F10"; }
+            if (event.text == Key.F11) { return "F11"; }
+            if (event.text == Key.F12) { return "F12"; }
+            if (event.text == Key.F13) { return "F13"; }
+            if (event.text == Key.F14) { return "F14"; }
+            if (event.text == Key.F15) { return "F15"; }
+            if (event.text == Key.F16) { return "F16"; }
+            if (event.text == Key.F17) { return "F17"; }
+            if (event.text == Key.F18) { return "F18"; }
+            if (event.text == Key.F19) { return "F19"; }
+            if (event.text == Key.F20) { return "F20"; }
+            if (event.text == Key.F21) { return "F21"; }
+            if (event.text == Key.F22) { return "F22"; }
+            if (event.text == Key.F23) { return "F23"; }
+            if (event.text == Key.F24) { return "F24"; }
+            return event.text;
+        }
+
+        settings-key-scope := FocusScope {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            capture-key-pressed(event) => {
+                if (root.recording >= 0) {
+                    root.action(8, root.recording, root.capture-token(event), "down");
+                    accept
+                } else {
+                    reject
+                }
+            }
+            capture-key-released(event) => {
+                if (root.recording >= 0) {
+                    root.action(8, root.recording, root.capture-token(event), "up");
+                    accept
+                } else {
+                    reject
+                }
+            }
+            key-pressed(event) => {
+                if (root.limit-open) {
+                    reject
+                } else if (root.recording >= 0) {
+                    reject
+                } else if (event.text == Key.Escape) {
+                    if (!event.repeat) { root.action(12, 0, "", ""); }
+                    accept
+                } else {
+                    reject
+                }
+            }
+        }
+
+        VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            spacing: 0px;
+            Rectangle {
+                height: 72px;
+                width: 100%;
+                WindowMoveArea {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width - 48px;
+                    height: 100%;
+                }
+                WindowHeader {
+                    x: 20px;
+                    y: 19px;
+                    width: parent.width - 40px;
+                    height: 38px;
+                    icon: "⚙";
+                    title: "Impostazioni";
+                    subtitle: "Le modifiche vengono salvate subito";
+                    pill: "Esc chiude";
+                }
+                ManagerIconButton {
+                    x: parent.width - 38px;
+                    y: 16px;
+                    width: 28px;
+                    height: 28px;
+                    icon: "×";
+                    danger: true;
+                    clicked => { root.action(12, 0, "", ""); }
+                }
+            }
+            Rectangle {
+                height: 1px;
+                width: 100%;
+                background: #ffffff0b;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                width: 100%;
+                background: transparent;
+                clip: true;
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: 214px;
+                    height: 100%;
+                    background: #0d1017aa;
+                }
+                Rectangle {
+                    x: 214px;
+                    y: 0px;
+                    width: 1px;
+                    height: 100%;
+                    background: #ffffff0b;
+                }
+                VerticalLayout {
+                    x: 11px;
+                    y: 13px;
+                    width: 192px;
+                    spacing: 4px;
+                    alignment: start;
+                    SettingsTabButton {
+                        width: 100%;
+                        icon-glyph: "◷";
+                        title: "Promemoria";
+                        subtitle: "Ritardo e overlay";
+                        active: root.tab == 0;
+                        clicked => { root.action(0, 0, "", ""); }
+                    }
+                    SettingsTabButton {
+                        width: 100%;
+                        icon-glyph: "▣";
+                        title: "Appunti";
+                        subtitle: "Conservazione e limiti";
+                        active: root.tab == 1;
+                        clicked => { root.action(0, 1, "", ""); }
+                    }
+                    SettingsTabButton {
+                        width: 100%;
+                        icon-glyph: "⌨";
+                        title: "Tasti globali";
+                        subtitle: "Tre combinazioni";
+                        active: root.tab == 2;
+                        clicked => { root.action(0, 2, "", ""); }
+                    }
+                    SettingsTabButton {
+                        width: 100%;
+                        icon-glyph: "ⓘ";
+                        title: "Informazioni";
+                        subtitle: "Versione e dati";
+                        active: root.tab == 3;
+                        clicked => { root.action(0, 3, "", ""); }
+                    }
+                }
+                VerticalLayout {
+                    x: 238px;
+                    y: 18px;
+                    width: parent.width - 238px - 24px;
+                    height: parent.height - 36px;
+                    spacing: 10px;
+                    alignment: start;
+                    if root.error-text != "": Rectangle {
+                        height: 42px;
+                        width: 100%;
+                        background: rgba(244, 63, 94, 0.078);
+                        border-width: 1px;
+                        border-color: rgba(244, 63, 94, 0.333);
+                        border-radius: 9px;
+                        Text {
+                            x: 11px;
+                            y: 0px;
+                            width: parent.width - 22px;
+                            height: 100%;
+                            text: root.error-text;
+                            color: #fda4af;
+                            font-size: 10.5px;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    if root.tab == 0: VerticalLayout {
+                        width: 100%;
+                        spacing: 10px;
+                        alignment: start;
+                        Text {
+                            text: "Promemoria";
+                            color: #f0f2f8;
+                            font-size: 17px;
+                            font-weight: 650;
+                        }
+                        Text {
+                            text: "Come e quando appare l’overlay delle scorciatoie.";
+                            color: #8c93a8;
+                            font-size: 11px;
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 253px;
+                            background: #ffffff03;
+                            border-width: 1px;
+                            border-color: #292e3d;
+                            border-radius: 12px;
+                            VerticalLayout {
+                                padding: 0px;
+                                spacing: 0px;
+                                Rectangle {
+                                    height: 88px;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 22px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: "Ritardo attivazione";
+                                                color: #dce2ff;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: "Quanto tenere premuto Ctrl prima di mostrare l’overlay. Vale dal prossimo Ctrl premuto.";
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            width: 210px;
+                                            alignment: center;
+                                            spacing: 5px;
+                                            Text {
+                                                text: root.hold-delay-text;
+                                                color: #dce2ff;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                                horizontal-alignment: right;
+                                            }
+                                            SettingsSlider {
+                                                width: 100%;
+                                                value: root.hold-delay;
+                                                minimum: 200;
+                                                maximum: 1000;
+                                                changed(value) => { root.action(1, value, "", ""); }
+                                            }
+                                            HorizontalLayout {
+                                                width: 100%;
+                                                Text {
+                                                    text: "200 ms";
+                                                    color: #60687c;
+                                                    font-size: 9px;
+                                                }
+                                                Rectangle { horizontal-stretch: 1; }
+                                                Text {
+                                                    text: "1000 ms";
+                                                    color: #60687c;
+                                                    font-size: 9px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                                Rectangle {
+                                    height: 164px;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        padding-top: 10px;
+                                        padding-bottom: 10px;
+                                        spacing: 22px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: "Dimensione overlay";
+                                                color: #dce2ff;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: "Scala insieme larghezza e altezza rispetto all’aspetto attuale. 100% mantiene 68% × 70% dello schermo utile.";
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            width: 210px;
+                                            alignment: center;
+                                            spacing: 4px;
+                                            Text {
+                                                text: root.overlay-scale-text;
+                                                color: #dce2ff;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                                horizontal-alignment: right;
+                                            }
+                                            SettingsSlider {
+                                                width: 100%;
+                                                value: root.overlay-scale;
+                                                minimum: 75;
+                                                maximum: 125;
+                                                changed(value) => { root.action(2, value, "", ""); }
+                                            }
+                                            HorizontalLayout {
+                                                width: 100%;
+                                                Text {
+                                                    text: "75%";
+                                                    color: #60687c;
+                                                    font-size: 9px;
+                                                }
+                                                Rectangle { horizontal-stretch: 1; }
+                                                Text {
+                                                    text: "125%";
+                                                    color: #60687c;
+                                                    font-size: 9px;
+                                                }
+                                            }
+                                            Rectangle {
+                                                width: 100%;
+                                                height: 84px;
+                                                clip: true;
+                                                background: rgb(11, 14, 21);
+                                                border-width: 1px;
+                                                border-color: #34394a;
+                                                border-radius: 9px;
+                                                Rectangle {
+                                                    width: parent.width * (root.overlay-scale * 0.01) * 0.68;
+                                                    height: parent.height * (root.overlay-scale * 0.01) * 0.70;
+                                                    x: (parent.width - self.width) / 2;
+                                                    y: (parent.height - self.height) / 2;
+                                                    background: #2b3458e6;
+                                                    border-width: 1px;
+                                                    border-color: rgba(148, 166, 255, 0.333);
+                                                    border-radius: 6px;
+                                                    Text {
+                                                        text: "Overlay";
+                                                        color: #dce2ff;
+                                                        font-size: 9px;
+                                                        font-weight: 600;
+                                                        horizontal-alignment: center;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 54px;
+                            background: #ffffff03;
+                            border-width: 1px;
+                            border-color: #ffffff0b;
+                            border-radius: 10px;
+                            VerticalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: "Sospensione temporanea";
+                                    color: #c6cce0;
+                                    font-size: 10.5px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: "Pausa e ripresa del promemoria restano nel menu dell’icona e non vengono salvate. Le animazioni seguono l’impostazione di Windows.";
+                                    color: #8c93a8;
+                                    font-size: 10px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.tab == 1: VerticalLayout {
+                        width: 100%;
+                        spacing: 10px;
+                        alignment: start;
+                        Text {
+                            text: "Appunti";
+                            color: #f0f2f8;
+                            font-size: 17px;
+                            font-weight: 650;
+                        }
+                        Text {
+                            text: "Cattura, conservazione e limiti della cronologia locale.";
+                            color: #8c93a8;
+                            font-size: 11px;
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 305px;
+                            background: #ffffff03;
+                            border-width: 1px;
+                            border-color: #292e3d;
+                            border-radius: 12px;
+                            VerticalLayout {
+                                padding: 0px;
+                                spacing: 0px;
+                                Rectangle {
+                                    height: 86px;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 16px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: "Cattura appunti";
+                                                color: #dce2ff;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: "Stesso stato di Ctrl+Shift+F11 e del menu dell’icona. La pausa temporanea resta solo nel menu.";
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 9px;
+                                            alignment: center;
+                                            Text {
+                                                text: root.capture-state;
+                                                color: root.capture-enabled ? #84d9b2 : #dce2ff;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                            }
+                                            SettingsSwitch {
+                                                checked: root.capture-enabled;
+                                                toggled => { root.action(3, 0, "", ""); }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                                Rectangle {
+                                    height: 72px;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 16px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: "Conservazione voci non fissate";
+                                                color: #dce2ff;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: "Giorni dall’ultima copia prima dell’eliminazione. Le voci fissate non scadono.";
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        SettingsStepper {
+                                            text: root.retention-text;
+                                            decrement => { root.action(4, -1, "", ""); }
+                                            increment => { root.action(4, 1, "", ""); }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                                Rectangle {
+                                    height: 72px;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 16px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: "Numero massimo di voci";
+                                                color: #dce2ff;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: "Comprende le voci fissate. Se le fissate occupano tutti i posti, le nuove catture vengono ignorate.";
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        SettingsStepper {
+                                            text: root.max-entries-text;
+                                            decrement => { root.action(5, -1, "", ""); }
+                                            increment => { root.action(5, 1, "", ""); }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                                Rectangle {
+                                    height: 72px;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 16px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: "Dimensione massima cronologia";
+                                                color: #dce2ff;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: "Comprende le voci fissate. Ridurla elimina le voci non fissate più vecchie dopo la conferma.";
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        SettingsStepper {
+                                            text: root.max-history-text;
+                                            decrement => { root.action(6, -1, "", ""); }
+                                            increment => { root.action(6, 1, "", ""); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 34px;
+                            background: #ffffff02;
+                            border-width: 1px;
+                            border-color: #ffffff0b;
+                            border-radius: 9px;
+                            HorizontalLayout {
+                                padding-left: 11px;
+                                padding-right: 11px;
+                                spacing: 8px;
+                                alignment: start;
+                                Rectangle {
+                                    width: 7px;
+                                    height: 7px;
+                                    border-radius: 3.5px;
+                                    background: #84d9b2;
+                                }
+                                Text {
+                                    text: root.history-summary;
+                                    color: #8c93a8;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 52px;
+                            background: #ffffff03;
+                            border-width: 1px;
+                            border-color: #ffffff0b;
+                            border-radius: 10px;
+                            VerticalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: "Limiti e voci fissate";
+                                    color: #c6cce0;
+                                    font-size: 10.5px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: "Abbassare un limite chiede conferma e indica quante voci verranno eliminate. Le voci fissate non vengono mai eliminate e restano conteggiate nei limiti.";
+                                    color: #8c93a8;
+                                    font-size: 10px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 46px;
+                            background: #ffffff03;
+                            border-width: 1px;
+                            border-color: #ffffff0b;
+                            border-radius: 10px;
+                            VerticalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: "Cifratura sempre attiva";
+                                    color: #c6cce0;
+                                    font-size: 10.5px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: "Il limite per singola voce resta fisso a 1 MiB. La cifratura AES-256-GCM e la chiave protetta da Windows non hanno un interruttore.";
+                                    color: #8c93a8;
+                                    font-size: 10px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.tab == 2: VerticalLayout {
+                        width: 100%;
+                        spacing: 10px;
+                        alignment: start;
+                        Text {
+                            text: "Tasti globali";
+                            color: #f0f2f8;
+                            font-size: 17px;
+                            font-weight: 650;
+                        }
+                        Text {
+                            text: "Funzionano in qualsiasi applicazione. Premi Modifica e registra una combinazione; Esc annulla.";
+                            color: #8c93a8;
+                            font-size: 11px;
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 284px;
+                            background: #ffffff03;
+                            border-width: 1px;
+                            border-color: #292e3d;
+                            border-radius: 12px;
+                            VerticalLayout {
+                                padding: 0px;
+                                spacing: 0px;
+                                SettingsHotkeyRow {
+                                    title: "Pausa promemoria";
+                                    description: "Sospende il promemoria delle scorciatoie. Per riprenderlo usa il menu dell’icona.";
+                                    keys: root.pause-keys;
+                                    recording: root.recording == 0;
+                                    capture-tokens: root.capture-tokens;
+                                    feedback: root.feedback-action == 0 ? root.feedback-text : "";
+                                    feedback-error: root.feedback-error;
+                                    record => { root.action(7, 0, "", ""); }
+                                }
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                                SettingsHotkeyRow {
+                                    title: "Apri gestore appunti";
+                                    description: "Apre cronologia e snippet. La combinazione viene riservata e non arriva all’app attiva.";
+                                    keys: root.history-keys;
+                                    recording: root.recording == 1;
+                                    capture-tokens: root.capture-tokens;
+                                    feedback: root.feedback-action == 1 ? root.feedback-text : "";
+                                    feedback-error: root.feedback-error;
+                                    record => { root.action(7, 1, "", ""); }
+                                }
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                                SettingsHotkeyRow {
+                                    title: "Attiva/disattiva cattura appunti";
+                                    description: "Stesso interruttore della sezione Appunti e del menu dell’icona.";
+                                    keys: root.capture-keys;
+                                    recording: root.recording == 2;
+                                    capture-tokens: root.capture-tokens;
+                                    feedback: root.feedback-action == 2 ? root.feedback-text : "";
+                                    feedback-error: root.feedback-error;
+                                    record => { root.action(7, 2, "", ""); }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 58px;
+                            background: #ffffff03;
+                            border-width: 1px;
+                            border-color: #ffffff0b;
+                            border-radius: 10px;
+                            VerticalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: "Conflitti";
+                                    color: #c6cce0;
+                                    font-size: 10.5px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: "I conflitti vengono controllati solo tra queste tre azioni. I tasti sono letti con un hook globale, quindi non è possibile sapere se un altro programma usa la stessa combinazione. La vecchia combinazione smette di essere intercettata subito.";
+                                    color: #8c93a8;
+                                    font-size: 10px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.tab == 3: VerticalLayout {
+                        width: 100%;
+                        spacing: 10px;
+                        alignment: start;
+                        Text {
+                            text: "Informazioni";
+                            color: #f0f2f8;
+                            font-size: 17px;
+                            font-weight: 650;
+                        }
+                        Text {
+                            text: "Versione installata e dove sono conservati i dati locali.";
+                            color: #8c93a8;
+                            font-size: 11px;
+                        }
+                        HorizontalLayout {
+                            width: 100%;
+                            spacing: 9px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 122px;
+                                background: #ffffff04;
+                                border-width: 1px;
+                                border-color: #292e3d;
+                                border-radius: 12px;
+                                VerticalLayout {
+                                    padding: 13px;
+                                    spacing: 5px;
+                                    alignment: start;
+                                    Text {
+                                        text: "VERSIONE";
+                                        color: #60687c;
+                                        font-size: 9px;
+                                        font-weight: 750;
+                                    }
+                                    Text {
+                                        text: root.version;
+                                        color: #dce2ff;
+                                        font-size: 13px;
+                                        font-weight: 650;
+                                    }
+                                    Text {
+                                        text: "ShortcutBuddy_R · build di anteprima";
+                                        color: #8c93a8;
+                                        font-size: 10.5px;
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 122px;
+                                background: #ffffff04;
+                                border-width: 1px;
+                                border-color: #292e3d;
+                                border-radius: 12px;
+                                VerticalLayout {
+                                    padding: 13px;
+                                    spacing: 5px;
+                                    alignment: start;
+                                    Text {
+                                        text: "CARTELLA DATI";
+                                        color: #60687c;
+                                        font-size: 9px;
+                                        font-weight: 750;
+                                    }
+                                    Text {
+                                        text: root.data-dir;
+                                        color: #c6cce0;
+                                        font-family: "Consolas";
+                                        font-size: 10px;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: "Contiene history.sqlite e history.key.";
+                                        color: #8c93a8;
+                                        font-size: 10.5px;
+                                    }
+                                    ManagerButton {
+                                        width: 106px;
+                                        label: "Apri cartella";
+                                        clicked => { root.action(11, 0, "", ""); }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 108px;
+                            background: #ffffff04;
+                            border-width: 1px;
+                            border-color: #292e3d;
+                            border-radius: 12px;
+                            VerticalLayout {
+                                padding: 13px;
+                                spacing: 5px;
+                                alignment: start;
+                                Text {
+                                    text: "CIFRATURA DEI DATI";
+                                    color: #60687c;
+                                    font-size: 9px;
+                                    font-weight: 750;
+                                }
+                                Text {
+                                    text: "Cronologia e snippet cifrati con AES-256-GCM";
+                                    color: #dce2ff;
+                                    font-size: 13px;
+                                    font-weight: 650;
+                                }
+                                Text {
+                                    text: "La chiave è in history.key, protetta da Windows per l’utente corrente. Se perdi la chiave o il profilo Windows, i dati non sono recuperabili. La cifratura è sempre attiva.";
+                                    color: #8c93a8;
+                                    font-size: 10.5px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            WindowFooter {
+                width: 100%;
+                keys: ["Esc", "Salvataggio", "Nota"];
+                labels: ["chiude", "immediato", "nessun pulsante Salva"];
+            }
+        }
+
+        Rectangle {
+            visible: root.limit-open;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #05070bcc;
+            TouchArea {
+                width: 100%;
+                height: 100%;
+            }
+            Rectangle {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: min(460px, root.width - 28px);
+                height: root.limit-warning != "" ? 352px : 304px;
+                background: #141720;
+                border-width: 1px;
+                border-color: #ffffff20;
+                border-radius: 16px;
+                drop-shadow-color: #000000b0;
+                drop-shadow-blur: 30px;
+                drop-shadow-offset-y: 12px;
+                settings-limit-scope := FocusScope {
+                    width: 100%;
+                    height: 100%;
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) {
+                            root.action(10, 0, "", "");
+                            accept
+                        } else if (event.text == Key.Return) {
+                            root.action(9, 0, "", "");
+                            accept
+                        } else {
+                            reject
+                        }
+                    }
+                    VerticalLayout {
+                        padding: 22px;
+                        spacing: 10px;
+                        alignment: start;
+                        Text {
+                            text: root.limit-title;
+                            color: #f0f2f8;
+                            font-size: 17px;
+                            font-weight: 650;
+                        }
+                        Text {
+                            text: root.limit-summary;
+                            color: #8c93a8;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 72px;
+                            background: #ffffff04;
+                            border-width: 1px;
+                            border-color: #292e3d;
+                            border-radius: 10px;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 5px;
+                                alignment: center;
+                                HorizontalLayout {
+                                    Text { text: "Valore"; color: #8c93a8; font-size: 11px; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text { text: root.limit-value; color: #dce2ff; font-size: 11px; font-weight: 600; }
+                                }
+                                HorizontalLayout {
+                                    Text { text: "Voci eliminate"; color: #8c93a8; font-size: 11px; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text { text: root.limit-removed; color: #dce2ff; font-size: 11px; font-weight: 600; }
+                                }
+                                HorizontalLayout {
+                                    Text { text: "Spazio liberato"; color: #8c93a8; font-size: 11px; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text { text: root.limit-freed; color: #dce2ff; font-size: 11px; font-weight: 600; }
+                                }
+                            }
+                        }
+                        if root.limit-warning != "": Rectangle {
+                            width: 100%;
+                            height: 48px;
+                            background: rgba(245, 158, 11, 0.071);
+                            border-width: 1px;
+                            border-color: rgba(245, 158, 11, 0.333);
+                            border-radius: 9px;
+                            Text {
+                                x: 11px;
+                                width: parent.width - 22px;
+                                height: 100%;
+                                text: root.limit-warning;
+                                color: #fcd34d;
+                                font-size: 10.5px;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        HorizontalLayout {
+                            width: 100%;
+                            alignment: end;
+                            spacing: 8px;
+                            ManagerButton {
+                                width: 84px;
+                                label: "Annulla";
+                                quiet: true;
+                                clicked => { root.action(10, 0, "", ""); }
+                            }
+                            ManagerButton {
+                                width: 132px;
+                                label: root.limit-confirm-label;
+                                danger: true;
+                                clicked => { root.action(9, 0, "", ""); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub(crate) struct SettingsView {
+    pub(crate) tab: i32,
+    pub(crate) error_text: String,
+    pub(crate) hold_delay: u32,
+    pub(crate) hold_delay_text: String,
+    pub(crate) overlay_scale: u32,
+    pub(crate) overlay_scale_text: String,
+    pub(crate) capture_enabled: bool,
+    pub(crate) capture_state: String,
+    pub(crate) retention_days: u32,
+    pub(crate) retention_text: String,
+    pub(crate) max_entries: u32,
+    pub(crate) max_entries_text: String,
+    pub(crate) max_history_mib: u32,
+    pub(crate) max_history_text: String,
+    pub(crate) history_summary: String,
+    pub(crate) pause_keys: Vec<String>,
+    pub(crate) history_keys: Vec<String>,
+    pub(crate) capture_keys: Vec<String>,
+    pub(crate) recording: i32,
+    pub(crate) capture_tokens: Vec<String>,
+    pub(crate) feedback_action: i32,
+    pub(crate) feedback_text: String,
+    pub(crate) feedback_error: bool,
+    pub(crate) limit_open: bool,
+    pub(crate) limit_title: String,
+    pub(crate) limit_summary: String,
+    pub(crate) limit_value: String,
+    pub(crate) limit_removed: String,
+    pub(crate) limit_freed: String,
+    pub(crate) limit_warning: String,
+    pub(crate) limit_confirm_label: String,
+    pub(crate) version: String,
+    pub(crate) data_dir: String,
 }
 
 pub(crate) struct CatalogProfileRowView {
@@ -3501,6 +4876,106 @@ pub(crate) fn set_catalog_editor(view: CatalogEditorView) {
             editor.set_delete_shortcut_name(view.delete_shortcut_name.into());
         }
     });
+}
+
+pub(crate) fn init_settings(
+    on_action: impl FnMut(i32, i32, slint::SharedString, slint::SharedString) + 'static,
+    on_close: impl FnMut() -> slint::CloseRequestResponse + 'static,
+) -> Result<(), slint::PlatformError> {
+    let component = SettingsWindow::new()?;
+    apply_motion_preferences!(component);
+    component.on_action(on_action);
+    component.window().on_close_requested(on_close);
+    SETTINGS.with(|settings| *settings.borrow_mut() = Some(component));
+    Ok(())
+}
+
+pub(crate) fn set_settings(view: SettingsView) {
+    SETTINGS.with(|settings| {
+        if let Some(component) = settings.borrow().as_ref() {
+            let string_model = |values: &[String]| {
+                ModelRc::from(Rc::new(VecModel::from(
+                    values
+                        .iter()
+                        .map(|value| value.as_str().into())
+                        .collect::<Vec<slint::SharedString>>(),
+                )))
+            };
+            component.set_tab(view.tab);
+            component.set_error_text(view.error_text.into());
+            component.set_hold_delay(view.hold_delay as i32);
+            component.set_hold_delay_text(view.hold_delay_text.into());
+            component.set_overlay_scale(view.overlay_scale as i32);
+            component.set_overlay_scale_text(view.overlay_scale_text.into());
+            component.set_capture_enabled(view.capture_enabled);
+            component.set_capture_state(view.capture_state.into());
+            component.set_retention_days(view.retention_days as i32);
+            component.set_retention_text(view.retention_text.into());
+            component.set_max_entries(view.max_entries as i32);
+            component.set_max_entries_text(view.max_entries_text.into());
+            component.set_max_history_mib(view.max_history_mib as i32);
+            component.set_max_history_text(view.max_history_text.into());
+            component.set_history_summary(view.history_summary.into());
+            component.set_pause_keys(string_model(&view.pause_keys));
+            component.set_history_keys(string_model(&view.history_keys));
+            component.set_capture_keys(string_model(&view.capture_keys));
+            component.set_recording(view.recording);
+            component.set_capture_tokens(string_model(&view.capture_tokens));
+            component.set_feedback_action(view.feedback_action);
+            component.set_feedback_text(view.feedback_text.into());
+            component.set_feedback_error(view.feedback_error);
+            component.set_limit_open(view.limit_open);
+            component.set_limit_title(view.limit_title.into());
+            component.set_limit_summary(view.limit_summary.into());
+            component.set_limit_value(view.limit_value.into());
+            component.set_limit_removed(view.limit_removed.into());
+            component.set_limit_freed(view.limit_freed.into());
+            component.set_limit_warning(view.limit_warning.into());
+            component.set_limit_confirm_label(view.limit_confirm_label.into());
+            component.set_version(view.version.into());
+            component.set_data_dir(view.data_dir.into());
+        }
+    });
+}
+
+pub(crate) fn show_settings() -> bool {
+    if is_headless() {
+        return true;
+    }
+    SETTINGS.with(|settings| {
+        settings.borrow().as_ref().is_some_and(|component| {
+            apply_motion_preferences!(component);
+            component.window().show().is_ok()
+        })
+    })
+}
+
+pub(crate) fn focus_settings_scope() {
+    SETTINGS.with(|settings| {
+        if let Some(component) = settings.borrow().as_ref() {
+            component.invoke_focus_settings_scope();
+        }
+    });
+}
+
+pub(crate) fn hide_settings() {
+    SETTINGS.with(|settings| {
+        if let Some(component) = settings.borrow().as_ref() {
+            let _ = component.window().hide();
+        }
+    });
+}
+
+pub(crate) fn settings_hwnd() -> Option<isize> {
+    SETTINGS.with(|settings| {
+        let settings = settings.borrow();
+        let component = settings.as_ref()?;
+        let handle = component.window().window_handle();
+        match handle.window_handle().ok()?.as_raw() {
+            raw_window_handle::RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+            _ => None,
+        }
+    })
 }
 
 pub(crate) fn show_catalog_editor() -> bool {
@@ -4207,6 +5682,54 @@ pub(crate) fn debug_snapshot_history() -> serde_json::Value {
 }
 
 #[cfg(debug_assertions)]
+pub(crate) fn debug_snapshot_settings() -> serde_json::Value {
+    SETTINGS.with(|slot| {
+        let borrowed = slot.borrow();
+        let Some(component) = borrowed.as_ref() else {
+            return serde_json::Value::Null;
+        };
+        use slint::Model as _;
+        let tokens = |model: slint::ModelRc<slint::SharedString>| -> Vec<String> {
+            model.iter().map(|token| token.to_string()).collect()
+        };
+        serde_json::json!({
+            "tab": component.get_tab(),
+            "error_text": component.get_error_text().to_string(),
+            "hold_delay": component.get_hold_delay(),
+            "hold_delay_text": component.get_hold_delay_text().to_string(),
+            "overlay_scale": component.get_overlay_scale(),
+            "overlay_scale_text": component.get_overlay_scale_text().to_string(),
+            "capture_enabled": component.get_capture_enabled(),
+            "capture_state": component.get_capture_state().to_string(),
+            "retention_days": component.get_retention_days(),
+            "retention_text": component.get_retention_text().to_string(),
+            "max_entries": component.get_max_entries(),
+            "max_entries_text": component.get_max_entries_text().to_string(),
+            "max_history_mib": component.get_max_history_mib(),
+            "max_history_text": component.get_max_history_text().to_string(),
+            "history_summary": component.get_history_summary().to_string(),
+            "pause_keys": tokens(component.get_pause_keys()),
+            "history_keys": tokens(component.get_history_keys()),
+            "capture_keys": tokens(component.get_capture_keys()),
+            "recording": component.get_recording(),
+            "capture_tokens": tokens(component.get_capture_tokens()),
+            "feedback_action": component.get_feedback_action(),
+            "feedback_text": component.get_feedback_text().to_string(),
+            "feedback_error": component.get_feedback_error(),
+            "limit_open": component.get_limit_open(),
+            "limit_title": component.get_limit_title().to_string(),
+            "limit_summary": component.get_limit_summary().to_string(),
+            "limit_value": component.get_limit_value().to_string(),
+            "limit_removed": component.get_limit_removed().to_string(),
+            "limit_freed": component.get_limit_freed().to_string(),
+            "limit_warning": component.get_limit_warning().to_string(),
+            "limit_confirm_label": component.get_limit_confirm_label().to_string(),
+            "version": component.get_version().to_string(),
+            "data_dir": component.get_data_dir().to_string(),
+        })
+    })
+}
+
 pub(crate) fn debug_snapshot_catalog_editor() -> serde_json::Value {
     CATALOG_EDITOR.with(|slot| {
         let borrowed = slot.borrow();
