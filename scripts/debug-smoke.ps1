@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Exe = (Join-Path $PSScriptRoot '..\target\debug\shortcutbuddy-r.exe'),
     [switch]$SkipSimulated,
     [switch]$SkipRealIo,
@@ -454,8 +454,19 @@ function Test-SimulatedMode {
         Assert-True ($s.runtime.monitor -eq 'paused') 'shortcut monitor pauses while editing the catalog'
         Assert-True ($s.catalog_editor.profiles.Count -eq 17) 'seeded catalog contains 17 profiles'
         Assert-True ($s.catalog_editor.profile_deletable -eq $false) 'default profile is not deletable'
+        Assert-True ($s.catalog_editor.has_editor -eq $true) 'first shortcut opens in the editor panel'
+        Assert-True ($s.catalog_editor.capture_active -eq $false) 'capture is idle on open'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.status -eq 'Elenco attivo: profili') 'Tab activates the profile list'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.status -eq 'Elenco attivo: scorciatoie') 'Tab switches back to the shortcut list'
 
         Invoke-Action $app 'editor-new-profile' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_dialog_open -eq $true) 'new profile opens the profile dialog'
+        Assert-True ($s.catalog_editor.profile_dialog_title -eq 'Nuovo profilo') 'new profile dialog title'
         Send-Text $app 'debugapp.exe' 'app-name' | Out-Null
         Send-Text $app 'Debug App' 'display-name' | Out-Null
         $s = Get-State $app
@@ -463,22 +474,46 @@ function Test-SimulatedMode {
         Assert-True ($s.runtime.editor.profile_dirty -eq $true) 'profile draft is dirty'
         Invoke-Action $app 'editor-save-profile' | Out-Null
         $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_dialog_open -eq $false) 'saving closes the profile dialog'
         Assert-True ($s.catalog_editor.profiles -contains 'Debug App (debugapp.exe)') 'saved profile appears in the list'
         Assert-True ($s.catalog_editor.profile_deletable -eq $true) 'custom profile is deletable'
-        Assert-True ($s.catalog_editor.status -eq 'Profile saved') 'profile save reports success'
+        Assert-True ($s.catalog_editor.status -eq 'Profilo salvato · aggiungi la prima scorciatoia') 'profile save reports success'
         $debugProfileIndex = [Array]::IndexOf($s.catalog_editor.profiles, 'Debug App (debugapp.exe)')
         Assert-True ($s.catalog_editor.current_profile -eq $debugProfileIndex) 'saved profile is selected'
+        Assert-True ($s.catalog_editor.has_editor -eq $false) 'new profile starts with the editor panel closed'
+
+        # profile dialog validation and cancel
+        Invoke-Action $app 'editor-edit-profile' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_dialog_open -eq $true -and $s.catalog_editor.profile_dialog_title -eq 'Modifica profilo') 'edit profile opens the prefilled dialog'
+        Invoke-Action $app 'editor-set-app-name' @{ text = 'cartella/debug.exe' } | Out-Null
+        Invoke-Action $app 'editor-save-profile' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_app_error -like '*senza cartelle*') 'profile validation rejects path separators'
+        Assert-True ($s.catalog_editor.profile_dialog_open -eq $true) 'invalid profile keeps the dialog open'
+        Invoke-Action $app 'editor-cancel-profile' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_dialog_open -eq $false) 'profile dialog cancels'
+        Assert-True ($s.catalog_editor.profile_exe -eq 'debugapp.exe') 'cancel keeps the original executable name'
 
         Invoke-Action $app 'editor-new-shortcut' | Out-Null
         $s = Get-State $app
-        Assert-True ($s.catalog_editor.status -like 'New shortcut*press keys to record') 'new shortcut asks for keys'
+        Assert-True ($s.catalog_editor.has_editor -eq $true -and $s.catalog_editor.editor_existing -eq $false) 'new shortcut opens a draft panel'
+        Assert-True ($s.catalog_editor.editor_title -eq 'Nuova scorciatoia') 'new shortcut panel title'
+        Assert-True ($s.catalog_editor.status -like 'Nuova scorciatoia*') 'new shortcut asks for description and keys'
+        Invoke-Action $app 'editor-save-shortcut' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.description_error -ne '' -and $s.catalog_editor.keys_error -ne '') 'saving an empty draft shows inline errors'
+        Assert-True ($s.catalog_editor.status -eq 'Correggi i campi evidenziati') 'validation reports status'
         Invoke-Action $app 'editor-start-capture' | Out-Null
         $s = Get-State $app
         Assert-True ($s.runtime.editor.key_capture -eq $true -and $s.catalog_editor.capture_active -eq $true) 'key capture starts'
+        Assert-True ($s.catalog_editor.capture_hint -like 'Premi la combinazione*') 'capture shows its hint'
         Send-Key $app 'Ctrl' 'down' | Out-Null
         Send-Key $app 'Shift' 'down' | Out-Null
         $s = Get-State $app
-        Assert-True ($s.catalog_editor.status -eq 'Recording: Ctrl+Shift') 'recording shows held modifiers'
+        Assert-True ($s.catalog_editor.capture_hint -eq 'Registrazione: Ctrl + Shift') 'recording shows held modifiers'
+        Assert-True (($s.catalog_editor.capture_tokens -join ',') -eq 'Ctrl,Shift') 'recording exposes live tokens'
         Send-Key $app 'K' 'down' | Out-Null
         Send-Key $app 'K' 'up' | Out-Null
         Send-Key $app 'Shift' 'up' | Out-Null
@@ -486,32 +521,75 @@ function Test-SimulatedMode {
         $s = Get-State $app
         Assert-True ($s.runtime.editor.key_capture -eq $false) 'releasing all keys completes capture'
         Assert-True ($s.catalog_editor.keys -eq 'Ctrl+Shift+K') 'captured combination is displayed'
-        Assert-True ($s.catalog_editor.status -eq 'Key combination recorded') 'capture reports the recorded keys'
+        Assert-True (($s.catalog_editor.key_tokens -join ',') -eq 'Ctrl,Shift,K') 'captured keycaps are exposed'
+        Assert-True ($s.catalog_editor.status -eq 'Combinazione registrata') 'capture reports the recorded keys'
+        Assert-True ($s.catalog_editor.dirty -eq $true) 'captured keys mark the draft dirty'
         Send-Text $app 'Debug shortcut' 'description' | Out-Null
         $s = Get-State $app
         Assert-True ($s.catalog_editor.description -eq 'Debug shortcut') 'typing fills the shortcut description'
         Invoke-Action $app 'editor-save-shortcut' | Out-Null
         $s = Get-State $app
-        Assert-True ($s.catalog_editor.status -eq 'Shortcut saved') 'shortcut save reports success'
+        Assert-True ($s.catalog_editor.status -eq 'Scorciatoia salvata') 'shortcut save reports success'
         Assert-True ($s.catalog_editor.shortcuts.Count -eq 1) 'new shortcut is listed'
         Assert-True ($s.catalog_editor.shortcuts[0] -like '*Debug shortcut*') 'shortcut label includes its description'
         Assert-True ($s.catalog_editor.shortcut_deletable -eq $true) 'custom shortcut is deletable'
+        Assert-True ($s.catalog_editor.dirty -eq $false -and $s.catalog_editor.restore_enabled -eq $false) 'saved shortcut matches its default keys'
 
-        # default protection checks
+        # restore keys loads a draft until saved
+        Invoke-Action $app 'editor-start-capture' | Out-Null
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Send-Key $app 'Alt' 'down' | Out-Null
+        Send-Key $app 'J' 'down' | Out-Null
+        Send-Key $app 'J' 'up' | Out-Null
+        Send-Key $app 'Alt' 'up' | Out-Null
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.keys -eq 'Ctrl+Alt+J' -and $s.catalog_editor.dirty -eq $true) 'second capture changes the draft'
+        Assert-True ($s.catalog_editor.restore_enabled -eq $true) 'restore default keys becomes available'
+        Invoke-Action $app 'editor-restore-keys' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.keys -eq 'Ctrl+Shift+K') 'restore loads default keys into the draft'
+        Assert-True ($s.catalog_editor.dirty -eq $false -and $s.catalog_editor.restore_enabled -eq $false) 'restoring the stored default clears the draft'
+
+        # dirty guard blocks switching shortcuts, profiles and filters
+        Invoke-Action $app 'editor-set-description' @{ text = 'Debug shortcut changed' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.dirty -eq $true) 'description edits mark the draft dirty'
+        Invoke-Action $app 'editor-set-description' @{ text = 'Debug shortcut' } | Out-Null
+        Invoke-Action $app 'editor-set-description' @{ text = 'Bozza' } | Out-Null
+        Invoke-Action $app 'editor-filter' @{ text = 'zzz' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.status -like 'Salva la scorciatoia*') 'dirty draft blocks shortcut filter changes'
+        Assert-True ($s.catalog_editor.filter -eq '') 'rejected filter keeps its old value'
+        Invoke-Action $app 'editor-set-description' @{ text = 'Debug shortcut' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.dirty -eq $false) 'restoring the original description clears dirty'
+
+        # default protection checks and favorites
         $chromeProfileIndex = 0
         for ($i = 0; $i -lt $s.catalog_editor.profiles.Count; $i++) {
             if ($s.catalog_editor.profiles[$i] -like '*chrome.exe*') { $chromeProfileIndex = $i; break }
         }
         Invoke-Action $app 'editor-select-profile' @{ index = $chromeProfileIndex } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_deletable -eq $false) 'default profile is protected'
+        $chromeShortcutCount = $s.catalog_editor.shortcuts.Count
         Invoke-Action $app 'editor-select-shortcut' @{ index = 0 } | Out-Null
         $s = Get-State $app
-        Assert-True ($s.catalog_editor.profile_deletable -eq $false -and $s.catalog_editor.shortcut_deletable -eq $false) 'default profile and shortcut are protected'
-        $chromeShortcutCount = $s.catalog_editor.shortcuts.Count
-        Invoke-Action $app 'editor-delete-shortcut' | Out-Null
+        Assert-True ($s.catalog_editor.shortcut_selected -eq $true -and $s.catalog_editor.shortcut_deletable -eq $false) 'default shortcut is protected'
+        $starredBefore = $s.catalog_editor.editor_starred
+        Invoke-Action $app 'editor-toggle-favorite-selected' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.editor_starred -ne $starredBefore) 'catalog editor toggles favorites'
+        Assert-True ($s.catalog_editor.status -like '*preferita*') 'favorite toggle reports status'
+        Invoke-Action $app 'editor-toggle-favorite-selected' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.editor_starred -eq $starredBefore) 'favorites can be toggled back'
         Invoke-Action $app 'editor-delete-shortcut' | Out-Null
         $s = Get-State $app
+        Assert-True ($s.catalog_editor.delete_shortcut_open -eq $false) 'default shortcut never opens the delete dialog'
         Assert-True ($s.catalog_editor.shortcuts.Count -eq $chromeShortcutCount) 'default shortcut cannot be deleted'
-        Assert-True ($s.catalog_editor.status -eq 'Default shortcuts cannot be deleted') 'deleting a default shortcut explains the protection'
+        Assert-True ($s.catalog_editor.status -eq 'Le scorciatoie predefinite non possono essere eliminate') 'deleting a default shortcut explains the protection'
         Invoke-Action $app 'editor-select-profile' @{ index = $debugProfileIndex } | Out-Null
         $s = Get-State $app
         Assert-True ($s.catalog_editor.profile_deletable -eq $true) 'custom profile selected again'
@@ -542,24 +620,37 @@ function Test-SimulatedMode {
         Assert-True (($delivery.events -join ',') -eq 'Ctrl down,Shift down,K down,K up,Shift up,Ctrl up') 'custom catalog key events match'
         Assert-True ($delivery.destination -eq $debugFg.result.id) 'custom catalog delivery targets the right window'
 
-        # delete the custom shortcut and profile through the editor
+        # delete the custom shortcut and profile through confirmed dialogs
         Invoke-Action $app 'open-catalog-editor' | Out-Null
+        $s = Get-State $app
+        $debugProfileIndex = [Array]::IndexOf($s.catalog_editor.profiles, 'Debug App (debugapp.exe)')
         Invoke-Action $app 'editor-select-profile' @{ index = $debugProfileIndex } | Out-Null
         Invoke-Action $app 'editor-select-shortcut' @{ index = 0 } | Out-Null
         Invoke-Action $app 'editor-delete-shortcut' | Out-Null
         $s = Get-State $app
-        Assert-True ($s.catalog_editor.status -eq 'Press Delete shortcut again to confirm') 'deleting a custom shortcut requires confirmation'
-        Assert-True ($s.catalog_editor.shortcuts.Count -eq 1) 'shortcut still exists after first delete'
+        Assert-True ($s.catalog_editor.delete_shortcut_open -eq $true) 'deleting a custom shortcut opens the confirmation dialog'
+        Assert-True ($s.catalog_editor.delete_shortcut_name -eq 'Debug shortcut') 'delete shortcut dialog names the shortcut'
+        Assert-True ($s.catalog_editor.shortcuts.Count -eq 1) 'shortcut still exists before confirmation'
+        Invoke-Action $app 'editor-cancel-delete-shortcut' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.delete_shortcut_open -eq $false -and $s.catalog_editor.shortcuts.Count -eq 1) 'cancelling shortcut deletion keeps it'
         Invoke-Action $app 'editor-delete-shortcut' | Out-Null
+        Invoke-Action $app 'editor-confirm-delete-shortcut' | Out-Null
         $s = Get-State $app
-        Assert-True ($s.catalog_editor.shortcuts.Count -eq 0 -and $s.catalog_editor.status -eq 'Shortcut deleted') 'second delete removes the custom shortcut'
+        Assert-True ($s.catalog_editor.shortcuts.Count -eq 0 -and $s.catalog_editor.status -eq 'Scorciatoia eliminata') 'confirming delete removes the custom shortcut'
+        Assert-True ($s.catalog_editor.delete_shortcut_open -eq $false -and $s.catalog_editor.has_editor -eq $false) 'deletion closes dialog and editor panel'
         Invoke-Action $app 'editor-delete-profile' | Out-Null
         $s = Get-State $app
-        Assert-True ($s.catalog_editor.status -eq 'Press Delete profile again to confirm') 'deleting a custom profile requires confirmation'
-        Assert-True ($s.catalog_editor.profiles -contains 'Debug App (debugapp.exe)') 'profile still exists after first delete'
-        Invoke-Action $app 'editor-delete-profile' | Out-Null
+        Assert-True ($s.catalog_editor.delete_profile_open -eq $true) 'deleting a custom profile opens the confirmation dialog'
+        Assert-True ($s.catalog_editor.delete_profile_detail -eq 'Il profilo non contiene scorciatoie.') 'delete profile dialog explains what is removed'
+        Assert-True ($s.catalog_editor.profiles -contains 'Debug App (debugapp.exe)') 'profile still exists before confirmation'
+        Invoke-Action $app 'editor-cancel-delete-profile' | Out-Null
         $s = Get-State $app
-        Assert-True ($s.catalog_editor.profiles -notcontains 'Debug App (debugapp.exe)' -and $s.catalog_editor.status -eq 'Profile deleted') 'second delete removes the custom profile'
+        Assert-True ($s.catalog_editor.delete_profile_open -eq $false) 'cancelling profile deletion closes the dialog'
+        Invoke-Action $app 'editor-delete-profile' | Out-Null
+        Invoke-Action $app 'editor-confirm-delete-profile' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profiles -notcontains 'Debug App (debugapp.exe)' -and $s.catalog_editor.status -eq 'Profilo eliminato') 'confirming delete removes the custom profile'
         Assert-True ($s.catalog_editor.profiles.Count -eq 17) 'seeded profiles remain after custom deletion'
         Invoke-Action $app 'editor-close' | Out-Null
 

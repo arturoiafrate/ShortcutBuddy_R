@@ -353,7 +353,7 @@ fn write_response(stream: &mut TcpStream, status: u16, body: &Value) {
         _ => "Internal Server Error",
     };
     let response = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
         text.len()
     );
     let _ = stream.write_all(response.as_bytes());
@@ -573,7 +573,8 @@ fn command_key(request: &Value) -> Value {
 fn focus_field(field: &str) -> bool {
     match field {
         "snippet-title" | "snippet-content" | "snippet-tags" => ui::focus_snippet_field(field),
-        "app-name" | "display-name" | "filter" | "description" => ui::focus_catalog_field(field),
+        "app-name" | "display-name" | "filter" | "shortcut-filter" | "profile-filter"
+        | "description" => ui::focus_catalog_field(field),
         _ => false,
     }
 }
@@ -823,6 +824,18 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "editor-set-app-name" => handle_catalog_editor_action(12, 0, text, ""),
         "editor-set-display-name" => handle_catalog_editor_action(13, 0, text, ""),
         "editor-set-description" => handle_catalog_editor_action(14, 0, text, ""),
+        "editor-filter-profile" => handle_catalog_editor_action(17, 0, text, ""),
+        "editor-close-panel" => handle_catalog_editor_action(18, 0, "", ""),
+        "editor-toggle-favorite-selected" => handle_catalog_editor_action(19, 0, "", ""),
+        "editor-toggle-favorite" => handle_catalog_editor_action(20, index, "", ""),
+        "editor-cancel-profile" => handle_catalog_editor_action(21, 0, "", ""),
+        "editor-confirm-delete-profile" => handle_catalog_editor_action(22, 0, "", ""),
+        "editor-cancel-delete-profile" => handle_catalog_editor_action(23, 0, "", ""),
+        "editor-confirm-delete-shortcut" => handle_catalog_editor_action(24, 0, "", ""),
+        "editor-cancel-delete-shortcut" => handle_catalog_editor_action(25, 0, "", ""),
+        "editor-edit-profile" => handle_catalog_editor_action(26, 0, "", ""),
+        "editor-escape" => handle_catalog_editor_action(30, 0, "", ""),
+        "editor-f2" => handle_catalog_editor_action(31, 0, "", ""),
         _ => return Err(format!("unknown action: {name}")),
     }
     let _ = text2;
@@ -861,15 +874,26 @@ fn snapshot() -> Value {
                 "shortcut_delivery": runtime.pending_delivery.is_some(),
                 "catalog_delivery": runtime.pending_catalog_delivery.is_some(),
                 "history_paste": runtime.pending_history_paste.is_some(),
-                "editor_delete": runtime.pending_editor_delete.is_some(),
+                "editor_delete": runtime.editor_delete_profile || runtime.editor_delete_shortcut,
+                "editor_delete_profile": runtime.editor_delete_profile,
+                "editor_delete_shortcut": runtime.editor_delete_shortcut,
             },
             "editor": {
                 "key_capture": runtime.key_capture.is_some(),
                 "profile_id": runtime.editor_profile_id,
                 "shortcut_id": runtime.editor_shortcut_id,
+                "new_shortcut": runtime.editor_new_shortcut,
+                "profile_dialog": match runtime.editor_profile_dialog {
+                    Some(ProfileDialogMode::New) => Some("new"),
+                    Some(ProfileDialogMode::Edit(_)) => Some("edit"),
+                    None => None,
+                },
+                "profile_filter": runtime.editor_profile_filter,
+                "filter": runtime.editor_filter,
                 "keys_storage": runtime.editor_keys_storage,
                 "profile_dirty": runtime.editor_profile_dirty,
                 "shortcut_dirty": runtime.editor_shortcut_dirty,
+                "status_tone": runtime.editor_status_tone,
             },
         })
     });

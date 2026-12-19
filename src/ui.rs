@@ -47,23 +47,42 @@ slint::slint! {
         tags: [SnippetTagView],
     }
 
+    export struct CatalogProfileRow {
+        name: string,
+        exe: string,
+        meta: string,
+        initial: string,
+        custom: bool,
+        selected: bool,
+    }
+
+    export struct CatalogShortcutRow {
+        keys: [string],
+        description: string,
+        detail: string,
+        starred: bool,
+        selected: bool,
+    }
+
     component ManagerButton inherits Rectangle {
         in property<string> label;
         in property<bool> selected;
         in property<bool> primary;
         in property<bool> danger;
         in property<bool> quiet;
+        in property<bool> enabled: true;
         callback clicked();
 
         height: 30px;
+        opacity: root.enabled ? 1 : 0.4;
         background: root.danger
-            ? #f43f5e1a
+            ? rgba(244, 63, 94, 0.102)
             : ((root.selected || root.primary)
                 ? #778afa18
                 : (root.quiet ? transparent : #ffffff05));
         border-width: 1px;
         border-color: root.danger
-            ? #f43f5e55
+            ? rgba(244, 63, 94, 0.333)
             : ((root.selected || root.primary) ? rgba(158, 175, 255, 0.208) : #292e3d);
         border-radius: 8px;
         animate background, border-color { duration: 120ms; easing: ease-out; }
@@ -80,7 +99,7 @@ slint::slint! {
             overflow: elide;
         }
         TouchArea {
-            clicked => { root.clicked(); }
+            clicked => { if (root.enabled) { root.clicked(); } }
         }
     }
 
@@ -91,7 +110,7 @@ slint::slint! {
 
         width: 30px;
         height: 30px;
-        background: area.has-hover ? (root.danger ? #f43f5e1a : #ffffff12) : transparent;
+        background: area.has-hover ? (root.danger ? rgba(244, 63, 94, 0.102) : #ffffff12) : transparent;
         border-radius: 7px;
         animate background { duration: 120ms; easing: ease-out; }
         Text {
@@ -274,6 +293,142 @@ slint::slint! {
                     }
                 }
             }
+        }
+    }
+
+    component CatalogSearchInput inherits Rectangle {
+        in-out property<string> text;
+        in property<string> placeholder;
+        in property<string> hint;
+        callback edited(string);
+
+        public function focus-input() {
+            input.focus();
+        }
+
+        height: 36px;
+        background: rgb(11, 14, 21);
+        border-width: 1px;
+        border-color: input.has-focus ? #8296ff88 : #292e3d;
+        border-radius: 10px;
+        animate border-color { duration: 120ms; easing: ease-out; }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 9px;
+            spacing: 8px;
+            Text {
+                text: "⌕";
+                color: #60687c;
+                font-size: 16px;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 100%;
+                Text {
+                    x: 0px;
+                    y: 0px;
+                    width: 100%;
+                    height: 100%;
+                    text: root.text == "" ? root.placeholder : "";
+                    color: #60687c;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                input := TextInput {
+                    x: 0px;
+                    y: 0px;
+                    width: 100%;
+                    height: 100%;
+                    text <=> root.text;
+                    color: #f0f2f8;
+                    font-size: 12px;
+                    single-line: true;
+                    vertical-alignment: center;
+                    selection-background-color: #3d3d5c;
+                    selection-foreground-color: #ffffff;
+                    edited => { root.edited(self.text); }
+                }
+            }
+            if root.hint != "": Rectangle {
+                height: 18px;
+                width: hint-layout.preferred-width;
+                background: transparent;
+                border-width: 1px;
+                border-color: #34394a;
+                border-radius: 5px;
+                hint-layout := HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    Text {
+                        text: root.hint;
+                        color: #8b92a7;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+
+    component CatalogInput inherits Rectangle {
+        in-out property<string> text;
+        in property<bool> invalid;
+        callback edited(string);
+
+        public function focus-input() {
+            input.focus();
+        }
+
+        height: 34px;
+        background: rgb(11, 14, 21);
+        border-width: 1px;
+        border-color: input.has-focus ? #8296ff88 : (root.invalid ? rgba(244, 63, 94, 0.533) : #292e3d);
+        border-radius: 8px;
+        animate border-color { duration: 120ms; easing: ease-out; }
+        input := TextInput {
+            x: 9px;
+            width: parent.width - 18px;
+            height: 100%;
+            text <=> root.text;
+            color: #f0f2f8;
+            font-size: 12px;
+            single-line: true;
+            vertical-alignment: center;
+            selection-background-color: #3d3d5c;
+            selection-foreground-color: #ffffff;
+            edited => { root.edited(self.text); }
+        }
+    }
+
+    component CatalogIconButton inherits Rectangle {
+        in property<string> icon;
+        in property<bool> danger;
+        in property<bool> enabled: true;
+        callback clicked();
+
+        width: 28px;
+        height: 28px;
+        opacity: root.enabled ? 1 : 0.35;
+        background: area.has-hover && root.enabled
+            ? (root.danger ? rgba(244, 63, 94, 0.102) : #ffffff10)
+            : #ffffff05;
+        border-width: 1px;
+        border-color: area.has-hover && root.enabled && root.danger ? rgba(244, 63, 94, 0.333) : #292e3d;
+        border-radius: 8px;
+        Text {
+            width: 100%;
+            height: 100%;
+            text: root.icon;
+            color: root.danger && area.has-hover && root.enabled ? #fda4af : #8c93a8;
+            font-family: "Segoe UI Symbol";
+            font-size: 12px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        area := TouchArea {
+            clicked => { if (root.enabled) { root.clicked(); } }
         }
     }
 
@@ -1204,55 +1359,294 @@ slint::slint! {
         }
     }
 
-    component EditorInput inherits Rectangle {
-        in-out property<string> text;
-        callback edited(string);
+    component CatalogProfileItem inherits Rectangle {
+        in property<CatalogProfileRow> item;
+        callback clicked();
 
-        public function focus-input() {
-            input.focus();
-        }
-
-        height: 32px;
-        background: #292932;
+        width: 100%;
+        height: 44px;
+        background: root.item.selected
+            ? @linear-gradient(90deg, #7188fa22 0%, #7188fa0b 100%)
+            : (area.has-hover ? #ffffff09 : #ffffff04);
         border-width: 1px;
-        border-color: #505064;
-
-        input := TextInput {
+        border-color: root.item.selected ? #94a6ff45 : #ffffff00;
+        border-radius: 9px;
+        animate background, border-color { duration: 120ms; easing: ease-out; }
+        HorizontalLayout {
             x: 8px;
+            y: 7px;
             width: parent.width - 16px;
-            height: 100%;
-            text <=> root.text;
-            color: #e8e8ee;
-            selection-background-color: #3d3d5c;
-            selection-foreground-color: #ffffff;
-            vertical-alignment: center;
-            edited => { root.edited(self.text); }
+            height: 30px;
+            spacing: 9px;
+            Rectangle {
+                width: 29px;
+                height: 29px;
+                background: #778afa18;
+                border-width: 1px;
+                border-color: rgba(158, 175, 255, 0.133);
+                border-radius: 8px;
+                Text {
+                    width: 100%;
+                    height: 100%;
+                    text: root.item.initial;
+                    color: rgb(158, 175, 255);
+                    font-size: 12px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                cross-axis-alignment: stretch;
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: 5px;
+                    alignment: stretch;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.item.name;
+                        color: root.item.selected ? #f0f2f8 : #c5cada;
+                        font-size: 12px;
+                        font-weight: root.item.selected ? 650 : 550;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if root.item.custom: Rectangle {
+                        width: custom-label.preferred-width + 8px;
+                        height: 13px;
+                        background: #84d9b210;
+                        border-width: 1px;
+                        border-color: #84d9b233;
+                        border-radius: 4px;
+                        custom-label := HorizontalLayout {
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            Text {
+                                text: "Personale";
+                                color: #84d9b2;
+                                font-size: 8px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+                Text {
+                    text: root.item.meta;
+                    color: #60687c;
+                    font-size: 10px;
+                    overflow: elide;
+                }
+            }
+        }
+        area := TouchArea {
+            clicked => { root.clicked(); }
+        }
+    }
+
+    component CatalogShortcutItem inherits Rectangle {
+        in property<CatalogShortcutRow> item;
+        callback clicked();
+        callback favorite-clicked();
+
+        width: 100%;
+        height: 46px;
+        background: root.item.selected
+            ? @linear-gradient(90deg, #7188fa22 0%, #7188fa0b 100%)
+            : (area.has-hover ? #ffffff09 : #ffffff04);
+        border-width: 1px;
+        border-color: root.item.selected ? #94a6ff45 : #ffffff00;
+        border-radius: 10px;
+        animate background, border-color { duration: 120ms; easing: ease-out; }
+        area := TouchArea {
+            clicked => { root.clicked(); }
+        }
+        HorizontalLayout {
+            x: 9px;
+            y: 0px;
+            width: parent.width - 16px;
+            height: 46px;
+            spacing: 10px;
+            alignment: stretch;
+            VerticalLayout {
+                horizontal-stretch: 0;
+                alignment: center;
+                cross-axis-alignment: start;
+                HorizontalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    for key in root.item.keys: ShortcutKeycap {
+                        label: key;
+                    }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                cross-axis-alignment: stretch;
+                spacing: 2px;
+                Text {
+                    text: root.item.description;
+                    color: root.item.selected ? #f0f2f8 : #c5cada;
+                    font-size: 12px;
+                    font-weight: root.item.selected ? 650 : 550;
+                    horizontal-alignment: left;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.item.detail;
+                    color: #60687c;
+                    font-size: 10px;
+                    horizontal-alignment: left;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 0;
+                alignment: center;
+                width: 28px;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    background: fav-area.has-hover || root.item.starred ? #f5cb7912 : transparent;
+                    border-radius: 7px;
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: root.item.starred ? "★" : "☆";
+                        color: root.item.starred || fav-area.has-hover ? #f5cb79 : #7d8499;
+                        font-family: "Segoe UI Symbol";
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    fav-area := TouchArea {
+                        clicked => { root.favorite-clicked(); }
+                    }
+                }
+            }
         }
     }
 
     export component CatalogEditor inherits Window {
-        title: "ShortcutBuddy — Catalog editor";
+        title: "ShortcutBuddy — Catalogo";
+        default-font-family: "Segoe UI";
+        no-frame: true;
         always-on-top: true;
-        preferred-width: 760px;
-        preferred-height: 600px;
-        background: #202026;
+        preferred-width: 1060px;
+        preferred-height: 760px;
+        min-width: 900px;
+        min-height: 600px;
+        background: #11141df5;
 
-        in property<[string]> profiles;
-        in property<[string]> shortcuts;
-        in-out property<int> current-profile;
-        in-out property<int> current-shortcut;
         in-out property<string> app-name;
         in-out property<string> display-name;
         in-out property<string> description;
-        in property<string> keys;
         in-out property<string> filter;
+        in-out property<string> profile-filter;
+        in property<string> keys;
+        in property<[string]> key-tokens;
+        in property<[string]> capture-tokens;
+        in property<[string]> default-key-tokens;
+        in property<string> subtitle;
+        in property<string> status;
+        in property<int> status-tone;
+        in property<[CatalogProfileRow]> profiles;
+        in property<string> profile-count;
+        in property<int> current-profile;
+        in property<string> profile-name;
+        in property<string> profile-exe;
+        in property<string> profile-kind;
+        in property<bool> profile-custom;
         in property<bool> profile-deletable;
+        in property<bool> has-profile;
+        in property<string> shortcut-count;
+        in property<[CatalogShortcutRow]> shortcuts;
+        in property<bool> has-shortcuts;
+        in property<string> empty-title;
+        in property<string> empty-hint;
+        in property<int> current-shortcut;
+        in property<bool> has-editor;
+        in property<string> editor-title;
+        in property<string> editor-save-label;
+        in property<string> editor-kind;
+        in property<bool> editor-custom;
+        in property<bool> editor-existing;
+        in property<bool> editor-starred;
+        in property<string> editor-uses;
+        in property<string> description-error;
+        in property<string> keys-error;
+        in property<bool> capture-active;
+        in property<string> capture-hint;
+        in property<bool> capture-warn;
+        in property<bool> has-defaults;
+        in property<bool> restore-enabled;
+        in property<string> default-hint;
         in property<bool> shortcut-selected;
         in property<bool> shortcut-deletable;
-        in property<bool> capture-active;
-        in property<string> status;
+        in property<bool> dirty;
+        in property<string> editor-note;
+        in property<bool> profile-dialog-open;
+        in property<string> profile-dialog-title;
+        in property<string> profile-name-error;
+        in property<string> profile-app-error;
+        in property<bool> delete-profile-open;
+        in property<string> delete-profile-name;
+        in property<string> delete-profile-detail;
+        in property<bool> delete-shortcut-open;
+        in property<string> delete-shortcut-name;
 
         callback action(int, int, string, string);
+
+        changed profile-dialog-open => {
+            if (root.profile-dialog-open) {
+                profile-name-input.focus-input();
+            } else if (!root.delete-profile-open && !root.delete-shortcut-open) {
+                catalog-key-scope.focus();
+            }
+        }
+
+        changed delete-profile-open => {
+            if (root.delete-profile-open) {
+                delete-profile-scope.focus();
+            } else if (!root.profile-dialog-open && !root.delete-shortcut-open) {
+                catalog-key-scope.focus();
+            }
+        }
+
+        changed delete-shortcut-open => {
+            if (root.delete-shortcut-open) {
+                delete-shortcut-scope.focus();
+            } else if (!root.profile-dialog-open && !root.delete-profile-open) {
+                catalog-key-scope.focus();
+            }
+        }
+
+        public function focus-capture-scope() {
+            catalog-key-scope.focus();
+        }
+
+        public function focus-profile-app-input() {
+            profile-app-input.focus-input();
+        }
+
+        public function focus-profile-display-input() {
+            profile-name-input.focus-input();
+        }
+
+        public function focus-shortcut-filter-input() {
+            shortcut-filter-input.focus-input();
+        }
+
+        public function focus-profile-filter-input() {
+            profile-filter-input.focus-input();
+        }
+
+        public function focus-description-input() {
+            editor-description-input.focus-input();
+        }
 
         function capture-token(event: KeyEvent) -> string {
             if (event.text == Key.Control) { return "Ctrl"; }
@@ -1301,29 +1695,9 @@ slint::slint! {
             return event.text;
         }
 
-        public function focus-capture-scope() {
-            capture-scope.focus();
-        }
-
-        public function focus-app-name-input() {
-            app-name-input.focus-input();
-        }
-
-        public function focus-display-name-input() {
-            display-name-input.focus-input();
-        }
-
-        public function focus-filter-input() {
-            filter-input.focus-input();
-        }
-
-        public function focus-description-input() {
-            description-input.focus-input();
-        }
-
-        capture-scope := FocusScope {
-            x: 0;
-            y: 0;
+        catalog-key-scope := FocusScope {
+            x: 0px;
+            y: 0px;
             width: 100%;
             height: 100%;
             capture-key-pressed(event) => {
@@ -1343,10 +1717,33 @@ slint::slint! {
                 }
             }
             key-pressed(event) => {
-                if (!root.capture-active
-                    && event.modifiers.control && !event.modifiers.alt
+                if (root.profile-dialog-open || root.delete-profile-open || root.delete-shortcut-open) {
+                    reject
+                } else if (root.capture-active) {
+                    reject
+                } else if (event.text == Key.Escape) {
+                    if (!event.repeat) { root.action(30, 0, "", ""); }
+                    accept
+                } else if (event.modifiers.control && !event.modifiers.alt
                     && (event.text == "s" || event.text == "S")) {
-                    root.action(16, 0, root.keys, root.description);
+                    if (!event.repeat) {
+                        root.action(16, 0, root.keys, root.description);
+                    }
+                    accept
+                } else if (event.text == Key.F2) {
+                    if (!event.repeat) { root.action(31, 0, "", ""); }
+                    accept
+                } else if (event.text == Key.UpArrow) {
+                    root.action(27, -1, "", "");
+                    accept
+                } else if (event.text == Key.DownArrow) {
+                    root.action(27, 1, "", "");
+                    accept
+                } else if (event.text == Key.Tab) {
+                    if (!event.repeat) { root.action(28, 0, "", ""); }
+                    accept
+                } else if (event.text == Key.Return) {
+                    if (!event.repeat) { root.action(29, 0, "", ""); }
                     accept
                 } else {
                     reject
@@ -1354,111 +1751,782 @@ slint::slint! {
             }
 
         VerticalLayout {
-            padding: 14px;
-            spacing: 8px;
-            Text {
-                text: "Catalog editor — " + root.status;
-                color: #8fb8ff;
-                font-size: 16px;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: root.height - 32px;
+            spacing: 0px;
+            alignment: start;
+            Rectangle {
+                height: 72px;
+                width: 100%;
+                WindowHeader {
+                    x: 20px;
+                    y: 19px;
+                    width: parent.width - 40px;
+                    height: 38px;
+                    icon: "▤";
+                    title: "Catalogo";
+                    subtitle: root.subtitle;
+                    pill: "Promemoria in pausa";
+                    pill-accent: false;
+                }
             }
-            HorizontalLayout {
-                spacing: 12px;
-                ScrollView {
-                    width: 220px;
+            body := Rectangle {
+                height: root.height - 132px;
+                width: 100%;
+                background: transparent;
+                clip: true;
+                Rectangle {
+                    y: 0px;
+                    width: 100%;
+                    height: 1px;
+                    background: #ffffff0b;
+                }
+                Rectangle {
+                    x: 0px;
+                    y: 1px;
+                    width: 212px;
+                    height: body.height - 1px;
+                    background: #0d1017aa;
+                }
+                Rectangle {
+                    x: 211px;
+                    y: 1px;
+                    width: 1px;
+                    height: body.height - 1px;
+                    background: #ffffff0b;
+                }
+                VerticalLayout {
+                    x: 11px;
+                    y: 14px;
+                    width: 190px;
+                    height: body.height - 28px;
+                    spacing: 8px;
+                    alignment: start;
+                    profile-filter-input := CatalogSearchInput {
+                        width: 100%;
+                        height: 34px;
+                        text <=> root.profile-filter;
+                        placeholder: "Cerca profilo…";
+                        hint: "";
+                        edited(value) => { root.action(17, 0, value, ""); }
+                    }
+                    SectionLabel {
+                        label: "PROFILI";
+                        count: root.profile-count;
+                    }
+                    ScrollView {
+                        width: 100%;
+                        height: max(40px, root.height - 282px);
+                        content-width: self.visible-width;
+                        content-height: max(self.visible-height, root.profiles.length * 48px);
+                        VerticalLayout {
+                            width: 100%;
+                            height: root.profiles.length * 48px;
+                            spacing: 4px;
+                            alignment: start;
+                            for profile[idx] in root.profiles: CatalogProfileItem {
+                                item: profile;
+                                clicked => { root.action(0, idx, "", ""); }
+                            }
+                        }
+                    }
+                    ManagerButton {
+                        width: 100%;
+                        height: 34px;
+                        label: "+  Nuovo profilo";
+                        primary: true;
+                        clicked => { root.action(5, 0, "", ""); }
+                    }
+                }
+                Rectangle {
+                    x: 212px;
+                    y: 1px;
+                    width: body.width - 212px - (root.has-editor ? 318px : 0px);
+                    height: body.height - 1px;
+                    animate width { duration: 180ms; easing: ease-out; }
                     VerticalLayout {
-                        spacing: 3px;
-                        for profile[idx] in profiles: Button {
-                            text: (idx == root.current-profile ? "› " : "") + profile;
-                            clicked => { root.action(0, idx, "", ""); }
+                        visible: root.has-profile;
+                        x: 14px;
+                        y: 13px;
+                        width: parent.width - 28px;
+                        height: parent.height - 13px;
+                        spacing: 10px;
+                        alignment: start;
+                        HorizontalLayout {
+                            height: 28px;
+                            width: 100%;
+                            spacing: 8px;
+                            alignment: stretch;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.profile-name;
+                                color: #f0f2f8;
+                                font-size: 14px;
+                                font-weight: 650;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Rectangle {
+                                width: exe-chip-layout.preferred-width;
+                                height: 20px;
+                                background: #ffffff05;
+                                border-width: 1px;
+                                border-color: #292e3d;
+                                border-radius: 6px;
+                                exe-chip-layout := HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    Text {
+                                        text: root.profile-exe;
+                                        color: #8c93a8;
+                                        font-family: "Consolas";
+                                        font-size: 10px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                width: kind-label.preferred-width + 12px;
+                                height: 20px;
+                                background: root.profile-custom ? #84d9b210 : #778afa14;
+                                border-width: 1px;
+                                border-color: root.profile-custom ? #84d9b233 : rgba(158, 175, 255, 0.169);
+                                border-radius: 5px;
+                                kind-label := HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    Text {
+                                        text: root.profile-kind;
+                                        color: root.profile-custom ? #84d9b2 : #c7cff5;
+                                        font-size: 9px;
+                                        font-weight: 650;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            CatalogIconButton {
+                                icon: "✎";
+                                clicked => { root.action(26, 0, "", ""); }
+                            }
+                            CatalogIconButton {
+                                icon: "×";
+                                danger: true;
+                                enabled: root.profile-deletable;
+                                clicked => { root.action(4, 0, "", ""); }
+                            }
+                        }
+                        HorizontalLayout {
+                            width: 100%;
+                            height: 36px;
+                            spacing: 8px;
+                            alignment: stretch;
+                            Rectangle {
+                                width: parent.width - 156px;
+                                height: 36px;
+                                shortcut-filter-input := CatalogSearchInput {
+                                    width: parent.width;
+                                    height: 36px;
+                                    text <=> root.filter;
+                                    placeholder: "Cerca scorciatoie…";
+                                    hint: "/";
+                                    edited(value) => { root.action(2, 0, value, ""); }
+                                }
+                            }
+                            ManagerButton {
+                                width: 148px;
+                                height: 36px;
+                                label: "+  Nuova scorciatoia";
+                                primary: true;
+                                clicked => { root.action(7, 0, "", ""); }
+                            }
+                        }
+                        SectionLabel {
+                            label: "SCORCIATOIE";
+                            count: root.shortcut-count;
+                        }
+                        if root.has-shortcuts: ScrollView {
+                            width: 100%;
+                            height: max(80px, root.height - 254px);
+                            content-width: self.visible-width;
+                            content-height: root.shortcuts.length * 51px;
+                            content-y: min(0px, self.height - (root.current-shortcut + 1) * 51px);
+                            animate content-y { duration: 140ms; easing: ease-out; }
+                            VerticalLayout {
+                                width: 100%;
+                                height: root.shortcuts.length * 51px;
+                                spacing: 5px;
+                                alignment: start;
+                                for shortcut[idx] in root.shortcuts: CatalogShortcutItem {
+                                    item: shortcut;
+                                    clicked => { root.action(1, idx, "", ""); }
+                                    favorite-clicked => { root.action(20, idx, "", ""); }
+                                }
+                            }
+                        }
+                        if !root.has-shortcuts: EmptyState {
+                            height: max(80px, root.height - 254px);
+                            title: root.empty-title;
+                            hint: root.empty-hint;
+                        }
+                    }
+                    if !root.has-profile: EmptyState {
+                        title: "Nessun profilo";
+                        hint: "Crea un profilo per aggiungere scorciatoie.";
+                    }
+                }
+                Rectangle {
+                    visible: root.has-editor;
+                    x: body.width - 307px;
+                    y: 11px;
+                    width: 296px;
+                    height: body.height - 22px;
+                    opacity: root.has-editor ? 1 : 0;
+                    background: #1b2030f5;
+                    border-width: 1px;
+                    border-color: #8799dc55;
+                    border-radius: 12px;
+                    drop-shadow-color: #00000080;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-offset-y: 10px;
+                    animate opacity { duration: 180ms; easing: ease-out; }
+                    editor-content := VerticalLayout {
+                        x: 14px;
+                        y: 14px;
+                        width: parent.width - 28px;
+                        height: parent.height - 28px;
+                        spacing: 10px;
+                        alignment: start;
+                            HorizontalLayout {
+                                width: 100%;
+                                spacing: 6px;
+                                alignment: stretch;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: root.editor-title;
+                                    color: #dce2ff;
+                                    font-size: 13px;
+                                    font-weight: 650;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                if root.editor-existing: Rectangle {
+                                    width: 82px;
+                                    height: 22px;
+                                    background: root.editor-starred ? #f5cb7912 : #ffffff05;
+                                    border-width: 1px;
+                                    border-color: root.editor-starred ? #f5cb7944 : #292e3d;
+                                    border-radius: 6px;
+                                    Text {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: root.editor-starred ? "★ Preferita" : "☆ Preferita";
+                                        color: root.editor-starred ? #f5cb79 : #8c93a8;
+                                        font-size: 10px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    TouchArea {
+                                        clicked => { root.action(19, 0, "", ""); }
+                                    }
+                                }
+                                ManagerIconButton {
+                                    width: 25px;
+                                    height: 25px;
+                                    icon: "×";
+                                    clicked => { root.action(18, 0, "", ""); }
+                                }
+                            }
+                            HorizontalLayout {
+                                width: 100%;
+                                height: 18px;
+                                spacing: 6px;
+                                alignment: stretch;
+                                Rectangle {
+                                    width: editor-kind.preferred-width + 12px;
+                                    height: 18px;
+                                    background: root.editor-custom ? #84d9b210 : #778afa14;
+                                    border-width: 1px;
+                                    border-color: root.editor-custom ? #84d9b233 : rgba(158, 175, 255, 0.169);
+                                    border-radius: 5px;
+                                    editor-kind := HorizontalLayout {
+                                        padding-left: 6px;
+                                        padding-right: 6px;
+                                        Text {
+                                            text: root.editor-kind;
+                                            color: root.editor-custom ? #84d9b2 : #c7cff5;
+                                            font-size: 9px;
+                                            font-weight: 650;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                                Text {
+                                    visible: root.editor-uses != "";
+                                    text: root.editor-uses;
+                                    color: #60687c;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text {
+                                    visible: root.dirty;
+                                    text: "● Non salvata";
+                                    color: #f5cb79;
+                                    font-size: 9px;
+                                    font-weight: 650;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            VerticalLayout {
+                                width: 100%;
+                                spacing: 5px;
+                                Text {
+                                    text: "DESCRIZIONE";
+                                    color: #8c93a8;
+                                    font-size: 10px;
+                                    font-weight: 650;
+                                    letter-spacing: 0.6px;
+                                }
+                                editor-description-input := CatalogInput {
+                                    width: 100%;
+                                    height: 34px;
+                                    text <=> root.description;
+                                    invalid: root.description-error != "";
+                                    edited(value) => { root.action(14, 0, value, ""); }
+                                }
+                                if root.description-error != "": Text {
+                                    text: root.description-error;
+                                    color: #fda4af;
+                                    font-size: 10px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            VerticalLayout {
+                                width: 100%;
+                                spacing: 5px;
+                                Text {
+                                    text: "COMBINAZIONE DI TASTI";
+                                    color: #8c93a8;
+                                    font-size: 10px;
+                                    font-weight: 650;
+                                    letter-spacing: 0.6px;
+                                }
+                                Rectangle {
+                                    width: 100%;
+                                    height: 42px;
+                                    background: rgb(11, 14, 21);
+                                    border-width: 1px;
+                                    border-color: root.capture-active
+                                        ? #8296ffaa
+                                        : (root.keys-error != "" ? rgba(244, 63, 94, 0.533) : #292e3d);
+                                    border-radius: 9px;
+                                    if !root.capture-active: HorizontalLayout {
+                                        x: 9px;
+                                        y: 9px;
+                                        width: parent.width - 18px;
+                                        height: 24px;
+                                        spacing: 4px;
+                                        alignment: start;
+                                        for key in root.key-tokens: ShortcutKeycap {
+                                            label: key;
+                                        }
+                                        if root.key-tokens.length == 0: Text {
+                                            text: "Nessuna combinazione registrata";
+                                            color: #60687c;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    if root.capture-active: HorizontalLayout {
+                                        x: 9px;
+                                        y: 9px;
+                                        width: parent.width - 18px;
+                                        height: 24px;
+                                        spacing: 4px;
+                                        alignment: start;
+                                        for key in root.capture-tokens: ShortcutKeycap {
+                                            label: key;
+                                            selected: true;
+                                        }
+                                        if root.capture-tokens.length == 0: Text {
+                                            text: "In ascolto…";
+                                            color: #8c93a8;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                                if root.keys-error != "": Text {
+                                    text: root.keys-error;
+                                    color: #fda4af;
+                                    font-size: 10px;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    width: 100%;
+                                    spacing: 7px;
+                                    alignment: stretch;
+                                    ManagerButton {
+                                        width: 96px;
+                                        height: 28px;
+                                        label: root.capture-active ? "In ascolto…" : "Premi tasti…";
+                                        primary: true;
+                                        clicked => { root.action(10, 0, "", ""); }
+                                    }
+                                    if root.capture-hint != "": Text {
+                                        horizontal-stretch: 1;
+                                        text: root.capture-hint;
+                                        color: root.capture-warn ? #f5cb79 : #8c93a8;
+                                        font-size: 10px;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                            if root.has-defaults: VerticalLayout {
+                                width: 100%;
+                                spacing: 5px;
+                                Text {
+                                    text: "PREDEFINITI";
+                                    color: #8c93a8;
+                                    font-size: 10px;
+                                    font-weight: 650;
+                                    letter-spacing: 0.6px;
+                                }
+                                HorizontalLayout {
+                                    width: 100%;
+                                    height: 24px;
+                                    spacing: 4px;
+                                    alignment: start;
+                                    for key in root.default-key-tokens: ShortcutKeycap {
+                                        label: key;
+                                    }
+                                }
+                                ManagerButton {
+                                    width: 100%;
+                                    height: 28px;
+                                    label: "Ripristina predefiniti";
+                                    enabled: root.restore-enabled;
+                                    clicked => { root.action(9, 0, "", ""); }
+                                }
+                                Text {
+                                    text: root.default-hint;
+                                    color: #60687c;
+                                    font-size: 10px;
+                                }
+                            }
+                            HorizontalLayout {
+                                width: 100%;
+                                spacing: 7px;
+                                alignment: start;
+                                ManagerButton {
+                                    width: 126px;
+                                    height: 28px;
+                                    label: root.editor-save-label;
+                                    primary: true;
+                                    clicked => { root.action(6, 0, root.keys, root.description); }
+                                }
+                                if root.editor-existing: ManagerButton {
+                                    width: 126px;
+                                    height: 28px;
+                                    label: "Elimina scorciatoia";
+                                    danger: true;
+                                    enabled: root.shortcut-deletable;
+                                    clicked => { root.action(8, 0, "", ""); }
+                                }
+                            }
+                            if root.editor-note != "": Text {
+                                width: 100%;
+                                text: root.editor-note;
+                                color: #60687c;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
                         }
                     }
                 }
-                VerticalLayout {
-                    spacing: 5px;
-                    Text { text: "Executable file name (unique, e.g. app.exe)"; color: #aaa; }
-                    app-name-input := EditorInput {
-                        text <=> root.app-name;
-                        edited(text) => { root.action(12, 0, text, ""); }
-                    }
-                    Text { text: "Display name"; color: #aaa; }
-                    display-name-input := EditorInput {
-                        text <=> root.display-name;
-                        edited(text) => { root.action(13, 0, text, ""); }
-                    }
-                    HorizontalLayout {
-                        Button {
-                            text: "New profile";
-                            clicked => { root.action(5, 0, "", ""); }
+            Rectangle {
+                width: 100%;
+                height: 28px;
+                background: #ffffff02;
+                Rectangle {
+                    y: 0px;
+                    width: 100%;
+                    height: 1px;
+                    background: #ffffff0b;
+                }
+                Text {
+                    x: 18px;
+                    y: 0px;
+                    width: parent.width - 36px;
+                    height: 100%;
+                    text: root.status;
+                    color: root.status-tone == 1
+                        ? #f5cb79
+                        : (root.status-tone == 2 ? #fda4af : (root.status-tone == 3 ? #84d9b2 : #8c93a8));
+                    font-size: 10px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        WindowFooter {
+            x: 0px;
+            y: root.height - 32px;
+            width: 100%;
+            keys: ["↑ ↓", "Tab", "Invio", "F2", "Ctrl+S", "Esc"];
+            labels: ["naviga", "cambia elenco", "modifica", "preferita", "salva", "annulla"];
+        }
+
+        Rectangle {
+            visible: root.profile-dialog-open;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #05070bcc;
+            Rectangle {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: min(440px, root.width - 28px);
+                height: min(root.height - 40px, 316px
+                    + (root.profile-name-error != "" ? 24px : 0px)
+                    + (root.profile-app-error != "" ? 24px : 0px));
+                background: #141720;
+                border-width: 1px;
+                border-color: #ffffff20;
+                border-radius: 16px;
+                drop-shadow-color: #000000b0;
+                drop-shadow-blur: 30px;
+                drop-shadow-offset-y: 12px;
+                FocusScope {
+                    width: 100%;
+                    height: 100%;
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) {
+                            root.action(21, 0, "", "");
+                            accept
+                        } else if (event.text == Key.Return) {
+                            root.action(3, 0, root.app-name, root.display-name);
+                            accept
+                        } else {
+                            reject
                         }
-                        Button {
-                            text: "Save profile";
-                            clicked => { root.action(3, 0, root.app-name, root.display-name); }
-                        }
-                        Button {
-                            text: "Delete profile";
-                            enabled: root.profile-deletable;
-                            clicked => { root.action(4, 0, "", ""); }
-                        }
                     }
-                    Text { text: "Filter shortcuts"; color: #aaa; }
-                    filter-input := EditorInput {
-                        text <=> root.filter;
-                        edited(text) => { root.action(2, 0, text, ""); }
-                    }
-                    ScrollView {
-                        height: 190px;
-                        VerticalLayout {
-                            spacing: 3px;
-                            for shortcut[idx] in shortcuts: Button {
-                                text: (idx == root.current-shortcut ? "› " : "") + shortcut;
-                                clicked => { root.action(1, idx, "", ""); }
+                    VerticalLayout {
+                        padding: 22px;
+                        spacing: 10px;
+                        alignment: start;
+                        Text {
+                            text: root.profile-dialog-title;
+                            color: #f0f2f8;
+                            font-size: 17px;
+                            font-weight: 650;
+                        }
+                        Text {
+                            text: "Associa un nome leggibile al file eseguibile dell'applicazione.";
+                            color: #8c93a8;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        Text { text: "Nome visualizzato"; color: #8c93a8; font-size: 11px; }
+                        profile-name-input := CatalogInput {
+                            width: 100%;
+                            height: 36px;
+                            text <=> root.display-name;
+                            invalid: root.profile-name-error != "";
+                            edited(value) => { root.action(13, 0, value, ""); }
+                        }
+                        if root.profile-name-error != "": Text {
+                            text: root.profile-name-error;
+                            color: #fda4af;
+                            font-size: 10px;
+                        }
+                        Text { text: "Nome eseguibile"; color: #8c93a8; font-size: 11px; }
+                        profile-app-input := CatalogInput {
+                            width: 100%;
+                            height: 36px;
+                            text <=> root.app-name;
+                            invalid: root.profile-app-error != "";
+                            edited(value) => { root.action(12, 0, value, ""); }
+                        }
+                        Text {
+                            text: "Nome univoco del file eseguibile, senza cartelle.";
+                            color: #60687c;
+                            font-size: 10px;
+                        }
+                        if root.profile-app-error != "": Text {
+                            text: root.profile-app-error;
+                            color: #fda4af;
+                            font-size: 10px;
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        HorizontalLayout {
+                            width: 100%;
+                            alignment: end;
+                            spacing: 8px;
+                            ManagerButton {
+                                width: 84px;
+                                label: "Annulla";
+                                quiet: true;
+                                clicked => { root.action(21, 0, "", ""); }
+                            }
+                            ManagerButton {
+                                width: 128px;
+                                label: "Salva profilo";
+                                primary: true;
+                                clicked => { root.action(3, 0, root.app-name, root.display-name); }
                             }
                         }
                     }
-                    Text { text: "Description"; color: #aaa; }
-                    description-input := EditorInput {
-                        text <=> root.description;
-                        edited(text) => { root.action(14, 0, text, ""); }
+                }
+            }
+        }
+
+        Rectangle {
+            visible: root.delete-profile-open;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #05070bcc;
+            Rectangle {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: min(440px, root.width - 28px);
+                height: 196px;
+                background: #141720;
+                border-width: 1px;
+                border-color: #ffffff20;
+                border-radius: 16px;
+                drop-shadow-color: #000000b0;
+                drop-shadow-blur: 30px;
+                drop-shadow-offset-y: 12px;
+                delete-profile-scope := FocusScope {
+                    width: 100%;
+                    height: 100%;
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) {
+                            root.action(23, 0, "", "");
+                            accept
+                        } else if (event.text == Key.Return) {
+                            root.action(22, 0, "", "");
+                            accept
+                        } else {
+                            reject
+                        }
                     }
-                    Text { text: "Key combination"; color: #aaa; }
-                    HorizontalLayout {
-                        Rectangle {
-                            height: 28px;
-                            background: #292932;
-                            Text {
-                                x: 8px;
-                                text: root.keys == "" ? "No keys recorded" : root.keys;
-                                color: #e8e8ee;
-                                vertical-alignment: center;
+                    VerticalLayout {
+                        padding: 22px;
+                        spacing: 10px;
+                        alignment: start;
+                        Text {
+                            text: "Eliminare il profilo?";
+                            color: #f0f2f8;
+                            font-size: 17px;
+                            font-weight: 650;
+                        }
+                        Text {
+                            text: "Vuoi eliminare \"" + root.delete-profile-name + "\"? "
+                                + root.delete-profile-detail
+                                + " Questa azione non può essere annullata.";
+                            color: #8c93a8;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        HorizontalLayout {
+                            width: 100%;
+                            alignment: end;
+                            spacing: 8px;
+                            ManagerButton {
+                                width: 84px;
+                                label: "Annulla";
+                                quiet: true;
+                                clicked => { root.action(23, 0, "", ""); }
+                            }
+                            ManagerButton {
+                                width: 116px;
+                                label: "Elimina profilo";
+                                danger: true;
+                                clicked => { root.action(22, 0, "", ""); }
                             }
                         }
-                        Button {
-                            text: "Press keys…";
-                            clicked => { root.action(10, 0, "", ""); }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            visible: root.delete-shortcut-open;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #05070bcc;
+            Rectangle {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: min(440px, root.width - 28px);
+                height: 176px;
+                background: #141720;
+                border-width: 1px;
+                border-color: #ffffff20;
+                border-radius: 16px;
+                drop-shadow-color: #000000b0;
+                drop-shadow-blur: 30px;
+                drop-shadow-offset-y: 12px;
+                delete-shortcut-scope := FocusScope {
+                    width: 100%;
+                    height: 100%;
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) {
+                            root.action(25, 0, "", "");
+                            accept
+                        } else if (event.text == Key.Return) {
+                            root.action(24, 0, "", "");
+                            accept
+                        } else {
+                            reject
                         }
                     }
-                    HorizontalLayout {
-                        Button {
-                            text: "New shortcut";
-                            clicked => { root.action(7, 0, "", ""); }
+                    VerticalLayout {
+                        padding: 22px;
+                        spacing: 10px;
+                        alignment: start;
+                        Text {
+                            text: "Eliminare la scorciatoia?";
+                            color: #f0f2f8;
+                            font-size: 17px;
+                            font-weight: 650;
                         }
-                        Button {
-                            text: "Save shortcut (Ctrl+S)";
-                            clicked => { root.action(6, 0, root.keys, root.description); }
+                        Text {
+                            text: "Vuoi eliminare \"" + root.delete-shortcut-name
+                                + "\"? Questa azione non può essere annullata.";
+                            color: #8c93a8;
+                            font-size: 12px;
+                            wrap: word-wrap;
                         }
-                        Button {
-                            text: "Delete shortcut";
-                            enabled: root.shortcut-deletable;
-                            clicked => { root.action(8, 0, "", ""); }
-                        }
-                        Button {
-                            text: "Restore default keys";
-                            enabled: root.shortcut-selected;
-                            clicked => { root.action(9, 0, "", ""); }
-                        }
-                        Button {
-                            text: "Close";
-                            clicked => { root.action(11, 0, "", ""); }
+                        Rectangle { vertical-stretch: 1; }
+                        HorizontalLayout {
+                            width: 100%;
+                            alignment: end;
+                            spacing: 8px;
+                            ManagerButton {
+                                width: 84px;
+                                label: "Annulla";
+                                quiet: true;
+                                clicked => { root.action(25, 0, "", ""); }
+                            }
+                            ManagerButton {
+                                width: 132px;
+                                label: "Elimina scorciatoia";
+                                danger: true;
+                                clicked => { root.action(24, 0, "", ""); }
+                            }
                         }
                     }
                 }
@@ -1468,21 +2536,80 @@ slint::slint! {
     }
 }
 
-pub(crate) struct CatalogEditorView {
-    pub(crate) profiles: Vec<String>,
-    pub(crate) current_profile: i32,
-    pub(crate) shortcuts: Vec<String>,
-    pub(crate) current_shortcut: i32,
-    pub(crate) filter: String,
-    pub(crate) app_name: String,
-    pub(crate) display_name: String,
+pub(crate) struct CatalogProfileRowView {
+    pub(crate) name: String,
+    pub(crate) exe: String,
+    pub(crate) meta: String,
+    pub(crate) initial: String,
+    pub(crate) custom: bool,
+    pub(crate) selected: bool,
+}
+
+pub(crate) struct CatalogShortcutRowView {
+    pub(crate) keys: Vec<String>,
     pub(crate) description: String,
-    pub(crate) keys: String,
+    pub(crate) detail: String,
+    pub(crate) starred: bool,
+    pub(crate) selected: bool,
+}
+
+pub(crate) struct CatalogEditorView {
+    pub(crate) subtitle: String,
+    pub(crate) status: String,
+    pub(crate) status_tone: i32,
+    pub(crate) profiles: Vec<CatalogProfileRowView>,
+    pub(crate) profile_count: String,
+    pub(crate) profile_filter: String,
+    pub(crate) current_profile: i32,
+    pub(crate) profile_name: String,
+    pub(crate) profile_exe: String,
+    pub(crate) profile_kind: String,
+    pub(crate) profile_custom: bool,
     pub(crate) profile_deletable: bool,
+    pub(crate) has_profile: bool,
+    pub(crate) shortcut_filter: String,
+    pub(crate) shortcut_count: String,
+    pub(crate) shortcuts: Vec<CatalogShortcutRowView>,
+    pub(crate) has_shortcuts: bool,
+    pub(crate) empty_title: String,
+    pub(crate) empty_hint: String,
+    pub(crate) current_shortcut: i32,
+    pub(crate) has_editor: bool,
+    pub(crate) editor_title: String,
+    pub(crate) editor_save_label: String,
+    pub(crate) editor_kind: String,
+    pub(crate) editor_custom: bool,
+    pub(crate) editor_existing: bool,
+    pub(crate) editor_starred: bool,
+    pub(crate) editor_uses: String,
+    pub(crate) description: String,
+    pub(crate) description_error: String,
+    pub(crate) keys: String,
+    pub(crate) key_tokens: Vec<String>,
+    pub(crate) keys_error: String,
+    pub(crate) capture_active: bool,
+    pub(crate) capture_tokens: Vec<String>,
+    pub(crate) capture_hint: String,
+    pub(crate) capture_warn: bool,
+    pub(crate) has_defaults: bool,
+    pub(crate) default_key_tokens: Vec<String>,
+    pub(crate) restore_enabled: bool,
+    pub(crate) default_hint: String,
     pub(crate) shortcut_selected: bool,
     pub(crate) shortcut_deletable: bool,
-    pub(crate) capture_active: bool,
-    pub(crate) status: String,
+    pub(crate) dirty: bool,
+    pub(crate) editor_note: String,
+    pub(crate) profile_dialog_open: bool,
+    pub(crate) profile_dialog_title: String,
+    pub(crate) app_name: String,
+    pub(crate) display_name: String,
+    pub(crate) profile_name_error: String,
+    pub(crate) profile_app_error: String,
+    pub(crate) delete_profile_open: bool,
+    pub(crate) delete_profile_name: String,
+    pub(crate) delete_profile_detail: String,
+    pub(crate) delete_shortcut_open: bool,
+    pub(crate) delete_shortcut_name: String,
 }
 
 pub(crate) struct HistoryView<'a> {
@@ -1582,40 +2709,98 @@ pub(crate) fn init_catalog_editor(
 pub(crate) fn set_catalog_editor(view: CatalogEditorView) {
     CATALOG_EDITOR.with(|editor| {
         if let Some(editor) = editor.borrow().as_ref() {
+            let string_model = |values: &[String]| {
+                ModelRc::from(Rc::new(VecModel::from(
+                    values
+                        .iter()
+                        .map(|value| value.as_str().into())
+                        .collect::<Vec<slint::SharedString>>(),
+                )))
+            };
             editor.set_profiles(ModelRc::from(Rc::new(VecModel::from(
                 view.profiles
                     .iter()
-                    .map(Into::into)
-                    .collect::<Vec<slint::SharedString>>(),
+                    .map(|row| CatalogProfileRow {
+                        name: row.name.as_str().into(),
+                        exe: row.exe.as_str().into(),
+                        meta: row.meta.as_str().into(),
+                        initial: row.initial.as_str().into(),
+                        custom: row.custom,
+                        selected: row.selected,
+                    })
+                    .collect::<Vec<_>>(),
             ))));
             editor.set_shortcuts(ModelRc::from(Rc::new(VecModel::from(
                 view.shortcuts
                     .iter()
-                    .map(Into::into)
-                    .collect::<Vec<slint::SharedString>>(),
+                    .map(|row| CatalogShortcutRow {
+                        keys: ModelRc::from(Rc::new(VecModel::from(
+                            row.keys
+                                .iter()
+                                .map(|key| key.as_str().into())
+                                .collect::<Vec<slint::SharedString>>(),
+                        ))),
+                        description: row.description.as_str().into(),
+                        detail: row.detail.as_str().into(),
+                        starred: row.starred,
+                        selected: row.selected,
+                    })
+                    .collect::<Vec<_>>(),
             ))));
+            editor.set_subtitle(view.subtitle.into());
+            editor.set_status(view.status.into());
+            editor.set_status_tone(view.status_tone);
+            editor.set_profile_count(view.profile_count.into());
+            editor.set_profile_filter(view.profile_filter.into());
             editor.set_current_profile(view.current_profile);
+            editor.set_profile_name(view.profile_name.into());
+            editor.set_profile_exe(view.profile_exe.into());
+            editor.set_profile_kind(view.profile_kind.into());
+            editor.set_profile_custom(view.profile_custom);
+            editor.set_profile_deletable(view.profile_deletable);
+            editor.set_has_profile(view.has_profile);
+            editor.set_filter(view.shortcut_filter.into());
+            editor.set_shortcut_count(view.shortcut_count.into());
+            editor.set_has_shortcuts(view.has_shortcuts);
+            editor.set_empty_title(view.empty_title.into());
+            editor.set_empty_hint(view.empty_hint.into());
             editor.set_current_shortcut(view.current_shortcut);
+            editor.set_has_editor(view.has_editor);
+            editor.set_editor_title(view.editor_title.into());
+            editor.set_editor_save_label(view.editor_save_label.into());
+            editor.set_editor_kind(view.editor_kind.into());
+            editor.set_editor_custom(view.editor_custom);
+            editor.set_editor_existing(view.editor_existing);
+            editor.set_editor_starred(view.editor_starred);
+            editor.set_editor_uses(view.editor_uses.into());
             editor.set_app_name(view.app_name.into());
             editor.set_display_name(view.display_name.into());
             editor.set_description(view.description.into());
+            editor.set_description_error(view.description_error.into());
             editor.set_keys(view.keys.into());
-            editor.set_filter(view.filter.into());
-            editor.set_profile_deletable(view.profile_deletable);
+            editor.set_key_tokens(string_model(&view.key_tokens));
+            editor.set_keys_error(view.keys_error.into());
+            editor.set_capture_active(view.capture_active);
+            editor.set_capture_tokens(string_model(&view.capture_tokens));
+            editor.set_capture_hint(view.capture_hint.into());
+            editor.set_capture_warn(view.capture_warn);
+            editor.set_has_defaults(view.has_defaults);
+            editor.set_default_key_tokens(string_model(&view.default_key_tokens));
+            editor.set_restore_enabled(view.restore_enabled);
+            editor.set_default_hint(view.default_hint.into());
             editor.set_shortcut_selected(view.shortcut_selected);
             editor.set_shortcut_deletable(view.shortcut_deletable);
-            editor.set_capture_active(view.capture_active);
-            editor.set_status(view.status.into());
-        }
-    });
-}
-
-pub(crate) fn set_catalog_editor_capture(keys: &str, status: &str, capture_active: bool) {
-    CATALOG_EDITOR.with(|editor| {
-        if let Some(editor) = editor.borrow().as_ref() {
-            editor.set_keys(keys.into());
-            editor.set_status(status.into());
-            editor.set_capture_active(capture_active);
+            editor.set_dirty(view.dirty);
+            editor.set_editor_note(view.editor_note.into());
+            editor.set_profile_dialog_open(view.profile_dialog_open);
+            editor.set_profile_dialog_title(view.profile_dialog_title.into());
+            editor.set_profile_name_error(view.profile_name_error.into());
+            editor.set_profile_app_error(view.profile_app_error.into());
+            editor.set_delete_profile_open(view.delete_profile_open);
+            editor.set_delete_profile_name(view.delete_profile_name.into());
+            editor.set_delete_profile_detail(view.delete_profile_detail.into());
+            editor.set_delete_shortcut_open(view.delete_shortcut_open);
+            editor.set_delete_shortcut_name(view.delete_shortcut_name.into());
         }
     });
 }
@@ -1636,6 +2821,26 @@ pub(crate) fn focus_catalog_editor_capture() {
     CATALOG_EDITOR.with(|editor| {
         if let Some(editor) = editor.borrow().as_ref() {
             editor.invoke_focus_capture_scope();
+        }
+    });
+}
+
+pub(crate) fn focus_catalog_editor_description() {
+    CATALOG_EDITOR.with(|editor| {
+        if let Some(editor) = editor.borrow().as_ref() {
+            editor.invoke_focus_description_input();
+        }
+    });
+}
+
+pub(crate) fn focus_catalog_editor_profile_field(app_field: bool) {
+    CATALOG_EDITOR.with(|editor| {
+        if let Some(editor) = editor.borrow().as_ref() {
+            if app_field {
+                editor.invoke_focus_profile_app_input();
+            } else {
+                editor.invoke_focus_profile_display_input();
+            }
         }
     });
 }
@@ -2115,9 +3320,10 @@ pub(crate) fn focus_catalog_field(field: &str) -> bool {
             return false;
         };
         match field {
-            "app-name" | "app_name" => component.invoke_focus_app_name_input(),
-            "display-name" | "display_name" => component.invoke_focus_display_name_input(),
-            "filter" => component.invoke_focus_filter_input(),
+            "app-name" | "app_name" => component.invoke_focus_profile_app_input(),
+            "display-name" | "display_name" => component.invoke_focus_profile_display_input(),
+            "filter" | "shortcut-filter" => component.invoke_focus_shortcut_filter_input(),
+            "profile-filter" => component.invoke_focus_profile_filter_input(),
             "description" => component.invoke_focus_description_input(),
             _ => return false,
         }
@@ -2207,22 +3413,270 @@ pub(crate) fn debug_snapshot_catalog_editor() -> serde_json::Value {
         let Some(component) = borrowed.as_ref() else {
             return serde_json::Value::Null;
         };
-        serde_json::json!({
-            "profiles": model_strings(&component.get_profiles()),
-            "shortcuts": model_strings(&component.get_shortcuts()),
-            "current_profile": component.get_current_profile(),
-            "current_shortcut": component.get_current_shortcut(),
-            "app_name": component.get_app_name().to_string(),
-            "display_name": component.get_display_name().to_string(),
-            "description": component.get_description().to_string(),
-            "keys": component.get_keys().to_string(),
-            "filter": component.get_filter().to_string(),
-            "profile_deletable": component.get_profile_deletable(),
-            "shortcut_selected": component.get_shortcut_selected(),
-            "shortcut_deletable": component.get_shortcut_deletable(),
-            "capture_active": component.get_capture_active(),
-            "status": component.get_status().to_string(),
-        })
+        use slint::Model as _;
+        let mut map = serde_json::Map::new();
+        let mut profile_labels = Vec::new();
+        let mut profile_rows = Vec::new();
+        for row in component.get_profiles().iter() {
+            profile_labels.push(format!("{} ({})", row.name, row.exe));
+            profile_rows.push(serde_json::json!({
+                "name": row.name.to_string(),
+                "exe": row.exe.to_string(),
+                "meta": row.meta.to_string(),
+                "initial": row.initial.to_string(),
+                "custom": row.custom,
+                "selected": row.selected,
+            }));
+        }
+        let mut shortcut_labels = Vec::new();
+        let mut shortcut_rows = Vec::new();
+        for row in component.get_shortcuts().iter() {
+            let keys: Vec<String> = row.keys.iter().map(|key| key.to_string()).collect();
+            let label = if keys.is_empty() {
+                format!("{}{}", if row.starred { "★ " } else { "" }, row.description)
+            } else {
+                format!(
+                    "{}{} — {}",
+                    if row.starred { "★ " } else { "" },
+                    keys.join("+"),
+                    row.description
+                )
+            };
+            shortcut_labels.push(label.clone());
+            shortcut_rows.push(serde_json::json!({
+                "keys": keys,
+                "description": row.description.to_string(),
+                "detail": row.detail.to_string(),
+                "starred": row.starred,
+                "selected": row.selected,
+                "label": label,
+            }));
+        }
+        let string = |value: slint::SharedString| serde_json::Value::String(value.to_string());
+        let insert = |map: &mut serde_json::Map<String, serde_json::Value>,
+                      key: &str,
+                      value: serde_json::Value| {
+            map.insert(key.to_owned(), value);
+        };
+        insert(&mut map, "subtitle", string(component.get_subtitle()));
+        insert(&mut map, "profile_rows", serde_json::json!(profile_rows));
+        insert(&mut map, "profiles", serde_json::json!(profile_labels));
+        insert(&mut map, "shortcut_rows", serde_json::json!(shortcut_rows));
+        insert(&mut map, "shortcuts", serde_json::json!(shortcut_labels));
+        insert(
+            &mut map,
+            "current_profile",
+            serde_json::json!(component.get_current_profile()),
+        );
+        insert(
+            &mut map,
+            "current_shortcut",
+            serde_json::json!(component.get_current_shortcut()),
+        );
+        insert(
+            &mut map,
+            "profile_count",
+            string(component.get_profile_count()),
+        );
+        insert(
+            &mut map,
+            "profile_filter",
+            string(component.get_profile_filter()),
+        );
+        insert(
+            &mut map,
+            "profile_name",
+            string(component.get_profile_name()),
+        );
+        insert(&mut map, "profile_exe", string(component.get_profile_exe()));
+        insert(
+            &mut map,
+            "profile_kind",
+            string(component.get_profile_kind()),
+        );
+        insert(
+            &mut map,
+            "profile_custom",
+            serde_json::json!(component.get_profile_custom()),
+        );
+        insert(
+            &mut map,
+            "has_profile",
+            serde_json::json!(component.get_has_profile()),
+        );
+        insert(
+            &mut map,
+            "shortcut_count",
+            string(component.get_shortcut_count()),
+        );
+        insert(
+            &mut map,
+            "has_shortcuts",
+            serde_json::json!(component.get_has_shortcuts()),
+        );
+        insert(&mut map, "empty_title", string(component.get_empty_title()));
+        insert(&mut map, "empty_hint", string(component.get_empty_hint()));
+        insert(
+            &mut map,
+            "has_editor",
+            serde_json::json!(component.get_has_editor()),
+        );
+        insert(
+            &mut map,
+            "editor_title",
+            string(component.get_editor_title()),
+        );
+        insert(
+            &mut map,
+            "editor_save_label",
+            string(component.get_editor_save_label()),
+        );
+        insert(&mut map, "editor_kind", string(component.get_editor_kind()));
+        insert(
+            &mut map,
+            "editor_custom",
+            serde_json::json!(component.get_editor_custom()),
+        );
+        insert(
+            &mut map,
+            "editor_existing",
+            serde_json::json!(component.get_editor_existing()),
+        );
+        insert(
+            &mut map,
+            "editor_starred",
+            serde_json::json!(component.get_editor_starred()),
+        );
+        insert(&mut map, "editor_uses", string(component.get_editor_uses()));
+        insert(&mut map, "app_name", string(component.get_app_name()));
+        insert(
+            &mut map,
+            "display_name",
+            string(component.get_display_name()),
+        );
+        insert(&mut map, "description", string(component.get_description()));
+        insert(
+            &mut map,
+            "description_error",
+            string(component.get_description_error()),
+        );
+        insert(&mut map, "keys", string(component.get_keys()));
+        insert(
+            &mut map,
+            "key_tokens",
+            serde_json::json!(model_strings(&component.get_key_tokens())),
+        );
+        insert(&mut map, "keys_error", string(component.get_keys_error()));
+        insert(&mut map, "filter", string(component.get_filter()));
+        insert(
+            &mut map,
+            "profile_deletable",
+            serde_json::json!(component.get_profile_deletable()),
+        );
+        insert(
+            &mut map,
+            "shortcut_selected",
+            serde_json::json!(component.get_shortcut_selected()),
+        );
+        insert(
+            &mut map,
+            "shortcut_deletable",
+            serde_json::json!(component.get_shortcut_deletable()),
+        );
+        insert(
+            &mut map,
+            "capture_active",
+            serde_json::json!(component.get_capture_active()),
+        );
+        insert(
+            &mut map,
+            "capture_tokens",
+            serde_json::json!(model_strings(&component.get_capture_tokens())),
+        );
+        insert(
+            &mut map,
+            "capture_hint",
+            string(component.get_capture_hint()),
+        );
+        insert(
+            &mut map,
+            "capture_warn",
+            serde_json::json!(component.get_capture_warn()),
+        );
+        insert(
+            &mut map,
+            "has_defaults",
+            serde_json::json!(component.get_has_defaults()),
+        );
+        insert(
+            &mut map,
+            "default_key_tokens",
+            serde_json::json!(model_strings(&component.get_default_key_tokens())),
+        );
+        insert(
+            &mut map,
+            "restore_enabled",
+            serde_json::json!(component.get_restore_enabled()),
+        );
+        insert(
+            &mut map,
+            "default_hint",
+            string(component.get_default_hint()),
+        );
+        insert(&mut map, "dirty", serde_json::json!(component.get_dirty()));
+        insert(&mut map, "editor_note", string(component.get_editor_note()));
+        insert(
+            &mut map,
+            "profile_dialog_open",
+            serde_json::json!(component.get_profile_dialog_open()),
+        );
+        insert(
+            &mut map,
+            "profile_dialog_title",
+            string(component.get_profile_dialog_title()),
+        );
+        insert(
+            &mut map,
+            "profile_name_error",
+            string(component.get_profile_name_error()),
+        );
+        insert(
+            &mut map,
+            "profile_app_error",
+            string(component.get_profile_app_error()),
+        );
+        insert(
+            &mut map,
+            "delete_profile_open",
+            serde_json::json!(component.get_delete_profile_open()),
+        );
+        insert(
+            &mut map,
+            "delete_profile_name",
+            string(component.get_delete_profile_name()),
+        );
+        insert(
+            &mut map,
+            "delete_profile_detail",
+            string(component.get_delete_profile_detail()),
+        );
+        insert(
+            &mut map,
+            "delete_shortcut_open",
+            serde_json::json!(component.get_delete_shortcut_open()),
+        );
+        insert(
+            &mut map,
+            "delete_shortcut_name",
+            string(component.get_delete_shortcut_name()),
+        );
+        insert(&mut map, "status", string(component.get_status()));
+        insert(
+            &mut map,
+            "status_tone",
+            serde_json::json!(component.get_status_tone()),
+        );
+        serde_json::Value::Object(map)
     })
 }
 

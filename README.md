@@ -61,14 +61,20 @@ and text. Text is limited to 1 MiB. Add comma-separated hashtags, up to 32 tags
 of 64 bytes each.
 
 Choose **Modifica catalogo** from the tray menu to edit application profiles
-and shortcuts. A profile is matched by a unique executable file name (for
-example, `myapp.exe`). Select a profile or shortcut, edit its fields, and use
-**Press keys…** to record a combination. Press Esc to cancel key recording.
-Press **Ctrl+S** to save the current shortcut without clicking **Save shortcut**.
-Catalog profiles and their default shortcuts can be edited; default profiles
-and shortcuts cannot be deleted. Deleting a custom profile or shortcut requires
-confirming the delete action a second time. The shortcut reminder pauses while
-the editor is open and resumes on close if it was active before.
+and shortcuts. The window shows a searchable profile rail, a searchable
+shortcut list for the selected profile, and an editor panel for the selected
+shortcut. A profile is matched by a unique executable file name (for example,
+`myapp.exe`); create or edit profiles in their dialog. Shortcut rows show their
+key combination, description, usage count and favorite star; **F2** toggles the
+favorite, **Tab** switches the active list, the arrow keys navigate, **Enter**
+edits, and `/` focuses search. Use **Press keys…** in the editor panel to
+record a combination; Esc cancels recording. **Ctrl+S** saves the shortcut.
+**Ripristina predefiniti** loads the default keys into the draft and requires
+saving. Default profiles and shortcuts cannot be deleted; deleting a custom
+profile or shortcut opens a confirmation dialog. Unsaved shortcut changes block
+switching to another profile, shortcut or filter until they are saved; closing
+the catalog window discards them. The shortcut reminder pauses while the
+editor is open and resumes on close if it was active before.
 
 The Java catalog is seeded automatically in ShortcutBuddy's database from the
 pinned Java project defaults (17 applications and 526 shortcuts). Personal
@@ -132,7 +138,7 @@ state and the Slint view models (`runtime`, `overlay`, `history`,
 | `state` | — | returns the snapshot |
 | `key` | `key`, `action` = `down`/`up`/`tap` | injects a key (`Ctrl`, `Shift`, `Tab`, `Enter`, `Esc`, `F2`, `F3`, `F11`, `F12`, arrows, letters, digits, symbols) into the hook and UI path |
 | `type` | `text`, optional `field` | types literal text into the active search or focused Slint field |
-| `focus` | `field` | focuses an editor field (`snippet-title`, `snippet-content`, `snippet-tags`, `app-name`, `display-name`, `filter`, `description`) |
+| `focus` | `field` | focuses an editor field (`snippet-title`, `snippet-content`, `snippet-tags`, `app-name`, `display-name`, `filter`/`shortcut-filter`, `profile-filter`, `description`) |
 | `foreground` | `exe` or `id` | creates or switches to a simulated destination (or the real target with `--real-io`) |
 | `close-window` | optional `id` | destroys the destination, as when the user closes it |
 | `clipboard-set` | `text` | simulates an external copy through the normal capture rules |

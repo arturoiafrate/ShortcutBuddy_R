@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Redesign the catalog editor to match the prototype and other manager windows:
+  searchable profile rail, searchable shortcut list with favorites and usage
+  counts, slide-in shortcut editor with live key recording, default-key draft
+  restoration, inline validation, profile dialog and confirmed delete dialogs;
+  save shortcuts with Ctrl+S, toggle favorites with F2, and guard unsaved drafts.
+- Add a catalog editor page to the HTML prototype with a profile rail, searchable
+  shortcut list, favorite toggles, live key recording, default-key restore,
+  validation and confirmed delete dialogs.
 - Fix clipboard manager keyboard shortcuts when its window has focus and after
   reopening: route all manager keys through the Slint view, keep window
   visibility and focus in sync, ignore foreground events during activation, and

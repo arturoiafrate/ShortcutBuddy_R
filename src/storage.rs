@@ -52,6 +52,8 @@ pub(crate) struct CatalogShortcut {
     pub(crate) description: String,
     pub(crate) starred: bool,
     pub(crate) user_defined: bool,
+    pub(crate) default_keys: String,
+    pub(crate) usage_count: i64,
 }
 
 impl History {
@@ -195,7 +197,7 @@ impl History {
             return Ok(None);
         };
         let mut statement = self.connection.prepare(
-            "SELECT id, keys_storage, description, starred, user_defined
+            "SELECT id, keys_storage, description, starred, user_defined, default_keys, usage_count
              FROM shortcuts WHERE app_id = ?1
              ORDER BY starred DESC, usage_count DESC, id",
         )?;
@@ -207,6 +209,8 @@ impl History {
                     description: row.get(2)?,
                     starred: row.get::<_, i64>(3)? != 0,
                     user_defined: row.get::<_, i64>(4)? != 0,
+                    default_keys: row.get(5)?,
+                    usage_count: row.get(6)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;

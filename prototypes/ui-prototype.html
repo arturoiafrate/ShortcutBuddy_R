@@ -478,6 +478,288 @@
     }
 
     .window-foot b { color: #c2c8da; font-weight: 550; }
+
+    .catalog-stage { min-height: 650px; height: min(86vh, 860px); }
+    .catalog-window {
+      display: flex;
+      width: min(1060px, calc(100% - 32px));
+      height: min(78vh, 760px);
+      min-height: 580px;
+      flex-direction: column;
+    }
+    .catalog-body {
+      position: relative;
+      display: grid;
+      flex: 1;
+      grid-template-columns: 212px minmax(0, 1fr);
+      min-height: 0;
+      border-top: 1px solid #ffffff0b;
+    }
+    .profile-rail {
+      display: flex;
+      min-height: 0;
+      flex-direction: column;
+      gap: 8px;
+      padding: 13px 11px;
+      border-right: 1px solid #ffffff0b;
+      background: #0d1017aa;
+    }
+    .rail-search {
+      display: flex;
+      height: 34px;
+      align-items: center;
+      gap: 7px;
+      padding: 0 9px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      color: var(--faint);
+      background: #0b0e15;
+    }
+    .rail-search:focus-within { border-color: #8296ff88; box-shadow: 0 0 0 3px #7188fa14; }
+    .rail-search input { width: 100%; border: 0; outline: 0; color: var(--text); background: transparent; font-size: 12px; }
+    .rail-search input::placeholder { color: var(--faint); }
+    .profile-rail .list-label { padding: 2px 2px 0; }
+    .profile-list { display: grid; flex: 1; min-height: 0; align-content: start; gap: 4px; overflow: auto; margin: 0 -3px; padding: 0 3px 3px; }
+    .profile-empty { padding: 14px 4px; color: var(--faint); font-size: 11px; text-align: center; }
+    .profile-row {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 8px;
+      border: 1px solid transparent;
+      border-radius: 9px;
+      color: #c5cada;
+      background: #ffffff04;
+      text-align: left;
+      cursor: pointer;
+      transition: background .12s, border-color .12s;
+    }
+    .profile-row:hover { background: #ffffff09; }
+    .profile-row.selected { border-color: #94a6ff45; color: var(--text); background: linear-gradient(90deg, #7188fa22, #7188fa0b); }
+    .profile-row:focus, .catalog-row:focus { outline: 0; }
+    .profile-initial {
+      display: grid;
+      width: 29px;
+      height: 29px;
+      flex: 0 0 auto;
+      place-items: center;
+      border: 1px solid #9eafff22;
+      border-radius: 8px;
+      color: var(--accent);
+      background: #778afa18;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .profile-row .item-name { display: flex; align-items: center; gap: 5px; font-size: 12px; }
+    .profile-row .item-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .kind-pill {
+      flex: 0 0 auto;
+      padding: 1px 4px;
+      border: 1px solid #84d9b233;
+      border-radius: 4px;
+      color: var(--green);
+      background: #84d9b210;
+      font-size: 8px;
+      font-weight: 700;
+      letter-spacing: .03em;
+    }
+    .rail-add { width: 100%; height: 34px; justify-content: center; font-size: 12px; }
+    .catalog-main {
+      display: flex;
+      min-width: 0;
+      min-height: 0;
+      flex-direction: column;
+      padding: 13px 14px 0;
+      transition: padding-right .18s ease;
+    }
+    .catalog-window.has-editor .catalog-main { padding-right: 320px; }
+    .profile-head { display: flex; min-width: 0; align-items: center; gap: 9px; padding: 0 2px 10px; }
+    .profile-title { display: flex; min-width: 0; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .profile-title strong { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+    .exe-chip {
+      padding: 2px 6px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      color: var(--muted);
+      background: #ffffff05;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 10px;
+    }
+    .profile-badge {
+      padding: 2px 6px;
+      border: 1px solid #9eafff2b;
+      border-radius: 5px;
+      color: #c7cff5;
+      background: #778afa14;
+      font-size: 9px;
+      font-weight: 650;
+    }
+    .profile-badge.custom { border-color: #84d9b233; color: var(--green); background: #84d9b210; }
+    .profile-actions { display: flex; flex: 0 0 auto; gap: 3px; margin-left: auto; }
+    .icon-button {
+      display: grid;
+      width: 28px;
+      height: 28px;
+      place-items: center;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      color: var(--muted);
+      background: #ffffff05;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    .icon-button:hover:not(:disabled) { color: var(--text); background: #ffffff10; }
+    .icon-button.danger:hover:not(:disabled) { border-color: #f43f5e55; color: #fda4af; background: #f43f5e1a; }
+    .icon-button:disabled { opacity: .35; cursor: not-allowed; }
+    .catalog-toolbar { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px; }
+    .catalog-toolbar .search { flex: 1; min-width: 0; height: 36px; margin: 0; }
+    .catalog-toolbar .snippet-add { height: 36px; }
+    .catalog-toolbar .snippet-add:disabled { opacity: .4; cursor: not-allowed; }
+    .catalog-main .list-label { padding: 0 2px 7px; }
+    .catalog-list { display: grid; min-height: 0; flex: 1; align-content: start; gap: 5px; overflow: auto; padding: 0 2px 10px; }
+    .catalog-row {
+      display: flex;
+      min-height: 46px;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 7px 7px 9px;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      color: #c5cada;
+      background: #ffffff04;
+      cursor: pointer;
+      transition: background .12s, border-color .12s;
+    }
+    .catalog-row:hover { background: #ffffff09; }
+    .catalog-row.selected { border-color: #94a6ff45; color: var(--text); background: linear-gradient(90deg, #7188fa22, #7188fa0b); }
+    .catalog-row .keys { flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-start; max-width: 190px; }
+    .catalog-row .item-copy { min-width: 0; }
+    .catalog-row .item-name { font-size: 12px; }
+    .favorite-button {
+      width: 28px;
+      height: 28px;
+      flex: 0 0 auto;
+      border: 0;
+      border-radius: 7px;
+      color: #7d8499;
+      background: transparent;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .favorite-button:hover, .favorite-button.active { color: #f5cb79; background: #f5cb7912; }
+    .catalog-main .empty { padding: 26px 12px; font-size: 11px; }
+    .shortcut-editor {
+      position: absolute;
+      z-index: 3;
+      top: 11px;
+      right: 11px;
+      bottom: 11px;
+      display: flex;
+      width: 296px;
+      flex-direction: column;
+      gap: 11px;
+      padding: 14px;
+      overflow: auto;
+      border: 1px solid #8799dc55;
+      border-radius: 12px;
+      color: var(--text);
+      background: #1b2030f5;
+      box-shadow: 0 12px 34px #0005;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(18px);
+      transition: opacity .18s ease, transform .18s ease;
+    }
+    .shortcut-editor.open { opacity: 1; pointer-events: auto; transform: translateX(0); }
+    .editor-head { display: flex; align-items: center; gap: 8px; }
+    .editor-head h3 { margin: 0; color: #dce2ff; font-size: 13px; font-weight: 650; }
+    .editor-head .icon-button { width: 25px; height: 25px; margin-left: auto; border-color: transparent; background: transparent; }
+    .editor-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .editor-uses { color: var(--faint); font-size: 10px; }
+    .dirty-chip { margin-left: auto; color: #f5cb79; font-size: 9px; font-weight: 650; letter-spacing: .03em; }
+    .dirty-chip[hidden] { display: none; }
+    .favorite-toggle {
+      padding: 3px 7px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      color: var(--muted);
+      background: #ffffff05;
+      cursor: pointer;
+      font-size: 10px;
+    }
+    .favorite-toggle.active { border-color: #f5cb7944; color: #f5cb79; background: #f5cb7912; }
+    .editor-field { display: grid; gap: 5px; }
+    .editor-label { color: var(--muted); font-size: 10px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+    .editor-field input {
+      width: 100%;
+      padding: 8px 9px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      outline: 0;
+      color: var(--text);
+      background: #0b0e15;
+      font-size: 12px;
+    }
+    .editor-field input:focus { border-color: #8296ff88; }
+    .editor-field input.invalid { border-color: #f43f5e88; }
+    .field-error { color: #fda4af; font-size: 10px; }
+    .field-error:empty { display: none; }
+    .key-box {
+      display: flex;
+      min-height: 42px;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px;
+      padding: 7px 9px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #0b0e15;
+    }
+    .key-box.recording { border-color: #8296ffaa; box-shadow: 0 0 0 3px #7188fa18; }
+    .key-box.invalid { border-color: #f43f5e88; }
+    .key-placeholder { color: var(--faint); font-size: 11px; }
+    .editor-inline { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+    .capture-hint { color: var(--muted); font-size: 10px; }
+    .capture-hint:empty { display: none; }
+    .capture-hint.warn { color: #f5cb79; }
+    .editor-button {
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      color: var(--muted);
+      background: #ffffff05;
+      cursor: pointer;
+      font-size: 11px;
+    }
+    .editor-button:hover:not(:disabled) { color: var(--text); background: #ffffff0c; }
+    .editor-button.primary { border-color: #9eafff35; color: #dce2ff; background: #778afa18; }
+    .editor-button.primary:hover:not(:disabled) { background: #778afa28; }
+    .editor-button.danger { border-color: #f43f5e33; color: #fda4af; background: #f43f5e0f; }
+    .editor-button:disabled { opacity: .4; cursor: not-allowed; }
+    .editor-defaults { display: grid; gap: 5px; }
+    .editor-default-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+    .editor-default-row .keys { flex-wrap: wrap; }
+    .editor-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: auto; }
+    .editor-note { margin: 0; color: var(--faint); font-size: 10px; line-height: 1.45; }
+    .catalog-dialog { width: min(440px, calc(100% - 28px)); }
+    .form-field { display: grid; gap: 5px; }
+    .field-label { color: var(--muted); font-size: 11px; }
+    .field-hint { color: var(--faint); font-size: 10px; }
+    .snippet-form input.invalid { border-color: #f43f5e88; }
+    .catalog-status {
+      min-height: 28px;
+      padding: 7px 18px;
+      border-top: 1px solid #ffffff0b;
+      color: var(--muted);
+      background: #ffffff02;
+      font-size: 10px;
+    }
+    .catalog-status.warn { color: #f5cb79; }
+    .catalog-status.error { color: #fda4af; }
+    .catalog-status.ok { color: var(--green); }
+    .catalog-window .window-foot { border-top: 0; }
+
     .toast {
       position: absolute;
       right: 18px;
@@ -538,6 +820,16 @@
       .item { gap: 8px; }
       .keys { gap: 2px; }
       kbd { min-width: 20px; padding: 4px; }
+      .catalog-stage { min-height: 720px; height: auto; }
+      .catalog-window { width: calc(100% - 20px); height: auto; min-height: 0; }
+      .catalog-body { grid-template-columns: 1fr; }
+      .profile-rail { max-height: 320px; border-right: 0; border-bottom: 1px solid #ffffff0b; }
+      .catalog-window.has-editor .catalog-main { padding-right: 14px; }
+      .catalog-list { max-height: 300px; }
+      .catalog-row .keys { max-width: 150px; }
+      .shortcut-editor { position: relative; inset: auto; width: auto; margin: 0 12px 12px; transform: translateY(8px); }
+      .shortcut-editor.open { transform: translateY(0); }
+      .shortcut-editor:not(.open) { display: none; }
     }
   </style>
 </head>
@@ -550,6 +842,7 @@
         <nav aria-label="Schermate prototipo">
           <button class="nav-item active" data-page="shortcuts"><span class="nav-icon">⌘</span> Scorciatoie</button>
           <button class="nav-item" data-page="clipboard"><span class="nav-icon">▣</span> Clipboard</button>
+          <button class="nav-item" data-page="catalog"><span class="nav-icon">▤</span> Catalogo</button>
         </nav>
       </div>
       <div class="side-note"><strong>Prototipo interattivo</strong>Questa anteprima è indipendente dall’app e usa solo dati dimostrativi.</div>
@@ -706,6 +999,81 @@
           </div>
           <p class="prototype-note">Interazione demo: <b>Tab</b> alterna Clipboard e Snippet. In Snippet puoi cercare titolo, testo o tag, aggiungere voci e simulare l’incolla con Invio; nessun dato viene inviato alla clipboard.</p>
         </section>
+
+        <section class="page" id="catalog">
+          <div class="intro">
+            <div class="eyebrow">03 — Catalogo</div>
+            <h1>Le tue scorciatoie, ordinate.</h1>
+            <p>Gestisci profili applicazioni e scorciatoie: preferiti, combinazioni di tasti e valori predefiniti in un unico posto.</p>
+          </div>
+          <div class="preview-stage catalog-stage">
+            <div class="stage-caption"><span class="live-dot"></span> Anteprima editor catalogo · dati di esempio</div>
+            <section class="window catalog-window" id="catalog-window" aria-label="Anteprima catalogo">
+              <header class="window-head">
+                <div class="window-icon">▤</div>
+                <div class="window-title"><h2>Catalogo</h2><p id="catalog-subtitle">Google Chrome · 9 scorciatoie · 4 preferite</p></div>
+                <div class="context-pill">⏸ Promemoria in pausa</div>
+              </header>
+              <div class="catalog-body">
+                <aside class="profile-rail" aria-label="Profili applicazioni">
+                  <label class="rail-search"><span class="search-icon">⌕</span><input id="profile-search" type="search" placeholder="Cerca profilo…" autocomplete="off"></label>
+                  <div class="list-label">PROFILI <span id="profile-count"></span></div>
+                  <div class="profile-list" id="profile-list" role="listbox" aria-label="Profili"></div>
+                  <button class="snippet-add rail-add" id="new-profile" type="button"><span aria-hidden="true">+</span><span>Nuovo profilo</span></button>
+                </aside>
+                <div class="catalog-main">
+                  <div class="profile-head">
+                    <div class="profile-title" id="catalog-profile-title"></div>
+                    <div class="profile-actions">
+                      <button class="icon-button" id="edit-profile" type="button" title="Modifica profilo" aria-label="Modifica profilo">✎</button>
+                      <button class="icon-button danger" id="delete-profile" type="button" title="Elimina profilo" aria-label="Elimina profilo">×</button>
+                    </div>
+                  </div>
+                  <div class="catalog-toolbar">
+                    <label class="search"><span class="search-icon">⌕</span><input id="catalog-filter" type="search" placeholder="Cerca scorciatoie…" autocomplete="off"><span class="keycap">/</span></label>
+                    <button class="snippet-add" id="new-shortcut" type="button"><span aria-hidden="true">+</span><span>Nuova scorciatoia</span></button>
+                  </div>
+                  <div class="list-label">SCORCIATOIE <span id="catalog-shortcut-count"></span></div>
+                  <div class="catalog-list" id="catalog-list" role="listbox" aria-label="Scorciatoie"></div>
+                  <div class="empty" id="catalog-empty"><strong>Nessuna scorciatoia trovata</strong><span id="catalog-empty-detail">Prova con un’altra ricerca.</span></div>
+                </div>
+                <aside class="shortcut-editor" id="shortcut-editor" aria-label="Dettagli scorciatoia"></aside>
+              </div>
+              <div class="catalog-status" id="catalog-status" role="status" aria-live="polite">Pronto</div>
+              <footer class="window-foot" id="catalog-footer"><span><b>↑ ↓</b> naviga</span><span><b>Tab</b> cambia elenco</span><span><b>Invio</b> modifica</span><span><b>F2</b> preferita</span><span><b>Ctrl+S</b> salva</span><span><b>Esc</b> annulla</span></footer>
+              <dialog class="snippet-dialog catalog-dialog" id="profile-dialog" aria-labelledby="profile-dialog-title">
+                <h3 id="profile-dialog-title">Nuovo profilo</h3>
+                <p>Associa un nome leggibile al file eseguibile dell’applicazione.</p>
+                <form class="snippet-form" id="profile-form" novalidate>
+                  <label class="form-field"><span class="field-label">Nome visualizzato</span><input id="profile-name-input" name="name" placeholder="Es. Blocco note" autocomplete="off"><span class="field-error" id="profile-name-error"></span></label>
+                  <label class="form-field"><span class="field-label">Nome eseguibile</span><input id="profile-exe-input" name="exe" placeholder="es. app.exe" autocomplete="off"><span class="field-hint">Nome univoco del file eseguibile, senza cartelle.</span><span class="field-error" id="profile-exe-error"></span></label>
+                  <div class="snippet-form-actions">
+                    <button type="button" id="cancel-profile">Annulla</button>
+                    <button type="submit" id="save-profile">Salva profilo</button>
+                  </div>
+                </form>
+              </dialog>
+              <dialog class="snippet-dialog catalog-dialog" id="delete-profile-dialog" aria-labelledby="delete-profile-title">
+                <h3 id="delete-profile-title">Eliminare il profilo?</h3>
+                <p>Vuoi eliminare <strong id="delete-profile-name"></strong>? <span id="delete-profile-detail"></span> Questa azione non può essere annullata nella demo.</p>
+                <div class="snippet-form-actions">
+                  <button type="button" id="cancel-delete-profile">Annulla</button>
+                  <button class="delete-confirm" type="button" id="confirm-delete-profile">Elimina profilo</button>
+                </div>
+              </dialog>
+              <dialog class="snippet-dialog catalog-dialog" id="delete-shortcut-dialog" aria-labelledby="delete-shortcut-title">
+                <h3 id="delete-shortcut-title">Eliminare la scorciatoia?</h3>
+                <p>Vuoi eliminare <strong id="delete-shortcut-name"></strong>? Questa azione non può essere annullata nella demo.</p>
+                <div class="snippet-form-actions">
+                  <button type="button" id="cancel-delete-shortcut">Annulla</button>
+                  <button class="delete-confirm" type="button" id="confirm-delete-shortcut">Elimina scorciatoia</button>
+                </div>
+              </dialog>
+            </section>
+            <div class="toast" id="catalog-toast" role="status" aria-live="polite"></div>
+          </div>
+          <p class="prototype-note">Interazione demo: scegli un profilo, filtra e seleziona una scorciatoia per modificarla nel pannello. <b>F2</b> gestisce i preferiti, <b>Ctrl+S</b> salva, <b>Premi tasti…</b> registra una combinazione da tastiera. I profili e le scorciatoie predefiniti non possono essere eliminati.</p>
+        </section>
       </div>
     </main>
   </div>
@@ -724,6 +1092,7 @@
     }
 
     function setPage(name) {
+      if (name !== "catalog") cancelCatalogCapture();
       navItems.forEach(button => button.classList.toggle("active", button.dataset.page === name));
       pages.forEach(page => page.classList.toggle("active", page.id === name));
     }
@@ -942,6 +1311,10 @@
     document.addEventListener("keydown", event => {
       const page = document.querySelector(".page.active");
       if (!page) return;
+      if (page.id === "catalog") {
+        handleCatalogKeydown(event);
+        return;
+      }
       if (page.id === "clipboard" && event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey
         && !event.target.closest("input, textarea, button, summary")) {
         event.preventDefault();
@@ -1011,6 +1384,962 @@
       const next = (current + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
       selectRow(list, rows[next]);
     });
+
+    // --- Catalog editor prototype ---
+    const catalogData = {
+      profiles: [
+        {
+          id: 1,
+          name: "Google Chrome",
+          exe: "chrome.exe",
+          custom: false,
+          shortcuts: [
+            { id: 101, keys: ["Ctrl", "T"], description: "Apri una nuova scheda", starred: true, custom: false, uses: 42, defaultKeys: ["Ctrl", "T"] },
+            { id: 102, keys: ["Ctrl", "Shift", "T"], description: "Riapri scheda chiusa", starred: true, custom: false, uses: 18, defaultKeys: ["Ctrl", "Shift", "T"] },
+            { id: 103, keys: ["Ctrl", "F"], description: "Cerca nella pagina", starred: true, custom: false, uses: 15, defaultKeys: ["Ctrl", "F"] },
+            { id: 104, keys: ["Ctrl", "D"], description: "Aggiungi ai preferiti", starred: true, custom: false, uses: 9, defaultKeys: ["Ctrl", "D"] },
+            { id: 105, keys: ["Ctrl", "Shift", "H"], description: "Apri cronologia", starred: false, custom: false, uses: 6, defaultKeys: ["Ctrl", "H"] },
+            { id: 106, keys: ["Ctrl", "L"], description: "Vai alla barra indirizzi", starred: false, custom: false, uses: 31, defaultKeys: ["Ctrl", "L"] },
+            { id: 107, keys: ["Ctrl", "Shift", "P"], description: "Apri ultima scheda chiusa in finestra", starred: false, custom: true, uses: 10, defaultKeys: ["Ctrl", "Shift", "P"] },
+            { id: 108, keys: ["Ctrl", "J"], description: "Apri download", starred: false, custom: false, uses: 4, defaultKeys: ["Ctrl", "J"] },
+            { id: 109, keys: ["Ctrl", "W"], description: "Chiudi scheda", starred: false, custom: false, uses: 12, defaultKeys: ["Ctrl", "W"] }
+          ]
+        },
+        {
+          id: 2,
+          name: "Blocco note",
+          exe: "notepad.exe",
+          custom: false,
+          shortcuts: [
+            { id: 201, keys: ["Ctrl", "N"], description: "Nuovo documento", starred: true, custom: false, uses: 11, defaultKeys: ["Ctrl", "N"] },
+            { id: 202, keys: ["Ctrl", "O"], description: "Apri file", starred: false, custom: false, uses: 5, defaultKeys: ["Ctrl", "O"] },
+            { id: 203, keys: ["Ctrl", "S"], description: "Salva", starred: false, custom: false, uses: 14, defaultKeys: ["Ctrl", "S"] },
+            { id: 204, keys: ["F5"], description: "Inserisci data e ora", starred: false, custom: false, uses: 2, defaultKeys: ["F5"] }
+          ]
+        },
+        {
+          id: 3,
+          name: "App demo",
+          exe: "myapp.exe",
+          custom: true,
+          shortcuts: [
+            { id: 301, keys: ["Ctrl", "Alt", "N"], description: "Nuovo elemento rapido", starred: true, custom: true, uses: 7, defaultKeys: ["Ctrl", "Alt", "N"] },
+            { id: 302, keys: ["Ctrl", "Shift", "E"], description: "Esporta profilo locale", starred: false, custom: true, uses: 3, defaultKeys: ["Ctrl", "Shift", "E"] }
+          ]
+        }
+      ],
+      nextId: 1000
+    };
+
+    const catalogWindow = document.querySelector("#catalog-window");
+    const catalogProfileList = document.querySelector("#profile-list");
+    const catalogShortcutList = document.querySelector("#catalog-list");
+    const catalogEditorPanel = document.querySelector("#shortcut-editor");
+    const catalogFilterInput = document.querySelector("#catalog-filter");
+    const catalogProfileSearch = document.querySelector("#profile-search");
+
+    let catalogSelectedProfileId = 1;
+    let catalogSelectedShortcutId = 105;
+    let catalogProfileQuery = "";
+    let catalogShortcutQuery = "";
+    let catalogActivePane = "shortcuts";
+    let catalogEditor = null;
+    let catalogCapture = null;
+    let profileDialogEditingId = null;
+    let pendingDeleteProfileId = null;
+    let pendingDeleteShortcutId = null;
+    let catalogToastTimer;
+
+    function escapeCatalogHtml(value) {
+      return String(value).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+    }
+
+    function catalogKeycaps(tokens) {
+      return (tokens || []).map(token => `<kbd>${escapeCatalogHtml(token)}</kbd>`).join("");
+    }
+
+    function formatCatalogCount(count, singular, plural) {
+      return `${count} ${count === 1 ? singular : plural}`;
+    }
+
+    function currentCatalogProfile() {
+      return catalogData.profiles.find(profile => profile.id === catalogSelectedProfileId) || null;
+    }
+
+    function sortedCatalogShortcuts(profile) {
+      return [...profile.shortcuts].sort((a, b) =>
+        Number(b.starred) - Number(a.starred) || b.uses - a.uses || a.id - b.id);
+    }
+
+    function visibleCatalogShortcuts() {
+      const profile = currentCatalogProfile();
+      if (!profile) return [];
+      const query = catalogShortcutQuery.trim().toLocaleLowerCase("it");
+      return sortedCatalogShortcuts(profile).filter(shortcut => {
+        if (!query) return true;
+        const search = `${shortcut.description} ${shortcut.keys.join(" ")} ${shortcut.keys.join("+")}`.toLocaleLowerCase("it");
+        return search.includes(query);
+      });
+    }
+
+    function setCatalogStatus(text, tone = "") {
+      const status = document.querySelector("#catalog-status");
+      status.textContent = text;
+      status.className = "catalog-status" + (tone ? ` ${tone}` : "");
+    }
+
+    function showCatalogToast(message) {
+      const toast = document.querySelector("#catalog-toast");
+      toast.textContent = message;
+      toast.classList.add("show");
+      clearTimeout(catalogToastTimer);
+      catalogToastTimer = setTimeout(() => toast.classList.remove("show"), 1800);
+    }
+
+    function guardCatalogDirty(message) {
+      if (catalogEditor && catalogEditor.dirty) {
+        setCatalogStatus(message, "warn");
+        return false;
+      }
+      return true;
+    }
+
+    function renderCatalogProfiles() {
+      const query = catalogProfileQuery.trim().toLocaleLowerCase("it");
+      const profiles = catalogData.profiles
+        .filter(profile => `${profile.name} ${profile.exe}`.toLocaleLowerCase("it").includes(query))
+        .sort((a, b) => a.name.localeCompare(b.name, "it", { sensitivity: "base" }));
+      document.querySelector("#profile-count").textContent = `· ${profiles.length}`;
+      catalogProfileList.innerHTML = profiles.length
+        ? profiles.map(profile => {
+            const selected = profile.id === catalogSelectedProfileId;
+            const initial = escapeCatalogHtml(profile.name.trim().charAt(0).toUpperCase() || "?");
+            return `<div class="profile-row ${selected ? "selected" : ""}" tabindex="0" role="option" aria-selected="${selected}" data-profile-id="${profile.id}">
+              <span class="profile-initial">${initial}</span>
+              <div class="item-copy">
+                <div class="item-name"><span>${escapeCatalogHtml(profile.name)}</span>${profile.custom ? '<span class="kind-pill">Personale</span>' : ""}</div>
+                <div class="item-meta">${escapeCatalogHtml(profile.exe)} · ${formatCatalogCount(profile.shortcuts.length, "scorciatoia", "scorciatoie")}</div>
+              </div>
+            </div>`;
+          }).join("")
+        : '<div class="profile-empty">Nessun profilo trovato</div>';
+    }
+
+    function renderCatalogHeader() {
+      const profile = currentCatalogProfile();
+      const title = document.querySelector("#catalog-profile-title");
+      const subtitle = document.querySelector("#catalog-subtitle");
+      const editButton = document.querySelector("#edit-profile");
+      const deleteButton = document.querySelector("#delete-profile");
+      const newShortcutButton = document.querySelector("#new-shortcut");
+      if (!profile) {
+        title.innerHTML = "<strong>Nessun profilo</strong>";
+        subtitle.textContent = "Nessun profilo selezionato";
+        editButton.disabled = true;
+        deleteButton.disabled = true;
+        newShortcutButton.disabled = true;
+        return;
+      }
+      title.innerHTML = `<strong>${escapeCatalogHtml(profile.name)}</strong><span class="exe-chip">${escapeCatalogHtml(profile.exe)}</span><span class="profile-badge ${profile.custom ? "custom" : ""}">${profile.custom ? "Personale" : "Predefinito"}</span>`;
+      const favorites = profile.shortcuts.filter(shortcut => shortcut.starred).length;
+      subtitle.textContent = `${profile.name} · ${formatCatalogCount(profile.shortcuts.length, "scorciatoia", "scorciatoie")} · ${formatCatalogCount(favorites, "preferita", "preferite")}`;
+      editButton.disabled = false;
+      deleteButton.disabled = !profile.custom;
+      deleteButton.title = profile.custom ? "Elimina profilo" : "I profili predefiniti non possono essere eliminati";
+      newShortcutButton.disabled = false;
+    }
+
+    function renderCatalogShortcuts() {
+      const profile = currentCatalogProfile();
+      const visible = visibleCatalogShortcuts();
+      const total = profile ? profile.shortcuts.length : 0;
+      document.querySelector("#catalog-shortcut-count").textContent = catalogShortcutQuery.trim()
+        ? `· ${visible.length} di ${total}`
+        : `· ${total}`;
+      catalogShortcutList.innerHTML = visible.map(shortcut => {
+        const selected = Boolean(catalogEditor && !catalogEditor.isNew && catalogEditor.shortcutId === shortcut.id);
+        const favoriteLabel = shortcut.starred ? "Rimuovi dai preferiti" : "Aggiungi ai preferiti";
+        return `<div class="catalog-row ${selected ? "selected" : ""}" tabindex="0" role="option" aria-selected="${selected}" data-shortcut-id="${shortcut.id}">
+          <div class="keys">${catalogKeycaps(shortcut.keys)}</div>
+          <div class="item-copy">
+            <div class="item-name">${escapeCatalogHtml(shortcut.description)}</div>
+            <div class="item-meta">Usata ${shortcut.uses === 1 ? "1 volta" : `${shortcut.uses} volte`} · ${shortcut.custom ? "Personale" : "Predefinita"}</div>
+          </div>
+          <button class="favorite-button ${shortcut.starred ? "active" : ""}" type="button" data-favorite="${shortcut.id}" title="${favoriteLabel}" aria-label="${favoriteLabel}" aria-pressed="${shortcut.starred}">${shortcut.starred ? "★" : "☆"}</button>
+        </div>`;
+      }).join("");
+      const empty = document.querySelector("#catalog-empty");
+      const emptyTitle = empty.querySelector("strong");
+      const emptyDetail = document.querySelector("#catalog-empty-detail");
+      const showEmpty = visible.length === 0;
+      empty.style.display = showEmpty ? "block" : "none";
+      if (showEmpty) {
+        if (catalogShortcutQuery.trim()) {
+          emptyTitle.textContent = "Nessuna scorciatoia trovata";
+          emptyDetail.textContent = "Prova con un’altra ricerca.";
+        } else {
+          emptyTitle.textContent = "Nessuna scorciatoia";
+          emptyDetail.textContent = "Aggiungine una con + Nuova scorciatoia.";
+        }
+      }
+    }
+
+    function renderCatalogEditor() {
+      if (!catalogEditor) {
+        catalogEditorPanel.classList.remove("open");
+        catalogEditorPanel.innerHTML = "";
+        catalogWindow.classList.remove("has-editor");
+        return;
+      }
+      const draft = catalogEditor;
+      const profile = currentCatalogProfile();
+      const shortcut = draft.isNew
+        ? null
+        : (profile ? profile.shortcuts.find(item => item.id === draft.shortcutId) : null) || null;
+      if (!draft.isNew && !shortcut) {
+        catalogEditor = null;
+        catalogEditorPanel.classList.remove("open");
+        catalogEditorPanel.innerHTML = "";
+        catalogWindow.classList.remove("has-editor");
+        return;
+      }
+      const custom = draft.isNew ? true : shortcut.custom;
+      const shownKeys = draft.keys && draft.keys.length
+        ? catalogKeycaps(draft.keys)
+        : '<span class="key-placeholder">Nessuna combinazione registrata</span>';
+      const defaultKeys = shortcut ? shortcut.defaultKeys : null;
+      const usesDefaultKeys = shortcut && draft.keys
+        ? draft.keys.join("+") === defaultKeys.join("+")
+        : true;
+      const canRestore = Boolean(shortcut) && !usesDefaultKeys;
+      const canDelete = Boolean(shortcut) && shortcut.custom;
+      catalogWindow.classList.add("has-editor");
+      catalogEditorPanel.innerHTML = `<header class="editor-head">
+          <h3>${draft.isNew ? "Nuova scorciatoia" : "Dettagli scorciatoia"}</h3>
+          <button class="icon-button" id="close-editor" type="button" title="Chiudi editor" aria-label="Chiudi editor">×</button>
+        </header>
+        <div class="editor-meta">
+          <span class="profile-badge ${custom ? "custom" : ""}">${custom ? "Personale" : "Predefinita"}</span>
+          ${shortcut ? `<span class="editor-uses">Usata ${shortcut.uses === 1 ? "1 volta" : `${shortcut.uses} volte`}</span>` : ""}
+          ${shortcut ? `<button class="favorite-toggle ${shortcut.starred ? "active" : ""}" id="editor-favorite" type="button" aria-pressed="${shortcut.starred}">${shortcut.starred ? "★" : "☆"} Preferita</button>` : ""}
+          <span class="dirty-chip" id="editor-dirty" ${draft.dirty ? "" : "hidden"}>● Non salvata</span>
+        </div>
+        <label class="editor-field">
+          <span class="editor-label">Descrizione</span>
+          <input id="editor-description" type="text" value="${escapeCatalogHtml(draft.description)}" placeholder="Es. Apri una nuova scheda" autocomplete="off">
+          <span class="field-error" id="editor-description-error"></span>
+        </label>
+        <div class="editor-field">
+          <span class="editor-label">Combinazione di tasti</span>
+          <div class="key-box" id="key-box">${shownKeys}</div>
+          <span class="field-error" id="editor-keys-error"></span>
+          <div class="editor-inline">
+            <button class="editor-button primary" id="record-keys" type="button">Premi tasti…</button>
+            <span class="capture-hint" id="capture-hint"></span>
+          </div>
+        </div>
+        ${shortcut ? `<div class="editor-defaults">
+          <span class="editor-label">Predefiniti</span>
+          <div class="editor-default-row">
+            <div class="keys">${catalogKeycaps(defaultKeys)}</div>
+            <button class="editor-button" id="restore-defaults" type="button" ${canRestore ? "" : "disabled"}>Ripristina predefiniti</button>
+          </div>
+          <span class="field-hint">${canRestore ? "I tasti attuali sono diversi da quelli predefiniti." : "Stai usando i tasti predefiniti."}</span>
+        </div>` : ""}
+        <div class="editor-actions">
+          <button class="editor-button primary" id="save-shortcut" type="button">${draft.isNew ? "Aggiungi (Ctrl+S)" : "Salva (Ctrl+S)"}</button>
+          ${shortcut ? `<button class="editor-button danger" id="delete-shortcut" type="button" ${canDelete ? "" : "disabled"} title="${canDelete ? "Elimina scorciatoia" : "Le scorciatoie predefinite non possono essere eliminate"}">Elimina scorciatoia</button>` : ""}
+        </div>
+        ${shortcut && !canDelete ? '<p class="editor-note">Le scorciatoie predefinite non possono essere eliminate; puoi modificarle o ripristinarne i tasti.</p>' : ""}`;
+      catalogEditorPanel.classList.add("open");
+    }
+
+    function renderCatalog() {
+      if (!currentCatalogProfile()) {
+        catalogSelectedProfileId = catalogData.profiles[0] ? catalogData.profiles[0].id : null;
+      }
+      renderCatalogProfiles();
+      renderCatalogHeader();
+      renderCatalogShortcuts();
+      renderCatalogEditor();
+    }
+
+    function recalcCatalogDirty() {
+      if (!catalogEditor) return;
+      const draft = catalogEditor;
+      const keysChanged = JSON.stringify(draft.keys || []) !== JSON.stringify(draft.originalKeys || []);
+      draft.dirty = draft.description !== draft.originalDescription || keysChanged;
+      const chip = document.querySelector("#editor-dirty");
+      if (chip) chip.hidden = !draft.dirty;
+    }
+
+    function openCatalogShortcutEditor(shortcut) {
+      catalogSelectedShortcutId = shortcut.id;
+      catalogEditor = {
+        shortcutId: shortcut.id,
+        isNew: false,
+        description: shortcut.description,
+        keys: [...shortcut.keys],
+        originalDescription: shortcut.description,
+        originalKeys: [...shortcut.keys],
+        dirty: false
+      };
+      catalogCapture = null;
+      renderCatalogEditor();
+      renderCatalogShortcuts();
+    }
+
+    function selectCatalogProfile(id) {
+      if (id === catalogSelectedProfileId) return;
+      if (!guardCatalogDirty("Salva le modifiche o chiudi l’editor per scartarle")) return;
+      catalogSelectedProfileId = id;
+      catalogShortcutQuery = "";
+      catalogFilterInput.value = "";
+      catalogEditor = null;
+      catalogCapture = null;
+      renderCatalog();
+      const profile = currentCatalogProfile();
+      setCatalogStatus(profile
+        ? `${profile.name} · ${formatCatalogCount(profile.shortcuts.length, "scorciatoia", "scorciatoie")}`
+        : "Pronto", "");
+    }
+
+    function selectCatalogShortcut(id) {
+      const profile = currentCatalogProfile();
+      const shortcut = profile ? profile.shortcuts.find(item => item.id === id) : null;
+      if (!shortcut) return;
+      if (catalogEditor && catalogEditor.dirty) {
+        if (catalogEditor.isNew || catalogEditor.shortcutId !== id) {
+          setCatalogStatus("Salva la scorciatoia o chiudi l’editor per scartare le modifiche", "warn");
+          return;
+        }
+      }
+      if (catalogEditor && !catalogEditor.isNew && catalogEditor.shortcutId === id) return;
+      openCatalogShortcutEditor(shortcut);
+      setCatalogStatus(`${shortcut.description} · ${shortcut.keys.join("+")}`, "");
+    }
+
+    function openNewCatalogShortcut() {
+      if (!guardCatalogDirty("Salva le modifiche o chiudi l’editor per scartarle")) return;
+      if (!currentCatalogProfile()) {
+        setCatalogStatus("Crea un profilo prima di aggiungere scorciatoie", "warn");
+        return;
+      }
+      catalogSelectedShortcutId = null;
+      catalogEditor = {
+        shortcutId: null,
+        isNew: true,
+        description: "",
+        keys: null,
+        originalDescription: "",
+        originalKeys: null,
+        dirty: false
+      };
+      catalogCapture = null;
+      renderCatalogEditor();
+      renderCatalogShortcuts();
+      setCatalogStatus("Nuova scorciatoia · compila la descrizione e registra i tasti", "");
+      const description = document.querySelector("#editor-description");
+      if (description) description.focus();
+    }
+
+    function closeCatalogEditor() {
+      if (!guardCatalogDirty("Salva le modifiche o chiudi l’editor per scartarle")) return;
+      catalogCapture = null;
+      catalogEditor = null;
+      renderCatalogEditor();
+      renderCatalogShortcuts();
+      setCatalogStatus("Pronto", "");
+    }
+
+    function toggleCatalogFavorite(id) {
+      const profile = currentCatalogProfile();
+      const shortcut = profile ? profile.shortcuts.find(item => item.id === id) : null;
+      if (!shortcut) return;
+      shortcut.starred = !shortcut.starred;
+      renderCatalogShortcuts();
+      renderCatalogEditor();
+      renderCatalogHeader();
+      showCatalogToast(shortcut.starred ? "Aggiunta ai preferiti" : "Rimossa dai preferiti");
+      setCatalogStatus(`${shortcut.description} · ${shortcut.starred ? "preferita" : "non preferita"}`, "ok");
+    }
+
+    function restoreCatalogDefaultKeys() {
+      if (!catalogEditor || catalogEditor.isNew) return;
+      const profile = currentCatalogProfile();
+      const shortcut = profile ? profile.shortcuts.find(item => item.id === catalogEditor.shortcutId) : null;
+      if (!shortcut) return;
+      catalogEditor.keys = [...shortcut.defaultKeys];
+      recalcCatalogDirty();
+      renderCatalogEditor();
+      setCatalogStatus("Tasti predefiniti caricati nella bozza · salva per applicare", "");
+    }
+
+    function saveCatalogShortcut() {
+      if (!catalogEditor) return;
+      const profile = currentCatalogProfile();
+      if (!profile) {
+        setCatalogStatus("Crea un profilo prima di aggiungere scorciatoie", "error");
+        return;
+      }
+      const description = catalogEditor.description.trim();
+      const keys = catalogEditor.keys;
+      const descriptionInput = document.querySelector("#editor-description");
+      const descriptionError = document.querySelector("#editor-description-error");
+      const keysError = document.querySelector("#editor-keys-error");
+      const keyBox = document.querySelector("#key-box");
+      const descriptionInvalid = !description || /[\u0000-\u001f]/.test(description);
+      const keysInvalid = !keys || keys.length === 0;
+      descriptionError.textContent = descriptionInvalid
+        ? (description ? "La descrizione non può contenere caratteri di controllo." : "Inserisci una descrizione.")
+        : "";
+      descriptionInput.classList.toggle("invalid", descriptionInvalid);
+      keysError.textContent = keysInvalid ? "Registra una combinazione di tasti." : "";
+      keyBox.classList.toggle("invalid", keysInvalid);
+      if (descriptionInvalid || keysInvalid) {
+        (descriptionInvalid ? descriptionInput : document.querySelector("#record-keys")).focus();
+        setCatalogStatus("Correggi i campi evidenziati", "error");
+        return;
+      }
+      if (catalogEditor.isNew) {
+        const id = ++catalogData.nextId;
+        const shortcut = {
+          id,
+          keys: [...keys],
+          description,
+          starred: false,
+          custom: true,
+          uses: 0,
+          defaultKeys: [...keys]
+        };
+        profile.shortcuts.push(shortcut);
+        catalogShortcutQuery = "";
+        catalogFilterInput.value = "";
+        catalogEditor = {
+          shortcutId: id,
+          isNew: false,
+          description,
+          keys: [...keys],
+          originalDescription: description,
+          originalKeys: [...keys],
+          dirty: false
+        };
+        catalogSelectedShortcutId = id;
+        renderCatalog();
+        showCatalogToast("Scorciatoia aggiunta");
+        setCatalogStatus("Scorciatoia salvata", "ok");
+        return;
+      }
+      const shortcut = profile.shortcuts.find(item => item.id === catalogEditor.shortcutId);
+      if (!shortcut) {
+        catalogEditor = null;
+        renderCatalog();
+        setCatalogStatus("La scorciatoia non esiste più", "error");
+        return;
+      }
+      shortcut.description = description;
+      shortcut.keys = [...keys];
+      catalogEditor.description = description;
+      catalogEditor.keys = [...keys];
+      catalogEditor.originalDescription = description;
+      catalogEditor.originalKeys = [...keys];
+      catalogEditor.dirty = false;
+      renderCatalog();
+      showCatalogToast("Scorciatoia aggiornata");
+      setCatalogStatus("Scorciatoia salvata", "ok");
+    }
+
+    function requestDeleteShortcut() {
+      if (!catalogEditor || catalogEditor.isNew) return;
+      const profile = currentCatalogProfile();
+      const shortcut = profile ? profile.shortcuts.find(item => item.id === catalogEditor.shortcutId) : null;
+      if (!shortcut) return;
+      if (!shortcut.custom) {
+        setCatalogStatus("Le scorciatoie predefinite non possono essere eliminate", "warn");
+        return;
+      }
+      pendingDeleteShortcutId = shortcut.id;
+      document.querySelector("#delete-shortcut-name").textContent = shortcut.description;
+      document.querySelector("#delete-shortcut-dialog").showModal();
+    }
+
+    function confirmDeleteShortcut() {
+      const id = pendingDeleteShortcutId;
+      document.querySelector("#delete-shortcut-dialog").close();
+      const profile = currentCatalogProfile();
+      if (id == null || !profile) return;
+      profile.shortcuts = profile.shortcuts.filter(shortcut => shortcut.id !== id);
+      if (catalogEditor && !catalogEditor.isNew && catalogEditor.shortcutId === id) catalogEditor = null;
+      catalogCapture = null;
+      renderCatalog();
+      showCatalogToast("Scorciatoia eliminata");
+      setCatalogStatus("Scorciatoia eliminata", "ok");
+    }
+
+    function clearCatalogProfileErrors() {
+      for (const field of ["profile-name", "profile-exe"]) {
+        const input = document.querySelector(`#${field}-input`);
+        const error = document.querySelector(`#${field}-error`);
+        input.classList.remove("invalid");
+        error.textContent = "";
+      }
+    }
+
+    function openCatalogProfileDialog(mode) {
+      if (!guardCatalogDirty("Salva le modifiche o chiudi l’editor per scartarle")) return;
+      const dialog = document.querySelector("#profile-dialog");
+      const nameInput = document.querySelector("#profile-name-input");
+      const exeInput = document.querySelector("#profile-exe-input");
+      clearCatalogProfileErrors();
+      if (mode === "edit") {
+        const profile = currentCatalogProfile();
+        if (!profile) return;
+        profileDialogEditingId = profile.id;
+        document.querySelector("#profile-dialog-title").textContent = "Modifica profilo";
+        nameInput.value = profile.name;
+        exeInput.value = profile.exe;
+      } else {
+        profileDialogEditingId = null;
+        document.querySelector("#profile-dialog-title").textContent = "Nuovo profilo";
+        nameInput.value = "";
+        exeInput.value = "";
+      }
+      dialog.showModal();
+      nameInput.focus();
+    }
+
+    function saveCatalogProfileDialog() {
+      const dialog = document.querySelector("#profile-dialog");
+      const nameInput = document.querySelector("#profile-name-input");
+      const exeInput = document.querySelector("#profile-exe-input");
+      const nameError = document.querySelector("#profile-name-error");
+      const exeError = document.querySelector("#profile-exe-error");
+      const name = nameInput.value.trim();
+      const exe = exeInput.value.trim();
+      let valid = true;
+      nameError.textContent = "";
+      exeError.textContent = "";
+      nameInput.classList.remove("invalid");
+      exeInput.classList.remove("invalid");
+      if (!name) {
+        nameError.textContent = "Inserisci un nome visualizzato.";
+        nameInput.classList.add("invalid");
+        valid = false;
+      } else if (/[\u0000-\u001f]/.test(name)) {
+        nameError.textContent = "Il nome contiene caratteri non validi.";
+        nameInput.classList.add("invalid");
+        valid = false;
+      }
+      if (!exe) {
+        exeError.textContent = "Inserisci il nome del file eseguibile.";
+        exeInput.classList.add("invalid");
+        valid = false;
+      } else if (/[\\/]/.test(exe)) {
+        exeError.textContent = "Usa solo il nome del file, senza cartelle.";
+        exeInput.classList.add("invalid");
+        valid = false;
+      } else if (/[\u0000-\u001f]/.test(exe)) {
+        exeError.textContent = "Il nome contiene caratteri non validi.";
+        exeInput.classList.add("invalid");
+        valid = false;
+      } else {
+        const lower = exe.toLocaleLowerCase("it");
+        if (catalogData.profiles.some(profile => profile.id !== profileDialogEditingId
+          && profile.exe.toLocaleLowerCase("it") === lower)) {
+          exeError.textContent = "Esiste già un profilo con questo eseguibile.";
+          exeInput.classList.add("invalid");
+          valid = false;
+        }
+      }
+      if (!valid) {
+        (nameInput.classList.contains("invalid") ? nameInput : exeInput).focus();
+        return;
+      }
+      const editingId = profileDialogEditingId;
+      profileDialogEditingId = null;
+      dialog.close();
+      if (editingId != null) {
+        const profile = catalogData.profiles.find(item => item.id === editingId);
+        if (profile) {
+          profile.name = name;
+          profile.exe = exe;
+        }
+        renderCatalog();
+        showCatalogToast("Profilo aggiornato");
+        setCatalogStatus("Profilo salvato", "ok");
+        return;
+      }
+      const profile = { id: ++catalogData.nextId, name, exe, custom: true, shortcuts: [] };
+      catalogData.profiles.push(profile);
+      catalogSelectedProfileId = profile.id;
+      catalogProfileQuery = "";
+      catalogProfileSearch.value = "";
+      catalogShortcutQuery = "";
+      catalogFilterInput.value = "";
+      catalogEditor = null;
+      catalogCapture = null;
+      renderCatalog();
+      showCatalogToast("Profilo aggiunto");
+      setCatalogStatus("Profilo salvato · aggiungi la prima scorciatoia", "ok");
+    }
+
+    function requestDeleteCatalogProfile() {
+      const profile = currentCatalogProfile();
+      if (!profile) return;
+      if (!profile.custom) {
+        setCatalogStatus("I profili predefiniti non possono essere eliminati", "warn");
+        return;
+      }
+      if (!guardCatalogDirty("Salva le modifiche o chiudi l’editor per scartarle")) return;
+      pendingDeleteProfileId = profile.id;
+      document.querySelector("#delete-profile-name").textContent = profile.name;
+      const count = profile.shortcuts.length;
+      document.querySelector("#delete-profile-detail").textContent = count === 0
+        ? "Il profilo non contiene scorciatoie."
+        : count === 1
+          ? "Verrà rimossa anche la sua scorciatoia."
+          : `Verranno rimosse anche le sue ${count} scorciatoie.`;
+      document.querySelector("#delete-profile-dialog").showModal();
+    }
+
+    function confirmDeleteCatalogProfile() {
+      const id = pendingDeleteProfileId;
+      document.querySelector("#delete-profile-dialog").close();
+      if (id == null) return;
+      const index = catalogData.profiles.findIndex(profile => profile.id === id);
+      if (index < 0) return;
+      catalogData.profiles.splice(index, 1);
+      const next = catalogData.profiles[Math.min(index, catalogData.profiles.length - 1)];
+      catalogSelectedProfileId = next ? next.id : null;
+      catalogShortcutQuery = "";
+      catalogFilterInput.value = "";
+      catalogEditor = null;
+      catalogCapture = null;
+      renderCatalog();
+      showCatalogToast("Profilo eliminato");
+      setCatalogStatus("Profilo eliminato", "ok");
+    }
+
+    function normalizeCatalogCaptureToken(key) {
+      const named = {
+        Control: "Ctrl", Shift: "Shift", Alt: "Alt", Meta: "Win",
+        Escape: "Escape", Enter: "Enter", " ": "Space", Backspace: "Backspace",
+        Tab: "Tab", Delete: "Delete", Insert: "Insert", Home: "Home", End: "End",
+        PageUp: "PageUp", PageDown: "PageDown",
+        ArrowLeft: "Left", ArrowUp: "Up", ArrowRight: "Right", ArrowDown: "Down"
+      };
+      if (key in named) return named[key];
+      if (/^F([1-9]|1[0-9]|2[0-4])$/.test(key)) return key;
+      if (key.length === 1) return /[a-z]/i.test(key) ? key.toUpperCase() : key;
+      return null;
+    }
+
+    function updateCatalogCaptureHint(text, warn = false) {
+      const hint = document.querySelector("#capture-hint");
+      if (!hint) return;
+      hint.textContent = text;
+      hint.classList.toggle("warn", warn);
+    }
+
+    function renderCatalogCaptureKeys() {
+      if (!catalogCapture) return;
+      const keyBox = document.querySelector("#key-box");
+      if (!keyBox) return;
+      keyBox.classList.add("recording");
+      keyBox.classList.remove("invalid");
+      keyBox.innerHTML = catalogCapture.tokens.length
+        ? catalogKeycaps(catalogCapture.tokens)
+        : '<span class="key-placeholder">In ascolto…</span>';
+      const error = document.querySelector("#editor-keys-error");
+      if (error) error.textContent = "";
+      updateCatalogCaptureHint(
+        catalogCapture.tokens.length
+          ? `Registrazione: ${catalogCapture.tokens.join(" + ")}`
+          : "Premi la combinazione di tasti; Esc annulla",
+        false);
+    }
+
+    function startCatalogCapture() {
+      if (!catalogEditor) return;
+      catalogCapture = { held: new Set(), tokens: [], hasPrimary: false };
+      const button = document.querySelector("#record-keys");
+      if (button) button.textContent = "In ascolto…";
+      renderCatalogCaptureKeys();
+      setCatalogStatus("In ascolto… premi la combinazione; Esc annulla", "");
+    }
+
+    function cancelCatalogCapture(showStatus = false) {
+      if (!catalogCapture) return;
+      catalogCapture = null;
+      if (catalogEditor) renderCatalogEditor();
+      if (showStatus) setCatalogStatus("Registrazione annullata", "");
+    }
+
+    document.addEventListener("keydown", event => {
+      if (!catalogCapture || document.querySelector(".page.active")?.id !== "catalog") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.repeat) return;
+      if (event.key === "Escape") {
+        cancelCatalogCapture(true);
+        return;
+      }
+      const token = normalizeCatalogCaptureToken(event.key);
+      if (!token) {
+        updateCatalogCaptureHint("Tasto non supportato; premi Esc per annullare", true);
+        return;
+      }
+      if (catalogCapture.held.has(token)) return;
+      catalogCapture.held.add(token);
+      if (!catalogCapture.tokens.includes(token)) catalogCapture.tokens.push(token);
+      if (!["Ctrl", "Shift", "Alt", "Win"].includes(token)) catalogCapture.hasPrimary = true;
+      renderCatalogCaptureKeys();
+    }, true);
+
+    document.addEventListener("keyup", event => {
+      if (!catalogCapture || document.querySelector(".page.active")?.id !== "catalog") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const token = normalizeCatalogCaptureToken(event.key);
+      if (!token) return;
+      if (catalogCapture.held.delete(token) && catalogCapture.held.size === 0 && catalogCapture.hasPrimary) {
+        const tokens = [...catalogCapture.tokens];
+        catalogCapture = null;
+        if (catalogEditor) {
+          catalogEditor.keys = tokens;
+          recalcCatalogDirty();
+          renderCatalogEditor();
+          setCatalogStatus("Combinazione registrata", "ok");
+        }
+      }
+    }, true);
+
+    window.addEventListener("blur", () => {
+      if (catalogCapture) cancelCatalogCapture(true);
+    });
+
+    function focusActiveCatalogSelection() {
+      const row = catalogActivePane === "profiles"
+        ? catalogProfileList.querySelector(".profile-row.selected")
+        : catalogShortcutList.querySelector(".catalog-row.selected");
+      if (row) row.focus({ preventScroll: true });
+    }
+
+    function moveCatalogSelection(delta) {
+      if (catalogActivePane === "profiles") {
+        const rows = [...catalogProfileList.querySelectorAll(".profile-row")];
+        if (!rows.length) return;
+        const ids = rows.map(row => Number(row.dataset.profileId));
+        const current = ids.indexOf(catalogSelectedProfileId);
+        const next = current < 0 ? (delta > 0 ? 0 : ids.length - 1) : (current + delta + ids.length) % ids.length;
+        if (ids[next] === catalogSelectedProfileId) return;
+        selectCatalogProfile(ids[next]);
+        focusActiveCatalogSelection();
+        return;
+      }
+      const visible = visibleCatalogShortcuts();
+      if (!visible.length) return;
+      const currentId = catalogEditor && !catalogEditor.isNew ? catalogEditor.shortcutId : catalogSelectedShortcutId;
+      const current = visible.findIndex(shortcut => shortcut.id === currentId);
+      const next = current < 0
+        ? (delta > 0 ? 0 : visible.length - 1)
+        : (current + delta + visible.length) % visible.length;
+      selectCatalogShortcut(visible[next].id);
+      focusActiveCatalogSelection();
+    }
+
+    function handleCatalogKeydown(event) {
+      if (document.querySelector("#catalog dialog[open]")) return;
+      const target = event.target;
+      const typing = target.closest && target.closest("input, textarea");
+      if (event.key === "Escape") {
+        if (typing && target.matches("#profile-search, #catalog-filter")) {
+          if (target.value) {
+            target.value = "";
+            target.dispatchEvent(new Event("input", { bubbles: true }));
+          } else {
+            target.blur();
+          }
+          event.preventDefault();
+          return;
+        }
+        if (typing) {
+          target.blur();
+          event.preventDefault();
+          return;
+        }
+        if (catalogEditor) {
+          closeCatalogEditor();
+          event.preventDefault();
+        }
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && (event.key === "s" || event.key === "S")) {
+        if (catalogEditor) {
+          event.preventDefault();
+          saveCatalogShortcut();
+        }
+        return;
+      }
+      if (typing) return;
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      if (event.key === "Tab" && !target.closest("button, summary")) {
+        event.preventDefault();
+        catalogActivePane = catalogActivePane === "profiles" ? "shortcuts" : "profiles";
+        focusActiveCatalogSelection();
+        setCatalogStatus(catalogActivePane === "profiles" ? "Elenco attivo: profili" : "Elenco attivo: scorciatoie", "");
+        return;
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        moveCatalogSelection(event.key === "ArrowDown" ? 1 : -1);
+        return;
+      }
+      if (event.key === "Enter") {
+        if (target.closest("button")) return;
+        event.preventDefault();
+        if (catalogActivePane === "profiles") {
+          openCatalogProfileDialog("edit");
+        } else {
+          if (!catalogEditor) {
+            const visible = visibleCatalogShortcuts();
+            const shortcut = visible.find(item => item.id === catalogSelectedShortcutId) || visible[0];
+            if (shortcut) selectCatalogShortcut(shortcut.id);
+          }
+          const description = document.querySelector("#editor-description");
+          if (description) description.focus();
+        }
+        return;
+      }
+      if (event.key === "F2") {
+        event.preventDefault();
+        if (catalogActivePane !== "shortcuts") return;
+        let shortcutId = catalogEditor && !catalogEditor.isNew ? catalogEditor.shortcutId : null;
+        if (shortcutId == null) {
+          const visible = visibleCatalogShortcuts();
+          const shortcut = visible.find(item => item.id === catalogSelectedShortcutId) || visible[0];
+          if (!shortcut) return;
+          selectCatalogShortcut(shortcut.id);
+          shortcutId = shortcut.id;
+          if (!catalogEditor || catalogEditor.shortcutId !== shortcutId) return;
+        }
+        toggleCatalogFavorite(shortcutId);
+        return;
+      }
+      if (event.key === "/") {
+        event.preventDefault();
+        const input = document.querySelector(catalogActivePane === "profiles" ? "#profile-search" : "#catalog-filter");
+        if (input) {
+          input.focus();
+          if (input.select) input.select();
+        }
+      }
+    }
+
+    catalogWindow.addEventListener("click", event => {
+      if (event.target.closest("#record-keys")) {
+        if (catalogCapture) cancelCatalogCapture(true);
+        else startCatalogCapture();
+        return;
+      }
+      if (catalogCapture) cancelCatalogCapture(true);
+      const favorite = event.target.closest("[data-favorite]");
+      if (favorite) {
+        toggleCatalogFavorite(Number(favorite.dataset.favorite));
+        return;
+      }
+      if (event.target.closest("#editor-favorite")) {
+        const id = catalogEditor && !catalogEditor.isNew ? catalogEditor.shortcutId : null;
+        if (id != null) toggleCatalogFavorite(id);
+        return;
+      }
+      if (event.target.closest("#close-editor")) { closeCatalogEditor(); return; }
+      if (event.target.closest("#save-shortcut")) { saveCatalogShortcut(); return; }
+      if (event.target.closest("#delete-shortcut")) { requestDeleteShortcut(); return; }
+      if (event.target.closest("#restore-defaults")) { restoreCatalogDefaultKeys(); return; }
+      if (event.target.closest("#new-profile")) { openCatalogProfileDialog("new"); return; }
+      if (event.target.closest("#edit-profile")) { openCatalogProfileDialog("edit"); return; }
+      if (event.target.closest("#delete-profile")) { requestDeleteCatalogProfile(); return; }
+      if (event.target.closest("#new-shortcut")) { openNewCatalogShortcut(); return; }
+      const profileRow = event.target.closest(".profile-row");
+      if (profileRow) {
+        catalogActivePane = "profiles";
+        selectCatalogProfile(Number(profileRow.dataset.profileId));
+        return;
+      }
+      const shortcutRow = event.target.closest(".catalog-row");
+      if (shortcutRow) {
+        catalogActivePane = "shortcuts";
+        selectCatalogShortcut(Number(shortcutRow.dataset.shortcutId));
+      }
+    });
+
+    catalogWindow.addEventListener("input", event => {
+      if (event.target.id === "profile-search") {
+        catalogProfileQuery = event.target.value;
+        renderCatalogProfiles();
+        return;
+      }
+      if (event.target.id === "catalog-filter") {
+        if (catalogEditor && catalogEditor.dirty) {
+          event.target.value = catalogShortcutQuery;
+          setCatalogStatus("Salva la scorciatoia o chiudi l’editor per scartare le modifiche", "warn");
+          return;
+        }
+        catalogShortcutQuery = event.target.value;
+        if (catalogEditor) {
+          catalogEditor = null;
+          catalogCapture = null;
+          renderCatalogEditor();
+        }
+        renderCatalogShortcuts();
+        return;
+      }
+      if (event.target.id === "editor-description" && catalogEditor) {
+        catalogEditor.description = event.target.value;
+        event.target.classList.remove("invalid");
+        const error = document.querySelector("#editor-description-error");
+        if (error) error.textContent = "";
+        recalcCatalogDirty();
+      }
+    });
+
+    document.querySelector("#profile-form").addEventListener("submit", event => {
+      event.preventDefault();
+      saveCatalogProfileDialog();
+    });
+    document.querySelector("#cancel-profile").addEventListener("click", () => {
+      document.querySelector("#profile-dialog").close();
+    });
+    document.querySelector("#profile-dialog").addEventListener("close", () => {
+      profileDialogEditingId = null;
+      clearCatalogProfileErrors();
+    });
+    for (const field of ["profile-name", "profile-exe"]) {
+      document.querySelector(`#${field}-input`).addEventListener("input", event => {
+        event.target.classList.remove("invalid");
+        document.querySelector(`#${field}-error`).textContent = "";
+      });
+    }
+    document.querySelector("#cancel-delete-profile").addEventListener("click", () => {
+      document.querySelector("#delete-profile-dialog").close();
+    });
+    document.querySelector("#confirm-delete-profile").addEventListener("click", confirmDeleteCatalogProfile);
+    document.querySelector("#delete-profile-dialog").addEventListener("close", () => {
+      pendingDeleteProfileId = null;
+    });
+    document.querySelector("#cancel-delete-shortcut").addEventListener("click", () => {
+      document.querySelector("#delete-shortcut-dialog").close();
+    });
+    document.querySelector("#confirm-delete-shortcut").addEventListener("click", confirmDeleteShortcut);
+    document.querySelector("#delete-shortcut-dialog").addEventListener("close", () => {
+      pendingDeleteShortcutId = null;
+    });
+
+    renderCatalog();
+    const initialCatalogShortcut = currentCatalogProfile()?.shortcuts.find(item => item.id === catalogSelectedShortcutId);
+    if (initialCatalogShortcut) openCatalogShortcutEditor(initialCatalogShortcut);
+    setCatalogStatus("Pronto · F2 aggiunge o rimuove dai preferiti", "");
   </script>
 </body>
 </html>
