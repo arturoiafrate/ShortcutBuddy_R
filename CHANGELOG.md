@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Encrypt clipboard text, snippet titles, contents and tags at rest with
+  AES-256-GCM in schema version 9; wrap the random data key with Windows DPAPI
+  in `history.key` beside the database, migrate existing plaintext rows in one
+  transaction, vacuum the database to scrub old plaintext, fail cleanly when
+  the key is missing or invalid, and clear loaded entries when the manager
+  closes.
 - Deduplicate clipboard history entries that differ only in line endings or
   trailing whitespace, keeping the latest text at the top and preserving pins;
   merge existing duplicate rows when opening the database.

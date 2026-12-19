@@ -10,6 +10,7 @@ use crate::clipboard::{
     ContentKind, MAX_ENTRIES, MAX_HISTORY_BYTES, dedup_key, detect_kind, expiration_cutoff,
     should_capture,
 };
+use crate::crypto::{self, Cipher};
 use crate::snippets::{Draft, Tag};
 
 const TIMESTAMP_SCHEMA_VERSION: i64 = 4;
@@ -17,10 +18,21 @@ const PINNED_SCHEMA_VERSION: i64 = 5;
 const SNIPPET_SCHEMA_VERSION: i64 = 6;
 const SNIPPET_CREATED_AT_SCHEMA_VERSION: i64 = 7;
 const CONTENT_KIND_SCHEMA_VERSION: i64 = 8;
-const SCHEMA_VERSION: i64 = CONTENT_KIND_SCHEMA_VERSION;
+const ENCRYPTED_SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = ENCRYPTED_SCHEMA_VERSION;
+const SCRUB_PENDING_KEY: &str = "encryption_scrub_pending";
+
+pub(crate) const fn encrypted_schema_version() -> i64 {
+    ENCRYPTED_SCHEMA_VERSION
+}
 
 pub(crate) struct History {
     connection: Connection,
+    cipher: Cipher,
+}
+
+fn crypto_error(error: crypto::CryptoError) -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(Box::new(error))
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -63,7 +75,7 @@ pub(crate) struct CatalogShortcut {
 }
 
 impl History {
-    pub(crate) fn open(path: impl AsRef<Path>) -> rusqlite::Result<Self> {
+    pub(crate) fn open(path: impl AsRef<Path>, cipher: Cipher) -> rusqlite::Result<Self> {
         let connection = Connection::open(path)?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         let now = unix_time_seconds()?;
@@ -160,14 +172,40 @@ impl History {
             )?;
             backfill_content_kinds(&connection)?;
         }
+        if schema_version < ENCRYPTED_SCHEMA_VERSION {
+            migrate_to_encrypted(&connection, &cipher)?;
+            connection.execute(
+                "INSERT INTO preferences (key, value) VALUES (?1, '1')
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [SCRUB_PENDING_KEY],
+            )?;
+        }
         connection.execute_batch(&format!(
             "PRAGMA user_version = {SCHEMA_VERSION};
              COMMIT;"
         ))?;
+        if Self::scrub_pending(&connection)? {
+            connection.execute_batch("PRAGMA secure_delete = ON; VACUUM;")?;
+            connection.execute(
+                "DELETE FROM preferences WHERE key = ?1",
+                [SCRUB_PENDING_KEY],
+            )?;
+        }
         seed_default_catalog(&connection)?;
         Self::prune_expired_at(&connection, now)?;
-        Self::merge_duplicate_history(&connection)?;
-        Ok(Self { connection })
+        Self::merge_duplicate_history(&connection, &cipher)?;
+        Ok(Self { connection, cipher })
+    }
+
+    fn scrub_pending(connection: &Connection) -> rusqlite::Result<bool> {
+        connection
+            .query_row(
+                "SELECT value FROM preferences WHERE key = ?1",
+                [SCRUB_PENDING_KEY],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map(|value| value.as_deref() == Some("1"))
     }
 
     pub(crate) fn catalog_profile(
@@ -450,6 +488,10 @@ impl History {
             return Ok(false);
         }
         let kind = detect_kind(text);
+        let sealed = self
+            .cipher
+            .seal(text, crypto::CLIPBOARD_TEXT)
+            .map_err(crypto_error)?;
 
         Self::prune_expired_at(&self.connection, now)?;
         let transaction = self
@@ -457,13 +499,17 @@ impl History {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let key = dedup_key(text);
         let existing = {
+            let cipher = &self.cipher;
             let mut statement =
-                transaction.prepare("SELECT id, text, is_pinned FROM clipboard_history")?;
+                transaction.prepare("SELECT id, text_cipher, is_pinned FROM clipboard_history")?;
             statement
                 .query_map([], |row| {
+                    let sealed: Vec<u8> = row.get(1)?;
                     Ok((
                         row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
+                        cipher
+                            .open(&sealed, crypto::CLIPBOARD_TEXT)
+                            .map_err(crypto_error)?,
                         row.get::<_, i64>(2)? != 0,
                     ))
                 })?
@@ -491,9 +537,10 @@ impl History {
             transaction.execute("DELETE FROM clipboard_history WHERE id = ?1", [id])?;
         }
         transaction.execute(
-            "INSERT INTO clipboard_history (text, byte_len, captured_at, is_pinned, content_kind)
+            "INSERT INTO clipboard_history
+             (text_cipher, byte_len, captured_at, is_pinned, content_kind)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![text, text.len() as i64, now, pinned, kind.storage_key()],
+            params![sealed, text.len() as i64, now, pinned, kind.storage_key()],
         )?;
 
         loop {
@@ -553,15 +600,19 @@ impl History {
 
     fn entries_at(&self, now: i64) -> rusqlite::Result<Vec<Entry>> {
         Self::prune_expired_at(&self.connection, now)?;
+        let cipher = &self.cipher;
         let mut statement = self.connection.prepare(
-            "SELECT id, text, is_pinned, content_kind FROM clipboard_history
+            "SELECT id, text_cipher, is_pinned, content_kind FROM clipboard_history
                  ORDER BY is_pinned DESC, id DESC",
         )?;
         statement
             .query_map([], |row| {
+                let sealed: Vec<u8> = row.get(1)?;
                 Ok(Entry {
                     id: row.get(0)?,
-                    text: row.get(1)?,
+                    text: cipher
+                        .open(&sealed, crypto::CLIPBOARD_TEXT)
+                        .map_err(crypto_error)?,
                     kind: stored_content_kind(row, 3)?,
                     pinned: row.get::<_, i64>(2)? != 0,
                 })
@@ -575,14 +626,19 @@ impl History {
 
     fn get_at(&self, id: i64, now: i64) -> rusqlite::Result<Option<Entry>> {
         Self::prune_expired_at(&self.connection, now)?;
+        let cipher = &self.cipher;
         self.connection
             .query_row(
-                "SELECT id, text, is_pinned, content_kind FROM clipboard_history WHERE id = ?1",
+                "SELECT id, text_cipher, is_pinned, content_kind
+                 FROM clipboard_history WHERE id = ?1",
                 [id],
                 |row| {
+                    let sealed: Vec<u8> = row.get(1)?;
                     Ok(Entry {
                         id: row.get(0)?,
-                        text: row.get(1)?,
+                        text: cipher
+                            .open(&sealed, crypto::CLIPBOARD_TEXT)
+                            .map_err(crypto_error)?,
                         kind: stored_content_kind(row, 3)?,
                         pinned: row.get::<_, i64>(2)? != 0,
                     })
@@ -625,17 +681,21 @@ impl History {
         Ok(())
     }
 
-    fn merge_duplicate_history(connection: &Connection) -> rusqlite::Result<()> {
+    fn merge_duplicate_history(connection: &Connection, cipher: &Cipher) -> rusqlite::Result<()> {
         let mut seen: HashMap<String, (i64, bool)> = HashMap::new();
         let mut deletes = Vec::new();
         let mut pin_ids = Vec::new();
         {
-            let mut statement = connection
-                .prepare("SELECT id, text, is_pinned FROM clipboard_history ORDER BY id DESC")?;
+            let mut statement = connection.prepare(
+                "SELECT id, text_cipher, is_pinned FROM clipboard_history ORDER BY id DESC",
+            )?;
             let rows = statement.query_map([], |row| {
+                let sealed: Vec<u8> = row.get(1)?;
                 Ok((
                     row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
+                    cipher
+                        .open(&sealed, crypto::CLIPBOARD_TEXT)
+                        .map_err(crypto_error)?,
                     row.get::<_, i64>(2)? != 0,
                 ))
             })?;
@@ -677,28 +737,36 @@ impl History {
     }
 
     pub(crate) fn snippets(&self) -> rusqlite::Result<Vec<Snippet>> {
+        let cipher = &self.cipher;
         let mut statement = self.connection.prepare(
-            "SELECT s.id, s.title, s.content, s.created_at, s.updated_at,
-                    s.content_kind, t.tag, t.normalized_tag
+            "SELECT s.id, s.title_cipher, s.content_cipher, s.created_at, s.updated_at,
+                    s.content_kind, t.tag_cipher, t.normalized_cipher
              FROM snippets s
              LEFT JOIN snippet_tags t ON t.snippet_id = s.id
-             ORDER BY s.updated_at DESC, s.id DESC, t.normalized_tag",
+             ORDER BY s.updated_at DESC, s.id DESC, t.tag_index",
         )?;
         let rows = statement.query_map([], |row| {
+            let title_cipher: Vec<u8> = row.get(1)?;
+            let content_cipher: Vec<u8> = row.get(2)?;
             Ok((
                 row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
+                cipher
+                    .open(&title_cipher, crypto::SNIPPET_TITLE)
+                    .map_err(crypto_error)?,
+                cipher
+                    .open(&content_cipher, crypto::SNIPPET_CONTENT)
+                    .map_err(crypto_error)?,
                 row.get::<_, i64>(3)?,
                 row.get::<_, i64>(4)?,
                 stored_content_kind(row, 5)?,
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<Vec<u8>>>(6)?,
+                row.get::<_, Option<Vec<u8>>>(7)?,
             ))
         })?;
         let mut snippets: Vec<Snippet> = Vec::new();
         for row in rows {
-            let (id, title, content, created_at, updated_at, kind, tag_name, normalized_tag) = row?;
+            let (id, title, content, created_at, updated_at, kind, tag_cipher, normalized_cipher) =
+                row?;
             if snippets.last().is_none_or(|snippet| snippet.id != id) {
                 snippets.push(Snippet {
                     id,
@@ -710,13 +778,24 @@ impl History {
                     tags: Vec::new(),
                 });
             }
-            if let (Some(name), Some(normalized)) = (tag_name, normalized_tag) {
+            if let (Some(tag_cipher), Some(normalized_cipher)) = (tag_cipher, normalized_cipher) {
+                let name = cipher
+                    .open(&tag_cipher, crypto::SNIPPET_TAG)
+                    .map_err(crypto_error)?;
+                let normalized = cipher
+                    .open(&normalized_cipher, crypto::SNIPPET_TAG_NORMALIZED)
+                    .map_err(crypto_error)?;
                 snippets
                     .last_mut()
                     .unwrap()
                     .tags
                     .push(Tag { name, normalized });
             }
+        }
+        for snippet in &mut snippets {
+            snippet
+                .tags
+                .sort_by(|left, right| left.normalized.cmp(&right.normalized));
         }
         Ok(snippets)
     }
@@ -738,15 +817,23 @@ impl History {
         now: i64,
     ) -> rusqlite::Result<Option<i64>> {
         let kind = detect_kind(&draft.content);
+        let title_cipher = self
+            .cipher
+            .seal(&draft.title, crypto::SNIPPET_TITLE)
+            .map_err(crypto_error)?;
+        let content_cipher = self
+            .cipher
+            .seal(&draft.content, crypto::SNIPPET_CONTENT)
+            .map_err(crypto_error)?;
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let snippet_id = if let Some(id) = id {
             if transaction.execute(
                 "UPDATE snippets
-                 SET title = ?1, content = ?2, content_kind = ?3, updated_at = ?4
+                 SET title_cipher = ?1, content_cipher = ?2, content_kind = ?3, updated_at = ?4
                  WHERE id = ?5",
-                params![draft.title, draft.content, kind.storage_key(), now, id],
+                params![title_cipher, content_cipher, kind.storage_key(), now, id],
             )? == 0
             {
                 return Ok(None);
@@ -755,17 +842,27 @@ impl History {
             id
         } else {
             transaction.execute(
-                "INSERT INTO snippets (title, content, content_kind, created_at, updated_at)
+                "INSERT INTO snippets
+                 (title_cipher, content_cipher, content_kind, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?4)",
-                params![draft.title, draft.content, kind.storage_key(), now],
+                params![title_cipher, content_cipher, kind.storage_key(), now],
             )?;
             transaction.last_insert_rowid()
         };
-        for tag in &draft.tags {
+        for (tag_index, tag) in draft.tags.iter().enumerate() {
+            let tag_cipher = self
+                .cipher
+                .seal(&tag.name, crypto::SNIPPET_TAG)
+                .map_err(crypto_error)?;
+            let normalized_cipher = self
+                .cipher
+                .seal(&tag.normalized, crypto::SNIPPET_TAG_NORMALIZED)
+                .map_err(crypto_error)?;
             transaction.execute(
-                "INSERT INTO snippet_tags (snippet_id, tag, normalized_tag)
-                 VALUES (?1, ?2, ?3)",
-                params![snippet_id, tag.name, tag.normalized],
+                "INSERT INTO snippet_tags
+                 (snippet_id, tag_index, tag_cipher, normalized_cipher)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![snippet_id, tag_index as i64, tag_cipher, normalized_cipher],
             )?;
         }
         transaction.commit()?;
@@ -802,6 +899,148 @@ fn backfill_content_kinds(connection: &Connection) -> rusqlite::Result<()> {
                 params![kind.storage_key(), id],
             )?;
         }
+    }
+    Ok(())
+}
+
+fn migrate_to_encrypted(connection: &Connection, cipher: &Cipher) -> rusqlite::Result<()> {
+    let clipboard_rows = {
+        let mut statement = connection.prepare(
+            "SELECT id, text, byte_len, captured_at, is_pinned, content_kind
+             FROM clipboard_history ORDER BY id",
+        )?;
+        statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, String>(5)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let snippet_rows = {
+        let mut statement = connection.prepare(
+            "SELECT id, title, content, created_at, updated_at, content_kind
+             FROM snippets ORDER BY id",
+        )?;
+        statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, String>(5)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let tag_rows = {
+        let mut statement = connection.prepare(
+            "SELECT snippet_id, tag, normalized_tag
+             FROM snippet_tags ORDER BY snippet_id, normalized_tag",
+        )?;
+        statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    connection.execute_batch(
+        "DROP TABLE snippet_tags;
+         DROP TABLE snippets;
+         DROP TABLE clipboard_history;
+         CREATE TABLE clipboard_history (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             text_cipher BLOB NOT NULL,
+             byte_len INTEGER NOT NULL CHECK (byte_len > 0),
+             captured_at INTEGER NOT NULL DEFAULT 0,
+             is_pinned INTEGER NOT NULL DEFAULT 0,
+             content_kind TEXT NOT NULL DEFAULT 'text'
+         );
+         CREATE TABLE snippets (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             title_cipher BLOB NOT NULL,
+             content_cipher BLOB NOT NULL,
+             created_at INTEGER NOT NULL,
+             updated_at INTEGER NOT NULL,
+             content_kind TEXT NOT NULL DEFAULT 'text'
+         );
+         CREATE TABLE snippet_tags (
+             snippet_id INTEGER NOT NULL REFERENCES snippets(id) ON DELETE CASCADE,
+             tag_index INTEGER NOT NULL,
+             tag_cipher BLOB NOT NULL,
+             normalized_cipher BLOB NOT NULL,
+             PRIMARY KEY (snippet_id, tag_index)
+         );
+         CREATE INDEX idx_snippets_updated_at
+             ON snippets(updated_at DESC, id DESC);",
+    )?;
+    for (id, text, byte_len, captured_at, is_pinned, content_kind) in clipboard_rows {
+        let text_cipher = cipher
+            .seal(&text, crypto::CLIPBOARD_TEXT)
+            .map_err(crypto_error)?;
+        connection.execute(
+            "INSERT INTO clipboard_history
+             (id, text_cipher, byte_len, captured_at, is_pinned, content_kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                id,
+                text_cipher,
+                byte_len,
+                captured_at,
+                is_pinned,
+                content_kind
+            ],
+        )?;
+    }
+    for (id, title, content, created_at, updated_at, content_kind) in snippet_rows {
+        let title_cipher = cipher
+            .seal(&title, crypto::SNIPPET_TITLE)
+            .map_err(crypto_error)?;
+        let content_cipher = cipher
+            .seal(&content, crypto::SNIPPET_CONTENT)
+            .map_err(crypto_error)?;
+        connection.execute(
+            "INSERT INTO snippets
+             (id, title_cipher, content_cipher, created_at, updated_at, content_kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                id,
+                title_cipher,
+                content_cipher,
+                created_at,
+                updated_at,
+                content_kind
+            ],
+        )?;
+    }
+    let mut next_tag_index: HashMap<i64, i64> = HashMap::new();
+    for (snippet_id, tag, normalized_tag) in tag_rows {
+        let tag_index = next_tag_index.entry(snippet_id).or_insert(0);
+        let tag_cipher = cipher
+            .seal(&tag, crypto::SNIPPET_TAG)
+            .map_err(crypto_error)?;
+        let normalized_cipher = cipher
+            .seal(&normalized_tag, crypto::SNIPPET_TAG_NORMALIZED)
+            .map_err(crypto_error)?;
+        connection.execute(
+            "INSERT INTO snippet_tags
+             (snippet_id, tag_index, tag_cipher, normalized_cipher)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![snippet_id, *tag_index, tag_cipher, normalized_cipher],
+        )?;
+        *tag_index += 1;
     }
     Ok(())
 }
@@ -1010,14 +1249,44 @@ mod tests {
         }
     }
 
+    const TEST_KEY: [u8; crypto::KEY_BYTES] = [9; crypto::KEY_BYTES];
+
+    fn test_cipher() -> Cipher {
+        Cipher::from_key(&TEST_KEY)
+    }
+
+    fn open(path: &std::path::Path) -> History {
+        History::open(path, test_cipher()).unwrap()
+    }
+
+    fn insert_clipboard_at(history: &History, text: &str, captured_at: i64, pinned: bool) -> i64 {
+        let sealed = history.cipher.seal(text, crypto::CLIPBOARD_TEXT).unwrap();
+        history
+            .connection
+            .execute(
+                "INSERT INTO clipboard_history
+                 (text_cipher, byte_len, captured_at, is_pinned, content_kind)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    sealed,
+                    text.len() as i64,
+                    captured_at,
+                    pinned,
+                    detect_kind(text).storage_key()
+                ],
+            )
+            .unwrap();
+        history.connection.last_insert_rowid()
+    }
+
     #[test]
     fn entries_persist_and_search_is_unicode_case_insensitive() {
         let db = TempDb::new();
-        let mut history = History::open(&db.0).unwrap();
+        let mut history = open(&db.0);
         assert!(history.save_text("Über Café").unwrap());
         drop(history);
 
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         let results = history
             .entries()
             .unwrap()
@@ -1031,7 +1300,7 @@ mod tests {
     #[test]
     fn clipboard_entries_persist_detected_content_kind() {
         let db = TempDb::new();
-        let mut history = History::open(&db.0).unwrap();
+        let mut history = open(&db.0);
         history.save_text("plain text").unwrap();
         history.save_text("{\"capture\": true}").unwrap();
         history.save_text("fn main() {}").unwrap();
@@ -1048,11 +1317,16 @@ mod tests {
                 ("plain text", ContentKind::PlainText),
             ]
         );
+        let json_id = entries
+            .iter()
+            .find(|entry| entry.text == "{\"capture\": true}")
+            .unwrap()
+            .id;
         let stored: String = history
             .connection
             .query_row(
-                "SELECT content_kind FROM clipboard_history WHERE text = ?1",
-                ["{\"capture\": true}"],
+                "SELECT content_kind FROM clipboard_history WHERE id = ?1",
+                [json_id],
                 |row| row.get(0),
             )
             .unwrap();
@@ -1062,7 +1336,7 @@ mod tests {
     #[test]
     fn duplicate_moves_to_top_without_creating_another_entry() {
         let db = TempDb::new();
-        let mut history = History::open(&db.0).unwrap();
+        let mut history = open(&db.0);
         history.save_text("first").unwrap();
         history.save_text("second").unwrap();
         history.save_text("first").unwrap();
@@ -1082,7 +1356,7 @@ mod tests {
     fn visually_duplicate_capture_keeps_latest_text_at_top_and_preserves_pin() {
         const NOW: i64 = 2_000_000_000;
         let db = TempDb::new();
-        let mut history = History::open(&db.0).unwrap();
+        let mut history = open(&db.0);
         history.save_text_at("repeat", NOW).unwrap();
         let id = history.entries_at(NOW).unwrap()[0].id;
         assert_eq!(history.toggle_pin_at(id, NOW).unwrap(), Some(true));
@@ -1106,21 +1380,14 @@ mod tests {
     fn opening_history_merges_existing_visual_duplicates_keeping_latest_and_pin() {
         let db = TempDb::new();
         let now = unix_time_seconds().unwrap();
-        let history = History::open(&db.0).unwrap();
-        history
-            .connection
-            .execute(
-                "INSERT INTO clipboard_history (text, byte_len, captured_at, is_pinned)
-                 VALUES ('merge\r\n', 7, ?1, 1),
-                        ('merge', 5, ?1, 0),
-                        ('other ', 6, ?1, 0),
-                        ('other', 5, ?1, 0)",
-                [now],
-            )
-            .unwrap();
+        let history = open(&db.0);
+        insert_clipboard_at(&history, "merge\r\n", now, true);
+        insert_clipboard_at(&history, "merge", now, false);
+        insert_clipboard_at(&history, "other ", now, false);
+        insert_clipboard_at(&history, "other", now, false);
         drop(history);
 
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         let entries = history.entries().unwrap();
         assert_eq!(
             entries
@@ -1135,7 +1402,7 @@ mod tests {
     fn pinning_persists_orders_first_and_protects_expiration_until_unpinned() {
         let db = TempDb::new();
         let now = unix_time_seconds().unwrap();
-        let mut history = History::open(&db.0).unwrap();
+        let mut history = open(&db.0);
         history.save_text_at("first", now).unwrap();
         let first = history.entries_at(now).unwrap()[0].clone();
         history.save_text_at("second", now + 1).unwrap();
@@ -1155,7 +1422,7 @@ mod tests {
         );
         drop(history);
 
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         let pinned = history
             .entries_at(now + HISTORY_RETENTION_SECONDS + 1)
             .unwrap();
@@ -1179,7 +1446,7 @@ mod tests {
     fn recopying_a_pinned_duplicate_keeps_pin_and_renews_retention() {
         const COPIED_AT: i64 = 2_000_000_000;
         let db = TempDb::new();
-        let mut history = History::open(&db.0).unwrap();
+        let mut history = open(&db.0);
         history.save_text_at("repeat", COPIED_AT).unwrap();
         let id = history.entries_at(COPIED_AT).unwrap()[0].id;
         assert_eq!(history.toggle_pin_at(id, COPIED_AT).unwrap(), Some(true));
@@ -1207,17 +1474,13 @@ mod tests {
     fn expired_unpinned_entries_cannot_be_pinned_from_a_stale_history_view() {
         const NOW: i64 = 2_000_000_000;
         let db = TempDb::new();
-        let history = History::open(&db.0).unwrap();
-        history
-            .connection
-            .execute(
-                "INSERT INTO clipboard_history
-                 (text, byte_len, captured_at, is_pinned)
-                 VALUES ('expired', 7, ?1, 0)",
-                [NOW - HISTORY_RETENTION_SECONDS - 1],
-            )
-            .unwrap();
-        let id = history.connection.last_insert_rowid();
+        let history = open(&db.0);
+        let id = insert_clipboard_at(
+            &history,
+            "expired",
+            NOW - HISTORY_RETENTION_SECONDS - 1,
+            false,
+        );
 
         assert_eq!(history.toggle_pin_at(id, NOW).unwrap(), None);
         assert!(history.entries_at(NOW).unwrap().is_empty());
@@ -1227,18 +1490,9 @@ mod tests {
     fn pinned_entries_are_never_evicted_and_new_captures_respect_both_caps() {
         const NOW: i64 = 2_000_000_000;
         let count_db = TempDb::new();
-        let count_history = History::open(&count_db.0).unwrap();
+        let count_history = open(&count_db.0);
         for index in 0..MAX_ENTRIES {
-            let text = format!("pinned-{index}");
-            count_history
-                .connection
-                .execute(
-                    "INSERT INTO clipboard_history
-                     (text, byte_len, captured_at, is_pinned)
-                     VALUES (?1, ?2, ?3, 1)",
-                    params![text, text.len() as i64, NOW],
-                )
-                .unwrap();
+            insert_clipboard_at(&count_history, &format!("pinned-{index}"), NOW, true);
         }
         let mut count_history = count_history;
         assert!(!count_history.save_text_at("new", NOW + 1).unwrap());
@@ -1248,19 +1502,11 @@ mod tests {
         assert!(!entries.iter().any(|entry| entry.text == "new"));
 
         let byte_db = TempDb::new();
-        let byte_history = History::open(&byte_db.0).unwrap();
+        let byte_history = open(&byte_db.0);
         for index in 0..10 {
             let prefix = format!("{index}:");
             let text = format!("{prefix}{}", "x".repeat(MAX_ENTRY_BYTES - prefix.len()));
-            byte_history
-                .connection
-                .execute(
-                    "INSERT INTO clipboard_history
-                     (text, byte_len, captured_at, is_pinned)
-                     VALUES (?1, ?2, ?3, 1)",
-                    params![text, text.len() as i64, NOW],
-                )
-                .unwrap();
+            insert_clipboard_at(&byte_history, &text, NOW, true);
         }
         let mut byte_history = byte_history;
         assert!(!byte_history.save_text_at("new", NOW + 1).unwrap());
@@ -1276,19 +1522,10 @@ mod tests {
     fn expiration_removes_entries_at_boundary_and_blocks_restore() {
         const NOW: i64 = 2_000_000_000;
         let db = TempDb::new();
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         let cutoff = expiration_cutoff(NOW);
-        let insert = |text: &str, captured_at: i64| {
-            history
-                .connection
-                .execute(
-                    "INSERT INTO clipboard_history (text, byte_len, captured_at)
-                     VALUES (?1, ?2, ?3)",
-                    params![text, text.len() as i64, captured_at],
-                )
-                .unwrap();
-            history.connection.last_insert_rowid()
-        };
+        let insert =
+            |text: &str, captured_at: i64| insert_clipboard_at(&history, text, captured_at, false);
         insert("old", cutoff - 1);
         let boundary_id = insert("boundary", cutoff);
         insert("fresh", cutoff + 1);
@@ -1309,7 +1546,7 @@ mod tests {
     fn recopying_a_duplicate_refreshes_its_expiration_time() {
         const COPIED_AT: i64 = 2_000_000_000;
         let db = TempDb::new();
-        let mut history = History::open(&db.0).unwrap();
+        let mut history = open(&db.0);
         history.save_text_at("repeat", COPIED_AT).unwrap();
         history.save_text_at("repeat", COPIED_AT + 1).unwrap();
 
@@ -1331,19 +1568,12 @@ mod tests {
     #[test]
     fn opening_history_prunes_expired_rows_when_capture_is_disabled() {
         let db = TempDb::new();
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         let now = unix_time_seconds().unwrap();
-        history
-            .connection
-            .execute(
-                "INSERT INTO clipboard_history (text, byte_len, captured_at)
-                 VALUES ('expired', 7, ?1)",
-                [expiration_cutoff(now) - 1],
-            )
-            .unwrap();
+        insert_clipboard_at(&history, "expired", expiration_cutoff(now) - 1, false);
         drop(history);
 
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         assert!(!history.capture_enabled().unwrap());
         assert!(history.entries().unwrap().is_empty());
     }
@@ -1351,7 +1581,7 @@ mod tests {
     #[test]
     fn removes_only_the_requested_entry_and_ignores_unknown_ids() {
         let db = TempDb::new();
-        let mut history = History::open(&db.0).unwrap();
+        let mut history = open(&db.0);
         history.save_text("first").unwrap();
         history.save_text("second").unwrap();
         let first = history
@@ -1372,17 +1602,17 @@ mod tests {
     fn capture_preference_defaults_off_and_persists() {
         let db = TempDb::new();
         {
-            let history = History::open(&db.0).unwrap();
+            let history = open(&db.0);
             assert!(!history.capture_enabled().unwrap());
             history.set_capture_enabled(true).unwrap();
         }
-        assert!(History::open(&db.0).unwrap().capture_enabled().unwrap());
+        assert!(open(&db.0).capture_enabled().unwrap());
     }
 
     #[test]
     fn enforces_entry_count_and_total_byte_limits() {
         let db = TempDb::new();
-        let mut history = History::open(&db.0).unwrap();
+        let mut history = open(&db.0);
         history.save_text("pinned-entry").unwrap();
         let pinned_id = history.entries().unwrap()[0].id;
         assert_eq!(history.toggle_pin(pinned_id).unwrap(), Some(true));
@@ -1399,7 +1629,7 @@ mod tests {
         assert!(entries.iter().any(|entry| entry.text == "entry-500"));
 
         let large_db = TempDb::new();
-        let mut large_history = History::open(&large_db.0).unwrap();
+        let mut large_history = open(&large_db.0);
         let first_prefix = "0:";
         let first_text = format!(
             "{first_prefix}{}",
@@ -1434,7 +1664,7 @@ mod tests {
     #[test]
     fn failed_duplicate_replacement_rolls_back_the_deleted_entry() {
         let db = TempDb::new();
-        let mut history = History::open(&db.0).unwrap();
+        let mut history = open(&db.0);
         history.save_text("keep me").unwrap();
         let id = history.entries().unwrap()[0].id;
         assert_eq!(history.toggle_pin(id).unwrap(), Some(true));
@@ -1470,7 +1700,7 @@ mod tests {
             )
             .unwrap();
 
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         assert_eq!(history.entries().unwrap()[0].text, "keep this");
         assert!(history.capture_enabled().unwrap());
         assert_eq!(
@@ -1483,7 +1713,7 @@ mod tests {
         let captured_at: i64 = history
             .connection
             .query_row(
-                "SELECT captured_at FROM clipboard_history WHERE text = 'keep this'",
+                "SELECT captured_at FROM clipboard_history WHERE id = 1",
                 [],
                 |row| row.get(0),
             )
@@ -1494,7 +1724,7 @@ mod tests {
         let pinned: i64 = history
             .connection
             .query_row(
-                "SELECT is_pinned FROM clipboard_history WHERE text = 'keep this'",
+                "SELECT is_pinned FROM clipboard_history WHERE id = 1",
                 [],
                 |row| row.get(0),
             )
@@ -1520,12 +1750,11 @@ mod tests {
             )
             .unwrap();
 
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         let (captured_at, pinned): (i64, i64) = history
             .connection
             .query_row(
-                "SELECT captured_at, is_pinned FROM clipboard_history
-                 WHERE text = 'keep timestamp'",
+                "SELECT captured_at, is_pinned FROM clipboard_history WHERE id = 1",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -1544,7 +1773,7 @@ mod tests {
     #[test]
     fn default_catalog_is_seeded_on_first_open_and_not_reset_on_reopen() {
         let db = TempDb::new();
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         let has_vscode: bool = history
             .connection
             .query_row(
@@ -1585,7 +1814,7 @@ mod tests {
             .unwrap();
         drop(history);
 
-        let reopened = History::open(&db.0).unwrap();
+        let reopened = open(&db.0);
         assert_eq!(
             reopened
                 .connection
@@ -1602,7 +1831,7 @@ mod tests {
     #[test]
     fn catalog_lookup_is_case_insensitive_and_returns_seeded_chrome_shortcuts() {
         let db = TempDb::new();
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         let profile = history.catalog_profile("CHROME.EXE").unwrap().unwrap();
 
         assert_eq!(profile.name, "Google Chrome");
@@ -1620,7 +1849,7 @@ mod tests {
     #[test]
     fn toggling_catalog_favorite_persists_and_preserves_shortcut_data() {
         let db = TempDb::new();
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         let profile = history.catalog_profile("chrome.exe").unwrap().unwrap();
         let shortcut_id = profile.shortcuts[0].id;
         history
@@ -1657,7 +1886,7 @@ mod tests {
         );
         drop(history);
 
-        let reopened = History::open(&db.0).unwrap();
+        let reopened = open(&db.0);
         let stored: (i64, i64) = reopened
             .connection
             .query_row(
@@ -1681,7 +1910,7 @@ mod tests {
     #[test]
     fn restoring_catalog_defaults_changes_only_keys_and_is_idempotent() {
         let db = TempDb::new();
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         let profile = history.catalog_profile("chrome.exe").unwrap().unwrap();
         let shortcut_id = profile.shortcuts[0].id;
         history
@@ -1727,7 +1956,7 @@ mod tests {
     #[test]
     fn catalog_editor_changes_defaults_and_custom_profiles_persist_without_resetting_seed() {
         let db = TempDb::new();
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         let chrome = history.catalog_profile("chrome.exe").unwrap().unwrap();
         let shortcut = &chrome.shortcuts[0];
         assert!(!chrome.user_defined);
@@ -1766,7 +1995,7 @@ mod tests {
         );
         drop(history);
 
-        let reopened = History::open(&db.0).unwrap();
+        let reopened = open(&db.0);
         let updated = reopened.catalog_profile("my-chrome.exe").unwrap().unwrap();
         assert_eq!(updated.name, "My Chrome");
         assert_eq!(updated.shortcuts[0].keys_storage, r#"["Ctrl","Shift","T"]"#);
@@ -1777,7 +2006,7 @@ mod tests {
     #[test]
     fn catalog_editor_creates_edits_and_removes_custom_shortcuts_and_profiles() {
         let db = TempDb::new();
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         let profile_id = history
             .create_catalog_profile("custom.exe", "Custom app")
             .unwrap();
@@ -1820,7 +2049,7 @@ mod tests {
     #[test]
     fn snippets_create_edit_search_order_and_delete_with_tags() {
         let db = TempDb::new();
-        let mut history = History::open(&db.0).unwrap();
+        let mut history = open(&db.0);
         let first = crate::snippets::draft("First", "First content", "#Work, #Email").unwrap();
         let second = crate::snippets::draft("Second", "Second content", "#home").unwrap();
         let first_id = history.save_snippet_at(None, &first, 10).unwrap().unwrap();
@@ -1892,7 +2121,7 @@ mod tests {
             )
             .unwrap();
 
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         assert_eq!(history.entries().unwrap()[0].text, "keep existing");
         assert!(history.capture_enabled().unwrap());
         assert!(history.snippets().unwrap().is_empty());
@@ -1948,7 +2177,7 @@ mod tests {
             )
             .unwrap();
 
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         let snippet = history.snippets().unwrap().remove(0);
         assert_eq!(snippet.title, "Existing");
         assert_eq!(snippet.content, "Preserve me");
@@ -1992,7 +2221,7 @@ mod tests {
             )
             .unwrap();
 
-        let history = History::open(&db.0).unwrap();
+        let history = open(&db.0);
         let entries = history.entries().unwrap();
         assert_eq!(entries[0].text, "{\"ok\": true}");
         assert_eq!(entries[0].kind, ContentKind::Json);
@@ -2003,11 +2232,16 @@ mod tests {
         assert_eq!(snippets[0].kind, ContentKind::Json);
         assert_eq!(snippets[1].title, "Code snippet");
         assert_eq!(snippets[1].kind, ContentKind::Code);
+        let code_id = snippets
+            .iter()
+            .find(|snippet| snippet.title == "Code snippet")
+            .unwrap()
+            .id;
         let stored: String = history
             .connection
             .query_row(
-                "SELECT content_kind FROM snippets WHERE title = 'Code snippet'",
-                [],
+                "SELECT content_kind FROM snippets WHERE id = ?1",
+                [code_id],
                 |row| row.get(0),
             )
             .unwrap();
@@ -2017,7 +2251,7 @@ mod tests {
     #[test]
     fn failed_snippet_edit_keeps_the_existing_text_and_tags() {
         let db = TempDb::new();
-        let mut history = History::open(&db.0).unwrap();
+        let mut history = open(&db.0);
         let original = crate::snippets::draft("Original", "Keep this", "#safe").unwrap();
         let id = history
             .save_snippet_at(None, &original, 10)
@@ -2043,7 +2277,7 @@ mod tests {
     #[test]
     fn create_snippet_inserts_without_replacing_existing_records() {
         let db = TempDb::new();
-        let mut history = History::open(&db.0).unwrap();
+        let mut history = open(&db.0);
         let first = crate::snippets::draft("First", "Keep first", "").unwrap();
         let second = crate::snippets::draft("Second", "Keep second", "").unwrap();
 
@@ -2056,5 +2290,141 @@ mod tests {
         let snippets = history.snippets().unwrap();
         assert_eq!(snippets.len(), 2);
         assert!(snippets.iter().any(|snippet| snippet.id == second_id));
+    }
+
+    #[test]
+    fn schema_v8_migration_encrypts_rows_and_scrubs_plaintext_from_the_database() {
+        const CLIPBOARD_MARKER: &str = "clipboard-secret-marker-9f3a";
+        const TITLE_MARKER: &str = "snippet-title-secret-marker-9f3a";
+        const CONTENT_MARKER: &str = "snippet-content-secret-marker-9f3a";
+        const TAG_MARKER: &str = "tag-secret-marker-9f3a";
+        let db = TempDb::new();
+        Connection::open(&db.0)
+            .unwrap()
+            .execute_batch(&format!(
+                "CREATE TABLE clipboard_history (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     text TEXT NOT NULL UNIQUE,
+                     byte_len INTEGER NOT NULL CHECK (byte_len > 0),
+                     captured_at INTEGER NOT NULL DEFAULT 0,
+                     is_pinned INTEGER NOT NULL DEFAULT 0,
+                     content_kind TEXT NOT NULL DEFAULT 'text'
+                 );
+                 CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO preferences VALUES ('clipboard_capture_enabled', '1');
+                 CREATE TABLE snippets (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     title TEXT NOT NULL,
+                     content TEXT NOT NULL,
+                     created_at INTEGER NOT NULL DEFAULT 0,
+                     updated_at INTEGER NOT NULL,
+                     content_kind TEXT NOT NULL DEFAULT 'text'
+                 );
+                 CREATE TABLE snippet_tags (
+                     snippet_id INTEGER NOT NULL REFERENCES snippets(id) ON DELETE CASCADE,
+                     tag TEXT NOT NULL,
+                     normalized_tag TEXT NOT NULL,
+                     PRIMARY KEY (snippet_id, normalized_tag)
+                 );
+                 CREATE INDEX idx_snippets_updated_at ON snippets(updated_at DESC, id DESC);
+                 INSERT INTO clipboard_history
+                     (id, text, byte_len, captured_at, is_pinned, content_kind)
+                 VALUES (7, '{CLIPBOARD_MARKER}', {}, 2000000000, 1, 'text');
+                 INSERT INTO snippets
+                     (id, title, content, created_at, updated_at, content_kind)
+                 VALUES (3, '{TITLE_MARKER}', '{CONTENT_MARKER}', 10, 20, 'text');
+                 INSERT INTO snippet_tags (snippet_id, tag, normalized_tag)
+                 VALUES (3, '{TAG_MARKER}', 'tag-normalized-marker');
+                 PRAGMA user_version = 8;",
+                CLIPBOARD_MARKER.len()
+            ))
+            .unwrap();
+
+        let history = open(&db.0);
+        let entries = history.entries().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, 7);
+        assert_eq!(entries[0].text, CLIPBOARD_MARKER);
+        assert!(entries[0].pinned);
+        let snippets = history.snippets().unwrap();
+        assert_eq!(snippets.len(), 1);
+        assert_eq!(snippets[0].id, 3);
+        assert_eq!(snippets[0].title, TITLE_MARKER);
+        assert_eq!(snippets[0].content, CONTENT_MARKER);
+        assert_eq!(snippets[0].tags.len(), 1);
+        assert_eq!(snippets[0].tags[0].name, TAG_MARKER);
+        assert_eq!(snippets[0].tags[0].normalized, "tag-normalized-marker");
+        assert!(history.capture_enabled().unwrap());
+        assert_eq!(
+            history
+                .connection
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            SCHEMA_VERSION
+        );
+        let pending: i64 = history
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM preferences WHERE key = ?1",
+                [SCRUB_PENDING_KEY],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(pending, 0);
+
+        let raw = std::fs::read(&db.0).unwrap();
+        for marker in [CLIPBOARD_MARKER, TITLE_MARKER, CONTENT_MARKER, TAG_MARKER] {
+            assert!(
+                !raw.windows(marker.len())
+                    .any(|bytes| bytes == marker.as_bytes()),
+                "plaintext marker remained in database: {marker}"
+            );
+        }
+        drop(history);
+
+        let mut reopened = open(&db.0);
+        assert!(reopened.save_text("after migration").unwrap());
+        let next_id = reopened
+            .entries()
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.text == "after migration")
+            .unwrap()
+            .id;
+        assert!(next_id > 7);
+    }
+
+    #[test]
+    fn tampered_ciphertext_reports_an_error_instead_of_corrupt_text() {
+        let db = TempDb::new();
+        let mut history = open(&db.0);
+        history.save_text("authentic").unwrap();
+        let mut sealed: Vec<u8> = history
+            .connection
+            .query_row("SELECT text_cipher FROM clipboard_history", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        *sealed.last_mut().unwrap() ^= 1;
+        history
+            .connection
+            .execute("UPDATE clipboard_history SET text_cipher = ?1", [sealed])
+            .unwrap();
+
+        assert!(history.entries().is_err());
+        assert!(history.get(1).is_err());
+    }
+
+    #[test]
+    fn encrypted_database_rejects_a_different_key_without_losing_data() {
+        let db = TempDb::new();
+        let mut history = open(&db.0);
+        history.save_text("private").unwrap();
+        drop(history);
+
+        let wrong_key = Cipher::from_key(&[8; crypto::KEY_BYTES]);
+        assert!(History::open(&db.0, wrong_key).is_err());
+        let reopened = open(&db.0);
+        assert_eq!(reopened.entries().unwrap()[0].text, "private");
     }
 }

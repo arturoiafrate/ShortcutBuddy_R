@@ -3,6 +3,8 @@
 mod app;
 #[cfg(any(windows, test))]
 mod clipboard;
+#[cfg(any(windows, test))]
+mod crypto;
 mod platform;
 mod shortcuts;
 #[cfg(any(windows, test))]

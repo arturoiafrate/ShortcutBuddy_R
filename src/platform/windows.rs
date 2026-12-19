@@ -4,23 +4,28 @@ use crate::{
     ui::{self, CatalogEditorView, CatalogProfileRowView, CatalogShortcutRowView, Overlay},
 };
 use crate::{
-    clipboard, snippets,
-    storage::{CatalogProfile, CatalogShortcut, History, Snippet},
+    clipboard,
+    crypto::{Cipher, KEY_BYTES},
+    snippets,
+    storage::{CatalogProfile, CatalogShortcut, History, Snippet, encrypted_schema_version},
 };
 use std::{
     cell::RefCell,
     collections::HashSet,
     ffi::c_void,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, GlobalFree, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT,
-    SetLastError, WIN32_ERROR, WPARAM,
+    CloseHandle, GetLastError, GlobalFree, HINSTANCE, HLOCAL, HWND, LPARAM, LRESULT, LocalFree,
+    POINT, RECT, SetLastError, WIN32_ERROR, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
+use windows::Win32::Security::Cryptography::{
+    CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
 };
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
@@ -287,7 +292,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     #[cfg(not(debug_assertions))]
     let database_path = history_database_path()?;
-    let history = History::open(database_path)
+    let cipher = load_or_create_cipher(&database_path)?;
+    let history = History::open(database_path, cipher)
         .map_err(|_| "could not open ShortcutBuddy clipboard history database")?;
     let capture_enabled = history
         .capture_enabled()
@@ -421,6 +427,106 @@ fn history_database_path() -> Result<PathBuf, String> {
     std::fs::create_dir_all(&directory)
         .map_err(|_| "could not create ShortcutBuddy data directory")?;
     Ok(directory.join("history.sqlite"))
+}
+
+const KEY_FILE_NAME: &str = "history.key";
+const KEY_FILE_MAGIC: &[u8] = b"SBCRYPT1";
+
+fn load_or_create_cipher(database_path: &Path) -> Result<Cipher, Box<dyn std::error::Error>> {
+    let key_path = database_path.with_file_name(KEY_FILE_NAME);
+    if key_path.exists() {
+        let stored = std::fs::read(&key_path)
+            .map_err(|_| "could not read ShortcutBuddy encryption key file")?;
+        return Ok(Cipher::from_key(&unprotect_key(&stored)?));
+    }
+    if database_path.exists() {
+        let connection = rusqlite::Connection::open(database_path)
+            .map_err(|_| "could not inspect ShortcutBuddy clipboard history database")?;
+        let version: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(|_| "could not inspect ShortcutBuddy clipboard history database")?;
+        if version >= encrypted_schema_version() {
+            return Err(
+                "ShortcutBuddy encryption key is missing for the encrypted clipboard database"
+                    .into(),
+            );
+        }
+    }
+    let key =
+        Cipher::generate_key().map_err(|_| "could not generate ShortcutBuddy encryption key")?;
+    let wrapped = protect_key(&key)?;
+    let temp_path = key_path.with_extension("key.tmp");
+    std::fs::write(&temp_path, wrapped)
+        .map_err(|_| "could not write ShortcutBuddy encryption key file")?;
+    std::fs::rename(&temp_path, &key_path)
+        .map_err(|_| "could not save ShortcutBuddy encryption key file")?;
+    Ok(Cipher::from_key(&key))
+}
+
+fn protect_key(key: &[u8; KEY_BYTES]) -> Result<Vec<u8>, String> {
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: key.len() as u32,
+        pbData: key.as_ptr() as *mut u8,
+    };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        CryptProtectData(
+            &input,
+            None::<&windows::core::PCWSTR>,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+        .map_err(|_| {
+            "Windows DPAPI could not protect the ShortcutBuddy encryption key".to_owned()
+        })?;
+    }
+    let mut file = KEY_FILE_MAGIC.to_vec();
+    file.extend_from_slice(&blob_bytes(&output));
+    Ok(file)
+}
+
+fn unprotect_key(stored: &[u8]) -> Result<[u8; KEY_BYTES], String> {
+    let blob = stored
+        .strip_prefix(KEY_FILE_MAGIC)
+        .ok_or("ShortcutBuddy encryption key file is invalid")?;
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(blob.len()).map_err(|_| "ShortcutBuddy encryption key is invalid")?,
+        pbData: blob.as_ptr() as *mut u8,
+    };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        CryptUnprotectData(
+            &input,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+        .map_err(|_| {
+            "Windows DPAPI could not unprotect the ShortcutBuddy encryption key".to_owned()
+        })?;
+    }
+    let bytes = blob_bytes(&output);
+    bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| "ShortcutBuddy encryption key has an invalid length".to_owned())
+}
+
+fn blob_bytes(blob: &CRYPT_INTEGER_BLOB) -> Vec<u8> {
+    if blob.pbData.is_null() || blob.cbData == 0 {
+        return Vec::new();
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(blob.pbData, blob.cbData as usize).to_vec() };
+    unsafe {
+        LocalFree(Some(HLOCAL(blob.pbData as *mut c_void)));
+    }
+    bytes
 }
 
 fn initialize() {
@@ -3453,7 +3559,10 @@ fn close_history() {
         runtime.snippet_editor_mode = SnippetEditorMode::Closed;
         runtime.delete_confirmation = false;
         runtime.pending_snippet_delete = None;
+        runtime.history_entries.clear();
+        runtime.snippet_entries.clear();
     });
+    update_history_view();
     ui::set_snippet_editor(false, false, "", "", "", "");
     ui::hide_history();
 }
@@ -5460,6 +5569,56 @@ fn ctrl_shift_down() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dpapi_wraps_and_unwraps_the_database_key() {
+        let key = Cipher::generate_key().unwrap();
+        let wrapped = protect_key(&key).unwrap();
+        assert!(wrapped.starts_with(KEY_FILE_MAGIC));
+        assert!(!wrapped.windows(key.len()).any(|bytes| bytes == key));
+        assert_eq!(unprotect_key(&wrapped).unwrap(), key);
+
+        let mut tampered = wrapped.clone();
+        *tampered.last_mut().unwrap() ^= 1;
+        assert!(unprotect_key(&tampered).is_err());
+        assert!(unprotect_key(b"not a key").is_err());
+    }
+
+    #[test]
+    fn key_store_creates_reuses_and_rejects_missing_key_for_encrypted_database() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "shortcutbuddy-keytest-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let database_path = dir.join("history.sqlite");
+        let key_path = database_path.with_file_name(KEY_FILE_NAME);
+
+        let cipher = load_or_create_cipher(&database_path).unwrap();
+        assert!(key_path.exists());
+        let reloaded = load_or_create_cipher(&database_path).unwrap();
+        let sealed = cipher
+            .seal("secret", crate::crypto::CLIPBOARD_TEXT)
+            .unwrap();
+        assert_eq!(
+            reloaded
+                .open(&sealed, crate::crypto::CLIPBOARD_TEXT)
+                .unwrap(),
+            "secret"
+        );
+
+        let history = History::open(&database_path, cipher).unwrap();
+        drop(history);
+        std::fs::remove_file(&key_path).unwrap();
+        assert!(load_or_create_cipher(&database_path).is_err());
+        assert!(!key_path.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn history_ignores_stale_foreground_events_after_activation() {

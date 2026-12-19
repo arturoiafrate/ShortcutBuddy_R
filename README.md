@@ -36,7 +36,17 @@ limits of 1 MiB per entry, 500 entries and 10 MiB total. History entries expire
 30 days after their last copy; copying the same text again refreshes its age and
 moves it to the top. Text that differs only in line endings or trailing
 whitespace counts as the same entry and keeps the latest version.
-The database is local and unencrypted. ShortcutBuddy captures text only.
+ShortcutBuddy captures text only.
+Clipboard text, snippet titles, contents and tags are encrypted at rest with
+AES-256-GCM. The random data key is stored in `history.key` beside the
+database, protected for the current Windows user with Windows DPAPI. This
+protects database copies, backups and other Windows users, but programs running
+as the same Windows user can still decrypt the data while the app is running.
+Timestamps, pin state, content kind, entry count and byte sizes remain in
+plaintext. Do not delete `history.key`: losing it or the Windows user profile
+makes the encrypted data unrecoverable, and startup stops with an error instead
+of overwriting the database. Copies or backups made before the upgrade may
+still contain plaintext.
 
 Open history from the tray or with **Ctrl+Shift+V**. This global shortcut is
 reserved by ShortcutBuddy instead of being passed through as “paste as plain
@@ -55,7 +65,7 @@ type badge, while links, emails and plain text keep the interface font; the
 stored text is never reformatted.
 
 Press **Tab** in the history window to switch between Clipboard and Snippet.
-Snippets are stored in the same local, unencrypted database, but do not expire
+Snippets are stored in the same local encrypted database, but do not expire
 and are not affected by clipboard capture being off. Search matches the title,
 text and tags. Select a snippet with the arrows and press **Enter** to paste it
 to the app that opened the manager. Use **Insert** or **+ Nuovo snippet** to add
