@@ -58,11 +58,12 @@ limits. If pinned entries leave no room, new captures are ignored. If
 ShortcutBuddy cannot safely restore that app's focus, the text stays in the
 clipboard for a manual paste.
 Press **Ctrl+Space** or **Arrow Up** from the first result to focus the search
-bar. Both views show the selected item's full text in a preview panel that
-slides in on the right. The preview uses the content kind saved with each
-entry and snippet: JSON, XML/HTML and code appear in a monospace font with a
-type badge, while links, emails and plain text keep the interface font; the
-stored text is never reformatted.
+bar. Holding Ctrl while the clipboard or snippet manager is open does not open
+the shortcut overlay. Both views show the selected item's full text in a
+preview panel that slides in on the right. The preview uses the content kind
+saved with each entry and snippet: JSON, XML/HTML and code appear in a
+monospace font with a type badge, while links, emails and plain text keep the
+interface font; the stored text is never reformatted.
 
 The preview panel offers a quick action based on the selected item's kind:
 open an `http`/`https` link in the browser, compose an email, format JSON,

@@ -1215,7 +1215,7 @@ ORDER BY created_at DESC;'>
                   <div class="quick-menu" id="quick-menu" role="menu" aria-label="Azioni rapide" hidden></div>
                 </div>
               </aside>
-              <footer class="window-foot" id="manager-footer"><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Ctrl+Invio</b> azione</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span></footer>
+              <footer class="window-foot" id="manager-footer"><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Ctrl+Invio</b> azione</span><span><b>Ctrl+K</b> menu</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span></footer>
             </section>
             <div class="toast" id="toast" role="status" aria-live="polite"></div>
           </div>
@@ -1341,8 +1341,8 @@ ORDER BY created_at DESC;'>
       document.querySelector("#snippet-list").hidden = !snippets;
       updatePreview();
       document.querySelector("#manager-footer").innerHTML = snippets
-        ? "<span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>Invio</b> incolla (demo)</span><span><b>Ctrl+Invio</b> azione</span><span><b>Esc</b> chiude ricerca</span>"
-        : "<span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Ctrl+Invio</b> azione</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span>";
+        ? "<span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>Invio</b> incolla (demo)</span><span><b>Ctrl+Invio</b> azione</span><span><b>Ctrl+K</b> menu</span><span><b>Esc</b> chiude ricerca</span>"
+        : "<span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Ctrl+Invio</b> azione</span><span><b>Ctrl+K</b> menu</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span>";
       if (snippets) document.querySelector("#snippet-search").focus();
     }
 

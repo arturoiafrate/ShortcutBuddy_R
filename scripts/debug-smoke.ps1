@@ -271,6 +271,12 @@ function Test-SimulatedMode {
         Assert-True ($s.history.preview_kind -eq 'Testo' -and $s.history.preview_monospace -eq $false) 'plain text preview uses the UI font'
         Assert-True ($s.history.preview_title -eq 'Anteprima') 'clipboard preview shows the generic preview title'
         Assert-True ($s.history.search_open -eq $false) 'manager search starts closed'
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 380
+        $s = Get-State $app
+        Assert-True ($s.overlay.open -eq $false -and $s.runtime.session.visible -eq $false) 'holding Ctrl inside the manager does not open the shortcut overlay'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        Assert-True ((Get-State $app).overlay.open -eq $false) 'releasing Ctrl after the manager ignores it keeps the overlay closed'
 
         Tap-Key $app 'Down'
         $s = Get-State $app
@@ -384,6 +390,11 @@ function Test-SimulatedMode {
         Tap-Key $app 'Tab'
         $s = Get-State $app
         Assert-True ($s.history.snippet_mode -eq $true -and $s.runtime.history_visible -eq $true) 'Tab switches the manager to snippets'
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 380
+        $s = Get-State $app
+        Assert-True ($s.overlay.open -eq $false -and $s.runtime.session.visible -eq $false) 'holding Ctrl inside the snippet manager does not open the shortcut overlay'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
         Tap-Key $app 'Tab'
         $s = Get-State $app
         Assert-True ($s.history.snippet_mode -eq $false) 'Tab toggles back to clipboard mode'

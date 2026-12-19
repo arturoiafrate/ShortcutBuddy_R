@@ -14,7 +14,10 @@
   state resets on selection, query, tab, edit or delete changes. Record opened
   link/email URIs in the debug driver instead of launching external apps.
 - Extend the HTML prototype with the quick action bar, Ctrl+Enter/Ctrl+K action
-  menu, kind-specific simulated actions and a compact demo clipboard result.
+  menu, kind-specific simulated actions and a compact demo clipboard result,
+  and show Ctrl+K in the manager footer.
+- Keep the shortcut overlay closed when Ctrl is held while the clipboard or
+  snippet manager is open, and show Ctrl+K in the manager footer.
 - Encrypt clipboard text, snippet titles, contents and tags at rest with
   AES-256-GCM in schema version 9; wrap the random data key with Windows DPAPI
   in `history.key` beside the database, migrate existing plaintext rows in one

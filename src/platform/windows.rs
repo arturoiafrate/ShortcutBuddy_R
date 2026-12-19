@@ -2976,6 +2976,9 @@ fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> boo
     if handle_history_key(vk, scan_code, down) {
         return true;
     }
+    if history_is_open() {
+        return false;
+    }
     if let Some(swallow) = handle_catalog_key(vk, down) {
         return swallow;
     }

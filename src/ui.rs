@@ -1483,11 +1483,11 @@ slint::slint! {
             y: root.height - 32px;
             width: 100%;
             keys: root.snippet-mode
-                ? (root.delete-confirmation ? ["Invio", "Esc"] : ["↑ ↓", "Invio", "F2", "Ins", "Del", "Ctrl+Invio", "Tab"])
-                : ["↑ ↓", "F2", "Invio", "Del", "Spazio", "Ctrl+Invio", "Tab", "Esc"];
+                ? (root.delete-confirmation ? ["Invio", "Esc"] : ["↑ ↓", "Invio", "F2", "Ins", "Del", "Ctrl+Invio", "Ctrl+K", "Tab"])
+                : ["↑ ↓", "F2", "Invio", "Del", "Spazio", "Ctrl+Invio", "Ctrl+K", "Tab", "Esc"];
             labels: root.snippet-mode
-                ? (root.delete-confirmation ? ["conferma eliminazione", "annulla"] : ["naviga", "incolla", "modifica", "nuovo", "elimina", "azione", "Clipboard"])
-                : ["naviga", "fissa", "ripristina", "elimina", "cerca", "azione", "Snippet", "ricerca/chiudi"];
+                ? (root.delete-confirmation ? ["conferma eliminazione", "annulla"] : ["naviga", "incolla", "modifica", "nuovo", "elimina", "azione", "menu", "Clipboard"])
+                : ["naviga", "fissa", "ripristina", "elimina", "cerca", "azione", "menu", "Snippet", "ricerca/chiudi"];
         }
 
         snippet-editor-overlay := Rectangle {
