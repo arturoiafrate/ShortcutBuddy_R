@@ -34,6 +34,16 @@ slint::slint! {
     #[edition = "1.19"]
     import { Button, ScrollView } from "std-widgets.slint";
 
+    export global Motion {
+        in-out property<bool> enabled: true;
+        out property<duration> fast: enabled ? 90ms : 0ms;
+        out property<duration> enter: enabled ? 150ms : 0ms;
+        out property<duration> exit: enabled ? 100ms : 0ms;
+        out property<duration> structural: enabled ? 200ms : 0ms;
+        out property<duration> structural-exit: enabled ? 140ms : 0ms;
+        out property<duration> stagger: enabled ? 12ms : 0ms;
+    }
+
     export struct SnippetTagView {
         label: string,
         tint: color,
@@ -75,6 +85,7 @@ slint::slint! {
 
         height: 30px;
         opacity: root.enabled ? 1 : 0.4;
+        transform-scale: area.pressed && root.enabled ? 0.97 : 1;
         background: root.danger
             ? rgba(244, 63, 94, 0.102)
             : ((root.selected || root.primary)
@@ -85,7 +96,10 @@ slint::slint! {
             ? rgba(244, 63, 94, 0.333)
             : ((root.selected || root.primary) ? rgba(158, 175, 255, 0.208) : #292e3d);
         border-radius: 8px;
-        animate background, border-color { duration: 120ms; easing: ease-out; }
+        animate background, border-color, opacity, transform-scale {
+            duration: Motion.fast;
+            easing: ease-out;
+        }
         Text {
             x: 10px;
             width: parent.width - 20px;
@@ -98,7 +112,7 @@ slint::slint! {
             vertical-alignment: center;
             overflow: elide;
         }
-        TouchArea {
+        area := TouchArea {
             clicked => { if (root.enabled) { root.clicked(); } }
         }
     }
@@ -110,9 +124,10 @@ slint::slint! {
 
         width: 30px;
         height: 30px;
+        transform-scale: area.pressed ? 0.94 : 1;
         background: area.has-hover ? (root.danger ? rgba(244, 63, 94, 0.102) : #ffffff12) : transparent;
         border-radius: 7px;
-        animate background { duration: 120ms; easing: ease-out; }
+        animate background, transform-scale { duration: Motion.fast; easing: ease-out; }
         Text {
             width: 100%;
             height: 100%;
@@ -257,7 +272,7 @@ slint::slint! {
         drop-shadow-color: root.focused ? #7188fa33 : transparent;
         drop-shadow-blur: root.focused ? 6px : 0px;
         drop-shadow-offset-y: 0px;
-        animate border-color { duration: 120ms; easing: ease-out; }
+        animate border-color { duration: Motion.fast; easing: ease-out; }
         HorizontalLayout {
             padding-left: 11px;
             padding-right: 11px;
@@ -311,7 +326,7 @@ slint::slint! {
         border-width: 1px;
         border-color: input.has-focus ? #8296ff88 : #292e3d;
         border-radius: 10px;
-        animate border-color { duration: 120ms; easing: ease-out; }
+        animate border-color { duration: Motion.fast; easing: ease-out; }
         HorizontalLayout {
             padding-left: 10px;
             padding-right: 9px;
@@ -386,7 +401,7 @@ slint::slint! {
         border-width: 1px;
         border-color: input.has-focus ? #8296ff88 : (root.invalid ? rgba(244, 63, 94, 0.533) : #292e3d);
         border-radius: 8px;
-        animate border-color { duration: 120ms; easing: ease-out; }
+        animate border-color { duration: Motion.fast; easing: ease-out; }
         input := TextInput {
             x: 9px;
             width: parent.width - 18px;
@@ -411,12 +426,17 @@ slint::slint! {
         width: 28px;
         height: 28px;
         opacity: root.enabled ? 1 : 0.35;
+        transform-scale: area.pressed && root.enabled ? 0.94 : 1;
         background: area.has-hover && root.enabled
             ? (root.danger ? rgba(244, 63, 94, 0.102) : #ffffff10)
             : #ffffff05;
         border-width: 1px;
         border-color: area.has-hover && root.enabled && root.danger ? rgba(244, 63, 94, 0.333) : #292e3d;
         border-radius: 8px;
+        animate background, border-color, opacity, transform-scale {
+            duration: Motion.fast;
+            easing: ease-out;
+        }
         Text {
             width: 100%;
             height: 100%;
@@ -520,7 +540,7 @@ slint::slint! {
             border-width: 1px;
             border-color: root.selected ? #8799dc : #454d61;
             border-radius: 5px;
-            animate background, border-color { duration: 110ms; easing: ease-out; }
+            animate background, border-color { duration: Motion.fast; easing: ease-out; }
             Text {
                 x: 2px;
                 width: parent.width - 4px;
@@ -541,7 +561,10 @@ slint::slint! {
         in property<[string]> keys;
         in property<bool> selected;
         in property<bool> favorite;
+        in property<bool> shown;
+        in property<duration> enter-delay: 0ms;
 
+        opacity: root.shown ? 1 : 0;
         background: root.selected
             ? @linear-gradient(90deg, #7188fa22 0%, #7188fa0b 100%)
             : (root.favorite ? #f5cb7908 : #ffffff05);
@@ -549,7 +572,12 @@ slint::slint! {
         border-color: root.selected ? #94a6ff45 : transparent;
         border-radius: 10px;
         animate background, border-color {
-            duration: 100ms;
+            duration: Motion.fast;
+            easing: ease-out;
+        }
+        animate opacity {
+            duration: Motion.enter;
+            delay: root.enter-delay;
             easing: ease-out;
         }
 
@@ -615,14 +643,22 @@ slint::slint! {
         in property<string> query;
         in property<bool> searching;
         in property<bool> has-entries;
+        property<float> search-reveal: root.searching ? 1 : 0;
+        animate search-reveal {
+            duration: root.searching ? Motion.enter : Motion.exit;
+            easing: root.searching ? ease-out : ease-in;
+        }
 
         Rectangle {
             width: 100%;
             height: 100%;
             background: transparent;
-            opacity: 1;
+            opacity: root.overlay-open ? 1 : 0;
             y: root.overlay-open ? 0px : 4px;
-            animate y { duration: 160ms; easing: ease-out; }
+            animate opacity, y {
+                duration: root.overlay-open ? Motion.enter : Motion.exit;
+                easing: root.overlay-open ? ease-out : ease-in;
+            }
             VerticalLayout {
             x: 0px;
             y: 0px;
@@ -638,12 +674,19 @@ slint::slint! {
                 pill: "LIVE";
                 pill-accent: true;
             }
-            SearchField {
-                visible: root.searching;
-                query: root.query;
-                placeholder: "Search shortcuts…";
-                focused: root.searching;
-                hint: "ESC";
+            Rectangle {
+                width: 100%;
+                height: 39px * root.search-reveal;
+                clip: true;
+                SearchField {
+                    width: 100%;
+                    height: 39px;
+                    opacity: root.search-reveal;
+                    query: root.query;
+                    placeholder: "Search shortcuts…";
+                    focused: root.searching;
+                    hint: "ESC";
+                }
             }
             if root.favorite-count > 0: VerticalLayout {
                 spacing: 7px;
@@ -658,6 +701,8 @@ slint::slint! {
                         keys: favorite-key-combinations[idx];
                         selected: idx == root.current;
                         favorite: true;
+                        shown: root.overlay-open;
+                        enter-delay: min(idx, 4) * Motion.stagger;
                     }
                 }
             }
@@ -671,11 +716,11 @@ slint::slint! {
                     (root.favorite-count > 0 ? 4 : 5) * 102px,
                     root.height - 142px
                         - (root.favorite-count > 0 ? 120px : 0px)
-                        - (root.searching ? 49px : 0px)
+                        - 49px * root.search-reveal
                 ));
                 content-height: ((root.entries.length + 2) / 3) * 102px;
                 content-y: min(0px, 90px - root.scroll-row * 102px);
-                animate content-y { duration: 160ms; easing: ease-out; }
+                animate content-y { duration: Motion.enter; easing: ease-out; }
                 VerticalLayout {
                     height: ((root.entries.length + 2) / 3) * 102px;
                     spacing: 8px;
@@ -690,6 +735,8 @@ slint::slint! {
                             keys: root.key-combinations[row * 3 + column];
                             selected: root.favorite-count + row * 3 + column == root.current;
                             favorite: root.remaining-favorites[row * 3 + column];
+                            shown: root.overlay-open;
+                            enter-delay: min(row * 3 + column, 5) * Motion.stagger;
                         }
                     }
                 }
@@ -742,6 +789,37 @@ slint::slint! {
         in property<bool> delete-confirmation;
         in property<string> delete-title;
         callback action(int, int, string, string, string);
+
+        property<float> search-reveal: root.snippet-mode || root.search-open ? 1 : 0;
+        property<float> preview-progress: root.preview-content == "" ? 0 : 1;
+        property<float> snippet-editor-progress: root.snippet-editor-open ? 1 : 0;
+        property<float> delete-progress: root.delete-confirmation ? 1 : 0;
+        property<float> empty-progress: pinned-entries.length + entries.length == 0 ? 1 : 0;
+        property<float> snippet-error-progress: root.snippet-editor-error == "" ? 0 : 1;
+        animate search-reveal {
+            duration: root.snippet-mode || root.search-open ? Motion.enter : Motion.exit;
+            easing: root.snippet-mode || root.search-open ? ease-out : ease-in;
+        }
+        animate preview-progress {
+            duration: root.preview-content == "" ? Motion.exit : Motion.enter;
+            easing: root.preview-content == "" ? ease-in : ease-out;
+        }
+        animate snippet-editor-progress {
+            duration: root.snippet-editor-open ? Motion.structural : Motion.structural-exit;
+            easing: root.snippet-editor-open ? ease-out : ease-in;
+        }
+        animate delete-progress {
+            duration: root.delete-confirmation ? Motion.structural : Motion.structural-exit;
+            easing: root.delete-confirmation ? ease-out : ease-in;
+        }
+        animate empty-progress {
+            duration: pinned-entries.length + entries.length == 0 ? Motion.enter : Motion.exit;
+            easing: ease-out;
+        }
+        animate snippet-error-progress {
+            duration: Motion.enter;
+            easing: ease-out;
+        }
 
         changed snippet-editor-open => {
             if (snippet-editor-open) {
@@ -872,9 +950,8 @@ slint::slint! {
 
                 Rectangle {
                     width: 100%;
-                    height: root.snippet-mode || root.search-open ? 39px : 0px;
+                    height: 39px * root.search-reveal;
                     clip: true;
-                    animate height { duration: 140ms; easing: ease-out; }
                     HorizontalLayout {
                         width: 100%;
                         height: 39px;
@@ -884,7 +961,7 @@ slint::slint! {
                             height: 39px;
                             opacity: root.search-open ? 1 : 0;
                             clip: true;
-                            animate opacity { duration: 140ms; easing: ease-out; }
+                            animate opacity { duration: Motion.enter; easing: ease-out; }
                             SearchField {
                                 width: parent.width;
                                 height: 39px;
@@ -905,7 +982,7 @@ slint::slint! {
                 }
 
                 if !root.snippet-mode && pinned-entries.length > 0: VerticalLayout {
-                    width: root.preview-content == "" ? root.width - 40px : root.width - 304px;
+                    width: root.width - 40px - 264px * root.preview-progress;
                     alignment: start;
                     spacing: 5px;
                     SectionLabel { label: "FISSATI"; }
@@ -914,7 +991,7 @@ slint::slint! {
                         height: min(pinned-entries.length * 53px, 120px);
                         content-height: pinned-entries.length * 53px;
                         content-y: min(0px, self.height - (root.pinned-current + 1) * 53px);
-                        animate content-y { duration: 140ms; easing: ease-out; }
+                        animate content-y { duration: Motion.enter; easing: ease-out; }
                         VerticalLayout {
                             width: 100%;
                             height: pinned-entries.length * 53px;
@@ -929,7 +1006,7 @@ slint::slint! {
                                 border-width: 1px;
                                 border-color: idx == root.pinned-current ? #94a6ff45 : #ffffff00;
                                 border-radius: 10px;
-                                animate background, border-color { duration: 110ms; easing: ease-out; }
+                                animate background, border-color { duration: Motion.fast; easing: ease-out; }
                                 HorizontalLayout {
                                     width: 100%;
                                     padding-left: 10px;
@@ -968,7 +1045,7 @@ slint::slint! {
                 }
 
                 if entries.length > 0: VerticalLayout {
-                    width: root.preview-content == "" ? root.width - 40px : root.width - 304px;
+                    width: root.width - 40px - 264px * root.preview-progress;
                     alignment: start;
                     vertical-stretch: 1;
                     spacing: 5px;
@@ -981,7 +1058,7 @@ slint::slint! {
                         height: max(
                             80px,
                             root.height - 189px
-                                - ((root.snippet-mode || root.search-open) ? 39px : 0px)
+                                - 39px * root.search-reveal
                                 - (!root.snippet-mode && root.pinned-entries.length > 0
                                     ? 29px + min(root.pinned-entries.length * 53px, 120px)
                                     : 0px)
@@ -992,7 +1069,7 @@ slint::slint! {
                             0px,
                             self.height - (root.entry-current + 1) * (root.snippet-mode ? 77px : 53px)
                         );
-                        animate content-y { duration: 140ms; easing: ease-out; }
+                        animate content-y { duration: Motion.enter; easing: ease-out; }
                         VerticalLayout {
                             width: 100%;
                             height: entries.length * (root.snippet-mode ? 77px : 53px);
@@ -1008,7 +1085,7 @@ slint::slint! {
                                 border-color: root.pinned-entries.length + idx == root.current ? #94a6ff45 : #ffffff00;
                                 border-radius: 10px;
                                 opacity: root.pinned-entries.length + idx == root.current ? 1 : 0.92;
-                                animate background, border-color, opacity { duration: 140ms; easing: ease-out; }
+                                animate background, border-color, opacity { duration: Motion.fast; easing: ease-out; }
                                 HorizontalLayout {
                                     x: 0px;
                                     y: 0px;
@@ -1089,8 +1166,10 @@ slint::slint! {
                     }
                 }
 
-                if pinned-entries.length + entries.length == 0: EmptyState {
-                    width: root.preview-content == "" ? root.width - 40px : root.width - 304px;
+                EmptyState {
+                    visible: pinned-entries.length + entries.length == 0;
+                    opacity: root.empty-progress;
+                    width: root.width - 40px - 264px * root.preview-progress;
                     title: root.snippet-mode
                         ? (root.query == "" ? "Non hai ancora snippet" : "Nessuno snippet trovato")
                         : (root.query == "" ? "La cronologia è vuota" : "Nessun elemento trovato");
@@ -1110,11 +1189,11 @@ slint::slint! {
             height: 100%;
             clip: true;
             Rectangle {
-                x: root.preview-content == "" ? root.width : root.width - 264px;
-                y: (root.snippet-mode || root.search-open) ? 176px : 137px;
+                x: root.width - 264px * root.preview-progress;
+                y: 137px + 39px * root.search-reveal;
                 width: 250px;
-                height: root.height - 56px - ((root.snippet-mode || root.search-open) ? 176px : 137px);
-                opacity: root.preview-content == "" ? 0 : 1;
+                height: root.height - 56px - 137px - 39px * root.search-reveal;
+                opacity: root.preview-progress;
                 background: #1b2030f5;
                 border-width: 1px;
                 border-color: #8799dc55;
@@ -1122,7 +1201,6 @@ slint::slint! {
                 drop-shadow-color: #00000080;
                 drop-shadow-blur: 24px;
                 drop-shadow-offset-y: 10px;
-                animate x, opacity { duration: 180ms; easing: ease-out; }
                 Text {
                     x: 14px;
                     y: 14px;
@@ -1165,9 +1243,8 @@ slint::slint! {
         }
 
         snippet-editor-overlay := Rectangle {
-            visible: root.snippet-editor-open;
-            opacity: root.snippet-editor-open ? 1 : 0;
-            animate opacity { duration: 160ms; easing: ease-out; }
+            visible: root.snippet-editor-open || root.snippet-editor-progress > 0;
+            opacity: root.snippet-editor-progress;
             x: 0px;
             y: 0px;
             width: 100%;
@@ -1176,9 +1253,10 @@ slint::slint! {
 
             Rectangle {
                 x: (root.width - self.width) / 2;
-                y: (root.height - self.height) / 2;
+                y: (root.height - self.height) / 2 + (1 - root.snippet-editor-progress) * 8px;
                 width: min(520px, root.width - 28px);
                 height: min(480px, root.height - 56px);
+                transform-scale: 0.98 + 0.02 * root.snippet-editor-progress;
                 background: #141720;
                 border-width: 1px;
                 border-color: #ffffff20;
@@ -1218,6 +1296,7 @@ slint::slint! {
                             font-size: 12px;
                         }
                         if root.snippet-editor-error != "": Text {
+                            opacity: root.snippet-error-progress;
                             text: root.snippet-editor-error;
                             color: #fda4af;
                             font-size: 11px;
@@ -1304,7 +1383,9 @@ slint::slint! {
             }
         }
 
-        if root.delete-confirmation: Rectangle {
+        Rectangle {
+            visible: root.delete-confirmation || root.delete-progress > 0;
+            opacity: root.delete-progress;
             x: 0px;
             y: 0px;
             width: 100%;
@@ -1312,9 +1393,10 @@ slint::slint! {
             background: #05070bcc;
             Rectangle {
                 x: (root.width - self.width) / 2;
-                y: (root.height - self.height) / 2;
+                y: (root.height - self.height) / 2 + (1 - root.delete-progress) * 8px;
                 width: min(520px, root.width - 28px);
                 height: 196px;
+                transform-scale: 0.98 + 0.02 * root.delete-progress;
                 background: #141720;
                 border-width: 1px;
                 border-color: #ffffff20;
@@ -1371,7 +1453,7 @@ slint::slint! {
         border-width: 1px;
         border-color: root.item.selected ? #94a6ff45 : #ffffff00;
         border-radius: 9px;
-        animate background, border-color { duration: 120ms; easing: ease-out; }
+        animate background, border-color { duration: Motion.fast; easing: ease-out; }
         HorizontalLayout {
             x: 8px;
             y: 7px;
@@ -1459,7 +1541,7 @@ slint::slint! {
         border-width: 1px;
         border-color: root.item.selected ? #94a6ff45 : #ffffff00;
         border-radius: 10px;
-        animate background, border-color { duration: 120ms; easing: ease-out; }
+        animate background, border-color { duration: Motion.fast; easing: ease-out; }
         area := TouchArea {
             clicked => { root.clicked(); }
         }
@@ -1512,15 +1594,18 @@ slint::slint! {
                     height: 28px;
                     background: fav-area.has-hover || root.item.starred ? #f5cb7912 : transparent;
                     border-radius: 7px;
+                    animate background { duration: Motion.fast; easing: ease-out; }
                     Text {
                         width: 100%;
                         height: 100%;
                         text: root.item.starred ? "★" : "☆";
                         color: root.item.starred || fav-area.has-hover ? #f5cb79 : #7d8499;
+                        transform-scale: root.item.starred ? 1.08 : 1;
                         font-family: "Segoe UI Symbol";
                         font-size: 14px;
                         horizontal-alignment: center;
                         vertical-alignment: center;
+                        animate color, transform-scale { duration: Motion.fast; easing: ease-out; }
                     }
                     fav-area := TouchArea {
                         clicked => { root.favorite-clicked(); }
@@ -1599,6 +1684,52 @@ slint::slint! {
         in property<string> delete-shortcut-name;
 
         callback action(int, int, string, string);
+
+        property<float> editor-progress: root.has-editor ? 1 : 0;
+        property<float> status-visible: root.status == "" ? 0 : 1;
+        property<float> profile-dialog-progress: root.profile-dialog-open ? 1 : 0;
+        property<float> delete-profile-progress: root.delete-profile-open ? 1 : 0;
+        property<float> delete-shortcut-progress: root.delete-shortcut-open ? 1 : 0;
+        property<float> description-error-progress: root.description-error == "" ? 0 : 1;
+        property<float> keys-error-progress: root.keys-error == "" ? 0 : 1;
+        property<float> profile-name-error-progress: root.profile-name-error == "" ? 0 : 1;
+        property<float> profile-app-error-progress: root.profile-app-error == "" ? 0 : 1;
+        animate editor-progress {
+            duration: root.has-editor ? Motion.structural : Motion.structural-exit;
+            easing: root.has-editor ? ease-out : ease-in;
+        }
+        animate status-visible {
+            duration: root.status == "" ? Motion.exit : Motion.enter;
+            easing: root.status == "" ? ease-in : ease-out;
+        }
+        animate profile-dialog-progress {
+            duration: root.profile-dialog-open ? Motion.structural : Motion.structural-exit;
+            easing: root.profile-dialog-open ? ease-out : ease-in;
+        }
+        animate delete-profile-progress {
+            duration: root.delete-profile-open ? Motion.structural : Motion.structural-exit;
+            easing: root.delete-profile-open ? ease-out : ease-in;
+        }
+        animate delete-shortcut-progress {
+            duration: root.delete-shortcut-open ? Motion.structural : Motion.structural-exit;
+            easing: root.delete-shortcut-open ? ease-out : ease-in;
+        }
+        animate description-error-progress {
+            duration: Motion.enter;
+            easing: ease-out;
+        }
+        animate keys-error-progress {
+            duration: Motion.enter;
+            easing: ease-out;
+        }
+        animate profile-name-error-progress {
+            duration: Motion.enter;
+            easing: ease-out;
+        }
+        animate profile-app-error-progress {
+            duration: Motion.enter;
+            easing: ease-out;
+        }
 
         changed profile-dialog-open => {
             if (root.profile-dialog-open) {
@@ -1787,7 +1918,7 @@ slint::slint! {
                 }
             }
             body := Rectangle {
-                height: root.height - 132px + (root.status == "" ? 28px : 0px);
+                height: root.height - 132px + (1 - root.status-visible) * 28px;
                 width: 100%;
                 background: transparent;
                 clip: true;
@@ -1832,7 +1963,7 @@ slint::slint! {
                     }
                     ScrollView {
                         width: 100%;
-                        height: max(40px, root.height - 282px + (root.status == "" ? 28px : 0px));
+                        height: max(40px, root.height - 282px + (1 - root.status-visible) * 28px);
                         content-width: self.visible-width;
                         content-height: max(self.visible-height, root.profiles.length * 48px);
                         VerticalLayout {
@@ -1857,9 +1988,8 @@ slint::slint! {
                 Rectangle {
                     x: 212px;
                     y: 1px;
-                    width: body.width - 212px - (root.has-editor ? 318px : 0px);
+                    width: body.width - 212px - 318px * root.editor-progress;
                     height: body.height - 1px;
-                    animate width { duration: 180ms; easing: ease-out; }
                     VerticalLayout {
                         visible: root.has-profile;
                         x: 14px;
@@ -1956,11 +2086,11 @@ slint::slint! {
                         }
                         if root.has-shortcuts: ScrollView {
                             width: 100%;
-                            height: max(80px, root.height - 254px + (root.status == "" ? 28px : 0px));
+                            height: max(80px, root.height - 254px + (1 - root.status-visible) * 28px);
                             content-width: self.visible-width;
                             content-height: root.shortcuts.length * 51px;
                             content-y: min(0px, self.height - (root.current-shortcut + 1) * 51px);
-                            animate content-y { duration: 140ms; easing: ease-out; }
+                            animate content-y { duration: Motion.enter; easing: ease-out; }
                             VerticalLayout {
                                 width: 100%;
                                 height: root.shortcuts.length * 51px;
@@ -1974,7 +2104,7 @@ slint::slint! {
                             }
                         }
                         if !root.has-shortcuts: EmptyState {
-                            height: max(80px, root.height - 254px + (root.status == "" ? 28px : 0px));
+                            height: max(80px, root.height - 254px + (1 - root.status-visible) * 28px);
                             title: root.empty-title;
                             hint: root.empty-hint;
                         }
@@ -1985,12 +2115,12 @@ slint::slint! {
                     }
                 }
                 Rectangle {
-                    visible: root.has-editor;
-                    x: body.width - 307px;
+                    visible: root.has-editor || root.editor-progress > 0;
+                    x: body.width - 307px + (1 - root.editor-progress) * 14px;
                     y: 11px;
                     width: 296px;
                     height: body.height - 22px;
-                    opacity: root.has-editor ? 1 : 0;
+                    opacity: root.editor-progress;
                     background: #1b2030;
                     border-width: 1px;
                     border-color: #8799dc55;
@@ -1998,7 +2128,6 @@ slint::slint! {
                     drop-shadow-color: #00000080;
                     drop-shadow-blur: 24px;
                     drop-shadow-offset-y: 10px;
-                    animate opacity { duration: 180ms; easing: ease-out; }
                     editor-content := VerticalLayout {
                         x: 14px;
                         y: 14px;
@@ -2026,6 +2155,7 @@ slint::slint! {
                                     border-width: 1px;
                                     border-color: root.editor-starred ? #f5cb7944 : #292e3d;
                                     border-radius: 6px;
+                                    animate background, border-color { duration: Motion.fast; easing: ease-out; }
                                     Text {
                                         width: 100%;
                                         height: 100%;
@@ -2034,6 +2164,7 @@ slint::slint! {
                                         font-size: 10px;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
+                                        animate color { duration: Motion.fast; easing: ease-out; }
                                     }
                                     TouchArea {
                                         clicked => { root.action(19, 0, "", ""); }
@@ -2105,6 +2236,7 @@ slint::slint! {
                                     edited(value) => { root.action(14, 0, value, ""); }
                                 }
                                 if root.description-error != "": Text {
+                                    opacity: root.description-error-progress;
                                     text: root.description-error;
                                     color: #fda4af;
                                     font-size: 10px;
@@ -2130,6 +2262,7 @@ slint::slint! {
                                         ? #8296ffaa
                                         : (root.keys-error != "" ? rgba(244, 63, 94, 0.533) : #292e3d);
                                     border-radius: 9px;
+                                    animate border-color { duration: Motion.fast; easing: ease-out; }
                                     if !root.capture-active: HorizontalLayout {
                                         x: 9px;
                                         y: 9px;
@@ -2167,6 +2300,7 @@ slint::slint! {
                                     }
                                 }
                                 if root.keys-error != "": Text {
+                                    opacity: root.keys-error-progress;
                                     text: root.keys-error;
                                     color: #fda4af;
                                     font-size: 10px;
@@ -2255,9 +2389,10 @@ slint::slint! {
                         }
                     }
                 }
-            if root.status != "": Rectangle {
+            Rectangle {
                 width: 100%;
-                height: 28px;
+                height: 28px * root.status-visible;
+                clip: true;
                 background: #ffffff02;
                 Rectangle {
                     y: 0px;
@@ -2269,7 +2404,7 @@ slint::slint! {
                     x: 18px;
                     y: 0px;
                     width: parent.width - 36px;
-                    height: 100%;
+                    height: 28px;
                     text: root.status;
                     color: root.status-tone == 1
                         ? #f5cb79
@@ -2277,6 +2412,7 @@ slint::slint! {
                     font-size: 10px;
                     vertical-alignment: center;
                     overflow: elide;
+                    animate color { duration: Motion.fast; easing: ease-out; }
                 }
             }
         }
@@ -2290,7 +2426,8 @@ slint::slint! {
         }
 
         Rectangle {
-            visible: root.profile-dialog-open;
+            visible: root.profile-dialog-open || root.profile-dialog-progress > 0;
+            opacity: root.profile-dialog-progress;
             x: 0px;
             y: 0px;
             width: 100%;
@@ -2298,11 +2435,12 @@ slint::slint! {
             background: #05070bcc;
             Rectangle {
                 x: (root.width - self.width) / 2;
-                y: (root.height - self.height) / 2;
+                y: (root.height - self.height) / 2 + (1 - root.profile-dialog-progress) * 8px;
                 width: min(440px, root.width - 28px);
                 height: min(root.height - 40px, 316px
                     + (root.profile-name-error != "" ? 24px : 0px)
                     + (root.profile-app-error != "" ? 24px : 0px));
+                transform-scale: 0.98 + 0.02 * root.profile-dialog-progress;
                 background: #141720;
                 border-width: 1px;
                 border-color: #ffffff20;
@@ -2349,6 +2487,7 @@ slint::slint! {
                             edited(value) => { root.action(13, 0, value, ""); }
                         }
                         if root.profile-name-error != "": Text {
+                            opacity: root.profile-name-error-progress;
                             text: root.profile-name-error;
                             color: #fda4af;
                             font-size: 10px;
@@ -2367,6 +2506,7 @@ slint::slint! {
                             font-size: 10px;
                         }
                         if root.profile-app-error != "": Text {
+                            opacity: root.profile-app-error-progress;
                             text: root.profile-app-error;
                             color: #fda4af;
                             font-size: 10px;
@@ -2402,7 +2542,8 @@ slint::slint! {
         }
 
         Rectangle {
-            visible: root.delete-profile-open;
+            visible: root.delete-profile-open || root.delete-profile-progress > 0;
+            opacity: root.delete-profile-progress;
             x: 0px;
             y: 0px;
             width: 100%;
@@ -2410,9 +2551,10 @@ slint::slint! {
             background: #05070bcc;
             Rectangle {
                 x: (root.width - self.width) / 2;
-                y: (root.height - self.height) / 2;
+                y: (root.height - self.height) / 2 + (1 - root.delete-profile-progress) * 8px;
                 width: min(440px, root.width - 28px);
                 height: 196px;
+                transform-scale: 0.98 + 0.02 * root.delete-profile-progress;
                 background: #141720;
                 border-width: 1px;
                 border-color: #ffffff20;
@@ -2476,7 +2618,8 @@ slint::slint! {
         }
 
         Rectangle {
-            visible: root.delete-shortcut-open;
+            visible: root.delete-shortcut-open || root.delete-shortcut-progress > 0;
+            opacity: root.delete-shortcut-progress;
             x: 0px;
             y: 0px;
             width: 100%;
@@ -2484,9 +2627,10 @@ slint::slint! {
             background: #05070bcc;
             Rectangle {
                 x: (root.width - self.width) / 2;
-                y: (root.height - self.height) / 2;
+                y: (root.height - self.height) / 2 + (1 - root.delete-shortcut-progress) * 8px;
                 width: min(440px, root.width - 28px);
                 height: 176px;
+                transform-scale: 0.98 + 0.02 * root.delete-shortcut-progress;
                 background: #141720;
                 border-width: 1px;
                 border-color: #ffffff20;
@@ -2650,6 +2794,14 @@ pub(crate) struct HistoryRow {
 
 pub(crate) struct Overlay(ShortcutOverlay);
 
+macro_rules! apply_motion_preferences {
+    ($component:expr) => {
+        $component
+            .global::<Motion>()
+            .set_enabled(crate::platform::windows::animations_enabled())
+    };
+}
+
 pub(crate) fn show_splash() -> Result<(), slint::PlatformError> {
     let component = SplashScreen::new()?;
     component.window().show()?;
@@ -2680,6 +2832,7 @@ fn hwnd_for_splash(component: &SplashScreen) -> Option<isize> {
 impl Overlay {
     pub(crate) fn new() -> Result<Self, slint::PlatformError> {
         let component = ShortcutOverlay::new()?;
+        apply_motion_preferences!(component);
         let profile = crate::shortcuts::profile(crate::shortcuts::ProfileId::Generic);
         set_entries_on(
             &component,
@@ -2705,6 +2858,7 @@ pub(crate) fn init_history(
     + 'static,
 ) -> Result<(), slint::PlatformError> {
     let component = ClipboardHistory::new()?;
+    apply_motion_preferences!(component);
     component.on_action(on_action);
     HISTORY.with(|history| *history.borrow_mut() = Some(component));
     Ok(())
@@ -2715,6 +2869,7 @@ pub(crate) fn init_catalog_editor(
     on_close: impl FnMut() -> slint::CloseRequestResponse + 'static,
 ) -> Result<(), slint::PlatformError> {
     let component = CatalogEditor::new()?;
+    apply_motion_preferences!(component);
     component.on_action(on_action);
     component.window().on_close_requested(on_close);
     CATALOG_EDITOR.with(|editor| *editor.borrow_mut() = Some(component));
@@ -2825,10 +2980,10 @@ pub(crate) fn show_catalog_editor() -> bool {
         return true;
     }
     CATALOG_EDITOR.with(|editor| {
-        editor
-            .borrow()
-            .as_ref()
-            .is_some_and(|component| component.window().show().is_ok())
+        editor.borrow().as_ref().is_some_and(|component| {
+            apply_motion_preferences!(component);
+            component.window().show().is_ok()
+        })
     })
 }
 
@@ -2876,10 +3031,10 @@ pub(crate) fn show_history() -> bool {
         return true;
     }
     HISTORY.with(|history| {
-        history
-            .borrow()
-            .as_ref()
-            .is_some_and(|component| component.window().show().is_ok())
+        history.borrow().as_ref().is_some_and(|component| {
+            apply_motion_preferences!(component);
+            component.window().show().is_ok()
+        })
     })
 }
 
@@ -3141,6 +3296,9 @@ fn selected_grid_row(index: usize, favorite_count: usize) -> usize {
 pub(crate) fn set_overlay_open(open: bool) {
     OVERLAY.with(|overlay| {
         if let Some(component) = overlay.borrow().as_ref().and_then(slint::Weak::upgrade) {
+            if open {
+                apply_motion_preferences!(component);
+            }
             component.set_overlay_open(open);
         }
     });

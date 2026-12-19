@@ -10,6 +10,7 @@ use crate::{
 use std::{
     cell::RefCell,
     collections::HashSet,
+    ffi::c_void,
     path::PathBuf,
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
@@ -51,9 +52,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, EnableMenuItem, GWL_EXSTYLE,
     GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HC_ACTION,
     HHOOK, HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT,
-    LoadIconW, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_STRING, OBJID_WINDOW, SW_HIDE,
-    SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
+    LoadIconW, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_STRING, OBJID_WINDOW,
+    SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW,
     TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE,
     WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP,
     WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_APPWINDOW,
@@ -247,6 +249,19 @@ thread_local! {
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
     static BOOT_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn animations_enabled() -> bool {
+    let mut enabled = windows::core::BOOL(1);
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut enabled as *mut _ as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    ok.is_err() || enabled.as_bool()
 }
 
 const TRAY_CALLBACK: u32 = WM_APP + 1;

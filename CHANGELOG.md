@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add consistent low-motion interface transitions based on Motion's tween and
+  stagger model: overlay entry and search reveal, synchronized clipboard search
+  and preview resizing, slide-in snippet and catalog editors, animated dialogs,
+  stacked status bar, error fades, favorite pop feedback and button press
+  states; honor the Windows “Show animations” setting by disabling transitions.
 - Redesign the catalog editor to match the prototype and other manager windows:
   searchable profile rail, searchable shortcut list with favorites and usage
   counts, slide-in shortcut editor with live key recording, default-key draft

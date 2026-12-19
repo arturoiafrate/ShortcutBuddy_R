@@ -84,6 +84,10 @@ ShortcutBuddy shows the original Java splash image while it starts. The
 original logo is used for the Windows executable, tray and application
 windows. Both assets are bundled under `resources/assets`.
 
+Interface transitions use short, low-motion fades and slides that never delay
+keyboard actions. They are disabled when Windows “Show animations” is turned
+off, so views change immediately.
+
 ## Build on Windows
 
 Install [stable Rust](https://rustup.rs/) with the MSVC toolchain and the Visual Studio C++ Build Tools, including a Windows SDK. From the repository root, run:
