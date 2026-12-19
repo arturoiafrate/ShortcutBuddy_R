@@ -6,6 +6,7 @@ use crate::{
 use crate::{
     clipboard,
     crypto::{Cipher, KEY_BYTES},
+    history_cache::HistoryCache,
     quick_actions, snippets,
     storage::{CatalogProfile, CatalogShortcut, History, Snippet, encrypted_schema_version},
 };
@@ -94,13 +95,15 @@ struct Runtime {
     history_key_up_to_swallow: Option<u32>,
     history_search_open: bool,
     history_search_focused: bool,
-    history_entries: Vec<crate::storage::Entry>,
+    cache: HistoryCache,
+    cache_loaded: bool,
     history_query: String,
     history_selected: usize,
+    history_matches: Vec<usize>,
     snippet_mode: bool,
-    snippet_entries: Vec<Snippet>,
     snippet_query: String,
     snippet_selected: usize,
+    snippet_matches: Vec<usize>,
     snippet_editor_visible: bool,
     snippet_editor_mode: SnippetEditorMode,
     delete_confirmation: bool,
@@ -342,13 +345,15 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             history_key_up_to_swallow: None,
             history_search_open: false,
             history_search_focused: false,
-            history_entries: Vec::new(),
+            cache: HistoryCache::default(),
+            cache_loaded: false,
             history_query: String::new(),
             history_selected: 0,
+            history_matches: Vec::new(),
             snippet_mode: false,
-            snippet_entries: Vec::new(),
             snippet_query: String::new(),
             snippet_selected: 0,
+            snippet_matches: Vec::new(),
             snippet_editor_visible: false,
             snippet_editor_mode: SnippetEditorMode::Closed,
             delete_confirmation: false,
@@ -870,11 +875,20 @@ fn capture_clipboard_text(text: String) {
     }
     let history_open = history_is_open();
     let (saved, history_visible) = with_runtime(|runtime| {
-        if runtime.capture_enabled && !runtime.capture_paused {
-            let saved = runtime.history.save_text(&text);
-            return (saved, runtime.history_visible);
+        if !runtime.capture_enabled || runtime.capture_paused {
+            return (Ok(false), false);
         }
-        (Ok(false), false)
+        let saved = match runtime.history.capture_text(&text) {
+            Ok(Some(capture)) => {
+                if runtime.cache_loaded {
+                    runtime.cache.apply_capture(capture);
+                }
+                Ok(true)
+            }
+            Ok(None) => Ok(false),
+            Err(_) => Err(()),
+        };
+        (saved, runtime.history_visible)
     });
     match saved {
         Ok(true) if history_open || history_visible => update_history_view(),
@@ -3137,28 +3151,19 @@ fn resume_capture() {
 fn open_history() {
     capture_history_destination(app_foreground());
     let loaded = with_runtime(|runtime| {
-        Ok::<_, rusqlite::Error>((runtime.history.entries()?, runtime.history.snippets()?))
-    });
-    let (entries, snippets) = match loaded {
-        Ok(items) => items,
-        Err(_) => {
-            eprintln!("[clipboard] could not load manager entries");
-            return;
+        if !runtime.cache_loaded {
+            let entries = runtime.history.entries()?;
+            let snippets = runtime.history.snippets()?;
+            runtime.cache = HistoryCache::new(entries, snippets);
+            runtime.cache_loaded = true;
+        } else if let Ok(now) = crate::storage::unix_time_seconds() {
+            runtime
+                .cache
+                .prune_expired(clipboard::expiration_cutoff(now));
         }
-    };
-    eprintln!(
-        "[snippets] manager loaded ids={:?}",
-        snippets
-            .iter()
-            .map(|snippet| snippet.id)
-            .collect::<Vec<_>>()
-    );
-    let (action, overlay_hwnd) = with_runtime(|runtime| {
-        runtime.history_entries = entries;
-        runtime.snippet_entries = snippets;
         runtime.history_query.clear();
         runtime.snippet_query.clear();
-        runtime.history_selected = initial_history_selection(&runtime.history_entries);
+        runtime.history_selected = runtime.cache.first_unpinned_entry();
         runtime.snippet_selected = 0;
         runtime.snippet_mode = false;
         runtime.history_search_open = false;
@@ -3172,8 +3177,16 @@ fn open_history() {
         reset_quick_state(runtime);
         runtime.history_visible = true;
         runtime.history_activating = true;
-        (runtime.session.cancel(), runtime.overlay_hwnd)
+        refresh_history_filters(runtime);
+        Ok::<_, rusqlite::Error>((runtime.session.cancel(), runtime.overlay_hwnd))
     });
+    let (action, overlay_hwnd) = match loaded {
+        Ok(state) => state,
+        Err(_) => {
+            eprintln!("[clipboard] could not load manager entries");
+            return;
+        }
+    };
     dispatch(action, overlay_hwnd);
     ui::set_snippet_editor(false, false, "", "", "", "");
     update_history_view();
@@ -3195,22 +3208,27 @@ fn open_history() {
     }
 }
 
+fn refresh_history_filters(runtime: &mut Runtime) {
+    runtime.history_matches = runtime.cache.filter_entries(&runtime.history_query);
+    runtime.snippet_matches = runtime.cache.filter_snippets(&runtime.snippet_query);
+}
+
+fn selected_snippet_in(runtime: &Runtime) -> Option<&Snippet> {
+    runtime
+        .snippet_matches
+        .get(runtime.snippet_selected)
+        .and_then(|&index| runtime.cache.snippet(index))
+}
+
+fn selected_entry_in(runtime: &Runtime) -> Option<&crate::storage::Entry> {
+    runtime
+        .history_matches
+        .get(runtime.history_selected)
+        .and_then(|&index| runtime.cache.entry(index))
+}
+
 fn selected_snippet() -> Option<Snippet> {
-    with_runtime(|runtime| {
-        runtime
-            .snippet_entries
-            .iter()
-            .filter(|snippet| {
-                snippets::matches_query(
-                    &snippet.title,
-                    &snippet.content,
-                    &snippet.tags,
-                    &runtime.snippet_query,
-                )
-            })
-            .nth(runtime.snippet_selected)
-            .cloned()
-    })
+    with_runtime(|runtime| selected_snippet_in(runtime).cloned())
 }
 
 enum QuickSelection {
@@ -3260,12 +3278,7 @@ fn current_quick_selection() -> QuickSelection {
         }
     } else {
         with_runtime(|runtime| {
-            let Some(entry) = runtime
-                .history_entries
-                .iter()
-                .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
-                .nth(runtime.history_selected)
-            else {
+            let Some(entry) = selected_entry_in(runtime) else {
                 return QuickSelection::None;
             };
             match quick_actions::primary_for(entry.kind) {
@@ -3645,50 +3658,28 @@ fn save_snippet(title: &str, content: &str, tags: &str) {
     };
     let saved = with_runtime(|runtime| match save_target {
         SnippetSaveTarget::Create => runtime.history.create_snippet(&draft).map(Some),
-        SnippetSaveTarget::Update(id) => runtime
-            .history
-            .update_snippet(id, &draft)
-            .map(|saved| saved.then_some(id)),
+        SnippetSaveTarget::Update(id) => runtime.history.update_snippet(id, &draft),
     });
     match saved {
-        Ok(Some(saved_id)) => {
-            let loaded = with_runtime(|runtime| runtime.history.snippets());
-            match loaded {
-                Ok(entries) => {
-                    eprintln!(
-                        "[snippets] saved id={saved_id}; ids={:?}",
-                        entries.iter().map(|snippet| snippet.id).collect::<Vec<_>>()
-                    );
-                    with_runtime(|runtime| {
-                        reset_quick_state(runtime);
-                        runtime.snippet_entries = entries;
-                        runtime.snippet_query.clear();
-                        runtime.snippet_selected = runtime
-                            .snippet_entries
-                            .iter()
-                            .position(|snippet| snippet.id == saved_id)
-                            .unwrap_or(0);
-                        runtime.snippet_mode = true;
-                        runtime.snippet_editor_visible = false;
-                        runtime.snippet_editor_mode = SnippetEditorMode::Closed;
-                        runtime.history_tab = HotkeyState::default();
-                        runtime.history_key_up_to_swallow = None;
-                    });
-                    ui::set_snippet_editor(false, false, "", "", "", "");
-                    update_history_view();
-                }
-                Err(_) => {
-                    eprintln!("[snippets] could not refresh snippet list");
-                    ui::set_snippet_editor(
-                        true,
-                        editor_mode == SnippetEditorMode::New,
-                        title,
-                        content,
-                        tags,
-                        "Impossibile aggiornare la lista.",
-                    );
-                }
-            }
+        Ok(Some(snippet)) => {
+            let saved_id = snippet.id;
+            with_runtime(|runtime| {
+                runtime.cache.upsert_snippet(snippet);
+                runtime.snippet_query.clear();
+                refresh_history_filters(runtime);
+                reset_quick_state(runtime);
+                runtime.snippet_selected =
+                    runtime
+                        .cache
+                        .position_of_snippet(&runtime.snippet_matches, saved_id, 0);
+                runtime.snippet_mode = true;
+                runtime.snippet_editor_visible = false;
+                runtime.snippet_editor_mode = SnippetEditorMode::Closed;
+                runtime.history_tab = HotkeyState::default();
+                runtime.history_key_up_to_swallow = None;
+            });
+            ui::set_snippet_editor(false, false, "", "", "", "");
+            update_history_view();
         }
         Ok(None) => {
             ui::set_snippet_editor(
@@ -3778,22 +3769,23 @@ fn confirm_snippet_delete() {
     let Some(id) = id else {
         return;
     };
-    let result = with_runtime(|runtime| runtime.history.delete_snippet(id));
-    match result {
-        Ok(_) => match with_runtime(|runtime| runtime.history.snippets()) {
-            Ok(entries) => with_runtime(|runtime| {
-                reset_quick_state(runtime);
-                runtime.snippet_entries = entries;
-                runtime.snippet_selected = runtime
-                    .snippet_selected
-                    .min(runtime.snippet_entries.len().saturating_sub(1));
-                runtime.delete_confirmation = false;
-                runtime.pending_snippet_delete = None;
-                runtime.delete_title.clear();
-            }),
-            Err(_) => eprintln!("[snippets] could not refresh snippet list"),
-        },
-        Err(_) => eprintln!("[snippets] could not delete snippet"),
+    let result = with_runtime(|runtime| {
+        let result = runtime.history.delete_snippet(id);
+        if result.is_ok() {
+            runtime.cache.remove_snippet(id);
+            refresh_history_filters(runtime);
+            reset_quick_state(runtime);
+            runtime.snippet_selected = runtime
+                .snippet_selected
+                .min(runtime.snippet_matches.len().saturating_sub(1));
+            runtime.delete_confirmation = false;
+            runtime.pending_snippet_delete = None;
+            runtime.delete_title.clear();
+        }
+        result
+    });
+    if result.is_err() {
+        eprintln!("[snippets] could not delete snippet");
     }
     update_history_view();
 }
@@ -3811,16 +3803,10 @@ fn close_history() {
         runtime.delete_confirmation = false;
         runtime.pending_snippet_delete = None;
         reset_quick_state(runtime);
-        runtime.history_entries.clear();
-        runtime.snippet_entries.clear();
     });
     update_history_view();
     ui::set_snippet_editor(false, false, "", "", "", "");
     ui::hide_history();
-}
-
-fn initial_history_selection(entries: &[crate::storage::Entry]) -> usize {
-    entries.iter().position(|entry| !entry.pinned).unwrap_or(0)
 }
 
 fn capture_history_destination(foreground: Option<WindowId>) {
@@ -3837,6 +3823,134 @@ fn capture_history_destination(foreground: Option<WindowId>) {
         if runtime.history_destination.is_none() {
             runtime.history_destination = runtime.session.destination().or(foreground);
         }
+    });
+}
+
+struct HistorySelectionParts {
+    selected: usize,
+    pinned_count: usize,
+    preview_title: String,
+    preview_content: String,
+    preview_kind: &'static str,
+    preview_monospace: bool,
+    quick_primary_label: String,
+    quick_actions: Vec<String>,
+}
+
+fn history_selection_parts(runtime: &mut Runtime) -> HistorySelectionParts {
+    let visible = runtime.history_visible;
+    let (selected, pinned_count, preview_title, preview_content, kind) = if runtime.snippet_mode {
+        let count = if visible {
+            runtime.snippet_matches.len()
+        } else {
+            0
+        };
+        runtime.snippet_selected = runtime.snippet_selected.min(count.saturating_sub(1));
+        let selected_index = runtime.snippet_selected;
+        let selected = visible
+            .then(|| {
+                runtime
+                    .snippet_matches
+                    .get(selected_index)
+                    .and_then(|&index| runtime.cache.snippet(index))
+                    .map(|snippet| (snippet.title.clone(), snippet.content.clone(), snippet.kind))
+            })
+            .flatten();
+        let (title, content, kind) = match selected {
+            Some((title, content, kind)) => (title, content, Some(kind)),
+            None => (String::new(), String::new(), None),
+        };
+        (selected_index, 0, title, content, kind)
+    } else {
+        let count = if visible {
+            runtime.history_matches.len()
+        } else {
+            0
+        };
+        runtime.history_selected = runtime.history_selected.min(count.saturating_sub(1));
+        let selected_index = runtime.history_selected;
+        let selected = visible
+            .then(|| {
+                runtime
+                    .history_matches
+                    .get(selected_index)
+                    .and_then(|&index| runtime.cache.entry(index))
+                    .map(|entry| (entry.text.clone(), entry.kind))
+            })
+            .flatten();
+        let pinned_count = if visible {
+            runtime
+                .history_matches
+                .iter()
+                .take_while(|&&index| runtime.cache.entry(index).is_some_and(|entry| entry.pinned))
+                .count()
+        } else {
+            0
+        };
+        let (content, kind) = match selected {
+            Some((content, kind)) => (content, Some(kind)),
+            None => (String::new(), None),
+        };
+        let title = if kind.is_some() {
+            "Anteprima".to_owned()
+        } else {
+            String::new()
+        };
+        (selected_index, pinned_count, title, content, kind)
+    };
+    let (preview_kind, preview_monospace) = preview_format(kind);
+    let quick_action = kind.and_then(quick_actions::primary_for);
+    let quick_primary_label = quick_action
+        .map(|action| action.label().to_owned())
+        .unwrap_or_default();
+    let quick_actions = quick_action
+        .map(|action| vec![action.label().to_owned()])
+        .unwrap_or_default();
+    HistorySelectionParts {
+        selected,
+        pinned_count,
+        preview_title,
+        preview_content,
+        preview_kind,
+        preview_monospace,
+        quick_primary_label,
+        quick_actions,
+    }
+}
+
+fn update_history_selection() {
+    let (
+        selection,
+        search_focused,
+        quick_status,
+        quick_status_error,
+        quick_menu_open,
+        quick_menu_selected,
+    ) = with_runtime(|runtime| {
+        let selection = history_selection_parts(runtime);
+        (
+            selection,
+            runtime.history_search_focused,
+            runtime.quick_status.clone(),
+            runtime.quick_status_error,
+            runtime.quick_menu_open,
+            runtime.quick_menu_selected,
+        )
+    });
+    ui::update_history_selection(ui::HistorySelectionView {
+        current: selection.selected,
+        pinned_count: selection.pinned_count,
+        preview_title: &selection.preview_title,
+        preview_content: &selection.preview_content,
+        preview_kind: selection.preview_kind,
+        preview_monospace: selection.preview_monospace,
+        search_focused,
+        quick_primary_label: &selection.quick_primary_label,
+        quick_status: &quick_status,
+        quick_status_error,
+        quick_menu_open,
+        quick_menu_selected,
+        quick_actions: &selection.quick_actions,
     });
 }
 
@@ -3863,130 +3977,72 @@ fn update_history_view() {
         quick_primary_label,
         quick_actions,
     ) = with_runtime(|runtime| {
-        if runtime.snippet_mode {
-            let filtered = runtime
-                .snippet_entries
+        refresh_history_filters(runtime);
+        let selection = history_selection_parts(runtime);
+        let visible = runtime.history_visible;
+        let snippet_mode = runtime.snippet_mode;
+        let (pinned, entries) = if !visible {
+            (Vec::new(), Vec::new())
+        } else if snippet_mode {
+            let entries = runtime
+                .snippet_matches
                 .iter()
-                .filter(|snippet| {
-                    snippets::matches_query(
-                        &snippet.title,
-                        &snippet.content,
-                        &snippet.tags,
-                        &runtime.snippet_query,
-                    )
-                })
-                .collect::<Vec<_>>();
-            runtime.snippet_selected = runtime
-                .snippet_selected
-                .min(filtered.len().saturating_sub(1));
-            let entries: Vec<ui::HistoryRow> = filtered
-                .iter()
+                .filter_map(|&index| runtime.cache.snippet(index))
                 .map(|snippet| ui::HistoryRow {
                     label: history_preview(&snippet.title),
                     detail: history_preview(&snippet.content),
                     tags: snippet.tags.clone(),
                 })
                 .collect();
-            let selected = filtered.get(runtime.snippet_selected);
-            let preview_content = selected
-                .map(|snippet| snippet.content.clone())
-                .unwrap_or_default();
-            let (preview_kind, preview_monospace) =
-                preview_format(selected.map(|snippet| snippet.kind));
-            let quick_action =
-                selected.and_then(|snippet| quick_actions::primary_for(snippet.kind));
-            let quick_primary_label = quick_action
-                .map(|action| action.label().to_owned())
-                .unwrap_or_default();
-            let quick_actions = quick_action
-                .map(|action| vec![action.label().to_owned()])
-                .unwrap_or_default();
-            (
-                runtime.snippet_query.clone(),
-                runtime.snippet_selected,
-                runtime.history_search_open,
-                runtime.history_search_focused,
-                0,
-                Vec::new(),
-                entries,
-                true,
-                runtime.delete_confirmation,
-                runtime.delete_title.clone(),
-                selected
-                    .map(|snippet| snippet.title.clone())
-                    .unwrap_or_default(),
-                preview_content,
-                preview_kind,
-                preview_monospace,
-                runtime.quick_status.clone(),
-                runtime.quick_status_error,
-                runtime.quick_menu_open,
-                runtime.quick_menu_selected,
-                quick_primary_label,
-                quick_actions,
-            )
+            (Vec::new(), entries)
         } else {
-            let filtered = runtime
-                .history_entries
+            let pinned_count = selection.pinned_count;
+            let pinned = runtime.history_matches[..pinned_count]
                 .iter()
-                .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
-                .collect::<Vec<_>>();
-            runtime.history_selected = runtime
-                .history_selected
-                .min(filtered.len().saturating_sub(1));
-            let pinned_count = filtered.iter().take_while(|entry| entry.pinned).count();
-            let make_rows = |rows: &[&crate::storage::Entry]| {
-                rows.iter()
-                    .map(|entry| (history_preview(&entry.text), entry.kind.label().to_owned()))
-                    .collect::<Vec<_>>()
-            };
-            let pinned = make_rows(&filtered[..pinned_count]);
-            let entries: Vec<ui::HistoryRow> = make_rows(&filtered[pinned_count..])
-                .into_iter()
-                .map(|(label, detail)| ui::HistoryRow {
-                    label,
-                    detail,
+                .filter_map(|&index| runtime.cache.entry(index))
+                .map(|entry| (history_preview(&entry.text), entry.kind.label().to_owned()))
+                .collect();
+            let entries = runtime.history_matches[pinned_count..]
+                .iter()
+                .filter_map(|&index| runtime.cache.entry(index))
+                .map(|entry| ui::HistoryRow {
+                    label: history_preview(&entry.text),
+                    detail: entry.kind.label().to_owned(),
                     tags: Vec::new(),
                 })
                 .collect();
-            let selected = filtered.get(runtime.history_selected);
-            let preview_content = selected.map(|entry| entry.text.clone()).unwrap_or_default();
-            let (preview_kind, preview_monospace) =
-                preview_format(selected.map(|entry| entry.kind));
-            let quick_action = selected.and_then(|entry| quick_actions::primary_for(entry.kind));
-            let quick_primary_label = quick_action
-                .map(|action| action.label().to_owned())
-                .unwrap_or_default();
-            let quick_actions = quick_action
-                .map(|action| vec![action.label().to_owned()])
-                .unwrap_or_default();
-            (
-                runtime.history_query.clone(),
-                runtime.history_selected,
-                runtime.history_search_open,
-                runtime.history_search_focused,
-                pinned_count,
-                pinned,
-                entries,
-                false,
-                false,
-                String::new(),
-                if selected.is_some() {
-                    "Anteprima".to_owned()
-                } else {
-                    String::new()
-                },
-                preview_content,
-                preview_kind,
-                preview_monospace,
-                runtime.quick_status.clone(),
-                runtime.quick_status_error,
-                runtime.quick_menu_open,
-                runtime.quick_menu_selected,
-                quick_primary_label,
-                quick_actions,
-            )
-        }
+            (pinned, entries)
+        };
+        (
+            if snippet_mode {
+                runtime.snippet_query.clone()
+            } else {
+                runtime.history_query.clone()
+            },
+            selection.selected,
+            runtime.history_search_open,
+            runtime.history_search_focused,
+            selection.pinned_count,
+            pinned,
+            entries,
+            snippet_mode,
+            snippet_mode && runtime.delete_confirmation,
+            if snippet_mode {
+                runtime.delete_title.clone()
+            } else {
+                String::new()
+            },
+            selection.preview_title,
+            selection.preview_content,
+            selection.preview_kind,
+            selection.preview_monospace,
+            runtime.quick_status.clone(),
+            runtime.quick_status_error,
+            runtime.quick_menu_open,
+            runtime.quick_menu_selected,
+            selection.quick_primary_label,
+            selection.quick_actions,
+        )
     });
     ui::set_history(ui::HistoryView {
         pinned_entries: &pinned,
@@ -4280,19 +4336,12 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
 fn navigate_history_selection(down: bool) {
     clear_quick_state();
     with_runtime(|runtime| {
+        let count = if runtime.snippet_mode {
+            runtime.snippet_matches.len()
+        } else {
+            runtime.history_matches.len()
+        };
         if runtime.snippet_mode {
-            let count = runtime
-                .snippet_entries
-                .iter()
-                .filter(|snippet| {
-                    snippets::matches_query(
-                        &snippet.title,
-                        &snippet.content,
-                        &snippet.tags,
-                        &runtime.snippet_query,
-                    )
-                })
-                .count();
             navigate_history(
                 &mut runtime.snippet_selected,
                 runtime.history_search_open,
@@ -4301,11 +4350,6 @@ fn navigate_history_selection(down: bool) {
                 down,
             );
         } else {
-            let count = runtime
-                .history_entries
-                .iter()
-                .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
-                .count();
             navigate_history(
                 &mut runtime.history_selected,
                 runtime.history_search_open,
@@ -4315,70 +4359,48 @@ fn navigate_history_selection(down: bool) {
             );
         }
     });
-    update_history_view();
-}
-
-fn history_selection_after_reorder(
-    entries: &[crate::storage::Entry],
-    query: &str,
-    selected_id: Option<i64>,
-    previous_selection: usize,
-) -> usize {
-    let visible = entries
-        .iter()
-        .filter(|entry| clipboard::matches_query(&entry.text, query))
-        .collect::<Vec<_>>();
-    selected_id
-        .and_then(|id| visible.iter().position(|entry| entry.id == id))
-        .unwrap_or_else(|| previous_selection.min(visible.len().saturating_sub(1)))
+    update_history_selection();
 }
 
 fn toggle_history_pin() {
     clear_quick_state();
     let result = with_runtime(|runtime| {
-        let selected_id = runtime
-            .history_entries
-            .iter()
-            .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
-            .nth(runtime.history_selected)
-            .map(|entry| entry.id);
-        let Some(id) = selected_id else {
-            return Ok(None);
+        let Some(id) = selected_entry_in(runtime).map(|entry| entry.id) else {
+            return Ok(());
         };
-        let pinned = runtime.history.toggle_pin(id)?;
-        runtime.history_entries = runtime.history.entries()?;
-        runtime.history_selected = history_selection_after_reorder(
-            &runtime.history_entries,
-            &runtime.history_query,
-            Some(id),
-            runtime.history_selected,
-        );
-        Ok::<_, rusqlite::Error>(pinned)
+        let outcome = runtime.history.toggle_pin_tracked(id)?;
+        for removed in outcome.removed_ids {
+            runtime.cache.remove_entry(removed);
+        }
+        if let Some(pinned) = outcome.pinned {
+            runtime.cache.set_pinned(id, pinned);
+        }
+        refresh_history_filters(runtime);
+        runtime.history_selected =
+            runtime
+                .cache
+                .position_of_entry(&runtime.history_matches, id, runtime.history_selected);
+        Ok::<_, rusqlite::Error>(())
     });
     match result {
-        Ok(_) => update_history_view(),
+        Ok(()) => update_history_view(),
         Err(_) => eprintln!("[clipboard] could not toggle history pin"),
     }
 }
 
 fn delete_history_selection() {
     clear_quick_state();
-    let result: Result<bool, rusqlite::Error> = with_runtime(|runtime| {
-        let Some(id) = runtime
-            .history_entries
-            .iter()
-            .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
-            .nth(runtime.history_selected)
-            .map(|entry| entry.id)
-        else {
-            return Ok(false);
+    let result = with_runtime(|runtime| {
+        let Some(id) = selected_entry_in(runtime).map(|entry| entry.id) else {
+            return Ok(());
         };
         runtime.history.remove(id)?;
-        runtime.history_entries = runtime.history.entries()?;
+        runtime.cache.remove_entry(id);
+        refresh_history_filters(runtime);
         runtime.history_selected = runtime
             .history_selected
-            .min(runtime.history_entries.len().saturating_sub(1));
-        Ok::<_, rusqlite::Error>(true)
+            .min(runtime.history_matches.len().saturating_sub(1));
+        Ok::<_, rusqlite::Error>(())
     });
     if result.is_err() {
         eprintln!("[clipboard] could not remove history entry");
@@ -4392,27 +4414,9 @@ fn restore_history_selection() {
         paste_selected_text(&text);
         return;
     }
-    let id = with_runtime(|runtime| {
-        runtime
-            .history_entries
-            .iter()
-            .filter(|entry| clipboard::matches_query(&entry.text, &runtime.history_query))
-            .nth(runtime.history_selected)
-            .map(|entry| entry.id)
-    });
-    let Some(id) = id else {
+    let entry = with_runtime(|runtime| selected_entry_in(runtime).cloned());
+    let Some(entry) = entry else {
         return;
-    };
-    let entry = match with_runtime(|runtime| runtime.history.get(id)) {
-        Ok(Some(entry)) => entry,
-        Ok(None) => {
-            open_history();
-            return;
-        }
-        Err(_) => {
-            eprintln!("[clipboard] could not load history entry");
-            return;
-        }
     };
     paste_selected_text(&entry.text);
 }
@@ -6182,47 +6186,62 @@ mod tests {
 
     #[test]
     fn pin_reordering_keeps_the_same_filtered_history_item_selected() {
-        let entries = [
-            crate::storage::Entry {
-                id: 1,
-                text: "pinned".into(),
-                kind: clipboard::ContentKind::PlainText,
-                pinned: true,
-            },
-            crate::storage::Entry {
-                id: 2,
-                text: "selected".into(),
-                kind: clipboard::ContentKind::PlainText,
-                pinned: false,
-            },
-        ];
-
-        assert_eq!(history_selection_after_reorder(&entries, "", Some(2), 0), 1);
+        let mut cache = HistoryCache::new(
+            vec![
+                crate::storage::Entry {
+                    id: 1,
+                    text: "pinned".into(),
+                    kind: clipboard::ContentKind::PlainText,
+                    pinned: true,
+                    captured_at: 0,
+                },
+                crate::storage::Entry {
+                    id: 2,
+                    text: "selected".into(),
+                    kind: clipboard::ContentKind::PlainText,
+                    pinned: false,
+                    captured_at: 0,
+                },
+            ],
+            Vec::new(),
+        );
+        cache.set_pinned(2, true);
+        let indices = cache.filter_entries("");
+        assert_eq!(cache.position_of_entry(&indices, 2, 0), 0);
+        let filtered = cache.filter_entries("selected");
+        assert_eq!(cache.position_of_entry(&filtered, 2, 0), 0);
         assert_eq!(
-            history_selection_after_reorder(&entries, "pinned", Some(2), 0),
-            0
+            cache.position_of_entry(&[], 2, 0),
+            0,
+            "missing filtered results stay clamped to zero"
         );
     }
 
     #[test]
     fn clipboard_history_initially_selects_the_first_recent_entry() {
-        let entries = [
-            crate::storage::Entry {
-                id: 1,
-                text: "favorite".into(),
-                kind: clipboard::ContentKind::PlainText,
-                pinned: true,
-            },
-            crate::storage::Entry {
-                id: 2,
-                text: "recent".into(),
-                kind: clipboard::ContentKind::PlainText,
-                pinned: false,
-            },
-        ];
-        assert_eq!(initial_history_selection(&entries), 1);
-        assert_eq!(initial_history_selection(&entries[..1]), 0);
-        assert_eq!(initial_history_selection(&[]), 0);
+        let pinned = crate::storage::Entry {
+            id: 1,
+            text: "favorite".into(),
+            kind: clipboard::ContentKind::PlainText,
+            pinned: true,
+            captured_at: 0,
+        };
+        let recent = crate::storage::Entry {
+            id: 2,
+            text: "recent".into(),
+            kind: clipboard::ContentKind::PlainText,
+            pinned: false,
+            captured_at: 0,
+        };
+        assert_eq!(
+            HistoryCache::new(vec![pinned.clone(), recent], Vec::new()).first_unpinned_entry(),
+            1
+        );
+        assert_eq!(
+            HistoryCache::new(vec![pinned], Vec::new()).first_unpinned_entry(),
+            0
+        );
+        assert_eq!(HistoryCache::default().first_unpinned_entry(), 0);
     }
 
     #[test]

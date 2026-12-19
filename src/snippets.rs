@@ -58,16 +58,38 @@ pub(crate) fn draft(title: &str, content: &str, tags: &str) -> Option<Draft> {
     })
 }
 
-pub(crate) fn matches_query(title: &str, content: &str, tags: &[Tag], query: &str) -> bool {
-    let query = query.to_lowercase();
-    let tag_query = query.trim_start_matches('#');
-    query.is_empty()
-        || title.to_lowercase().contains(&query)
-        || content.to_lowercase().contains(&query)
+pub(crate) fn normalized_query(query: &str) -> String {
+    query.to_lowercase()
+}
+
+pub(crate) fn matches_normalized(
+    lower_title: &str,
+    lower_content: &str,
+    tags: &[(String, String)],
+    normalized_query: &str,
+) -> bool {
+    let tag_query = normalized_query.trim_start_matches('#');
+    normalized_query.is_empty()
+        || lower_title.contains(normalized_query)
+        || lower_content.contains(normalized_query)
         || (!tag_query.is_empty()
-            && tags.iter().any(|tag| {
-                tag.name.to_lowercase().contains(tag_query) || tag.normalized.contains(tag_query)
+            && tags.iter().any(|(name, normalized)| {
+                name.contains(tag_query) || normalized.contains(tag_query)
             }))
+}
+
+#[cfg(test)]
+pub(crate) fn matches_query(title: &str, content: &str, tags: &[Tag], query: &str) -> bool {
+    let lower_tags = tags
+        .iter()
+        .map(|tag| (tag.name.to_lowercase(), tag.normalized.clone()))
+        .collect::<Vec<_>>();
+    matches_normalized(
+        &title.to_lowercase(),
+        &content.to_lowercase(),
+        &lower_tags,
+        &normalized_query(query),
+    )
 }
 
 #[cfg(test)]

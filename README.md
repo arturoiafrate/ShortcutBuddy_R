@@ -43,7 +43,10 @@ database, protected for the current Windows user with Windows DPAPI. This
 protects database copies, backups and other Windows users, but programs running
 as the same Windows user can still decrypt the data while the app is running.
 Timestamps, pin state, content kind, entry count and byte sizes remain in
-plaintext. Do not delete `history.key`: losing it or the Windows user profile
+plaintext. For responsiveness, ShortcutBuddy keeps the decrypted clipboard and
+snippet list in memory while the app runs and updates it in place after
+changes; no clipboard or snippet text is written to logs. Do not delete
+`history.key`: losing it or the Windows user profile
 makes the encrypted data unrecoverable, and startup stops with an error instead
 of overwriting the database. Copies or backups made before the upgrade may
 still contain plaintext.

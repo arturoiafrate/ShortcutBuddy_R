@@ -259,8 +259,17 @@ pub(crate) fn dedup_key(text: &str) -> String {
         .to_owned()
 }
 
+pub(crate) fn normalized_query(query: &str) -> String {
+    query.to_lowercase()
+}
+
+pub(crate) fn matches_normalized(lower_text: &str, normalized_query: &str) -> bool {
+    normalized_query.is_empty() || lower_text.contains(normalized_query)
+}
+
+#[cfg(test)]
 pub(crate) fn matches_query(text: &str, query: &str) -> bool {
-    query.is_empty() || text.to_lowercase().contains(&query.to_lowercase())
+    matches_normalized(&text.to_lowercase(), &normalized_query(query))
 }
 
 #[cfg(test)]

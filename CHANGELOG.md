@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Keep an in-memory snapshot of decrypted clipboard history and snippets for
+  the lifetime of the process: load it once on the first manager open, update
+  it in place after captures, pins, deletions and snippet saves, precompute
+  case-folded search text, and update only selection and preview while
+  navigating instead of rebuilding the list on every arrow key. Pin reordering
+  keeps the selected entry and expired entries are pruned when the manager
+  opens.
 - Add content-aware quick actions to the clipboard and snippet manager:
   Ctrl+Enter opens http/https links in the browser, composes percent-encoded
   `mailto:` emails, formats JSON with whitespace-only indentation that preserves

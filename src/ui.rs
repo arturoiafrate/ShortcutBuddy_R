@@ -3048,6 +3048,22 @@ pub(crate) struct HistoryRow {
     pub(crate) tags: Vec<crate::snippets::Tag>,
 }
 
+pub(crate) struct HistorySelectionView<'a> {
+    pub(crate) current: usize,
+    pub(crate) pinned_count: usize,
+    pub(crate) preview_title: &'a str,
+    pub(crate) preview_content: &'a str,
+    pub(crate) preview_kind: &'a str,
+    pub(crate) preview_monospace: bool,
+    pub(crate) search_focused: bool,
+    pub(crate) quick_primary_label: &'a str,
+    pub(crate) quick_status: &'a str,
+    pub(crate) quick_status_error: bool,
+    pub(crate) quick_menu_open: bool,
+    pub(crate) quick_menu_selected: usize,
+    pub(crate) quick_actions: &'a [String],
+}
+
 pub(crate) struct Overlay(ShortcutOverlay);
 
 macro_rules! apply_motion_preferences {
@@ -3353,40 +3369,69 @@ pub(crate) fn set_history(view: HistoryView<'_>) {
                     })
                     .collect::<Vec<_>>(),
             ))));
-            component.set_pinned_current(if view.current < view.pinned_count {
-                view.current as i32
-            } else {
-                -1
-            });
-            component.set_entry_current(if view.current >= view.pinned_count {
-                (view.current - view.pinned_count) as i32
-            } else {
-                -1
-            });
             component.set_query(view.query.into());
-            component.set_current(view.current as i32);
-            component.set_preview_title(view.preview_title.into());
-            component.set_preview_content(view.preview_content.into());
-            component.set_preview_kind(view.preview_kind.into());
-            component.set_preview_monospace(view.preview_monospace);
             component.set_search_open(view.search_open);
-            component.set_search_focused(view.search_focused);
             component.set_snippet_mode(view.snippet_mode);
             component.set_delete_confirmation(view.delete_confirmation);
             component.set_delete_title(view.delete_title.into());
-            component.set_quick_primary_label(view.quick_primary_label.into());
-            component.set_quick_status(view.quick_status.into());
-            component.set_quick_status_error(view.quick_status_error);
-            component.set_quick_menu_open(view.quick_menu_open);
-            component.set_quick_menu_selected(view.quick_menu_selected as i32);
-            component.set_quick_actions(ModelRc::from(Rc::new(VecModel::from(
-                view.quick_actions
-                    .iter()
-                    .map(|label| label.as_str().into())
-                    .collect::<Vec<slint::SharedString>>(),
-            ))));
+            apply_history_selection(
+                component,
+                &HistorySelectionView {
+                    current: view.current,
+                    pinned_count: view.pinned_count,
+                    preview_title: view.preview_title,
+                    preview_content: view.preview_content,
+                    preview_kind: view.preview_kind,
+                    preview_monospace: view.preview_monospace,
+                    search_focused: view.search_focused,
+                    quick_primary_label: view.quick_primary_label,
+                    quick_status: view.quick_status,
+                    quick_status_error: view.quick_status_error,
+                    quick_menu_open: view.quick_menu_open,
+                    quick_menu_selected: view.quick_menu_selected,
+                    quick_actions: view.quick_actions,
+                },
+            );
         }
     });
+}
+
+pub(crate) fn update_history_selection(view: HistorySelectionView<'_>) {
+    HISTORY.with(|history| {
+        if let Some(component) = history.borrow().as_ref() {
+            apply_history_selection(component, &view);
+        }
+    });
+}
+
+fn apply_history_selection(component: &ClipboardHistory, view: &HistorySelectionView<'_>) {
+    component.set_pinned_current(if view.current < view.pinned_count {
+        view.current as i32
+    } else {
+        -1
+    });
+    component.set_entry_current(if view.current >= view.pinned_count {
+        (view.current - view.pinned_count) as i32
+    } else {
+        -1
+    });
+    component.set_current(view.current as i32);
+    component.set_preview_title(view.preview_title.into());
+    component.set_preview_content(view.preview_content.into());
+    component.set_preview_kind(view.preview_kind.into());
+    component.set_preview_monospace(view.preview_monospace);
+    component.set_search_focused(view.search_focused);
+    component.set_quick_primary_label(view.quick_primary_label.into());
+    component.set_quick_status(view.quick_status.into());
+    component.set_quick_status_error(view.quick_status_error);
+    component.set_quick_menu_open(view.quick_menu_open);
+    component.set_quick_menu_selected(view.quick_menu_selected as i32);
+    component.set_quick_actions(ModelRc::from(Rc::new(VecModel::from(
+        view.quick_actions
+            .iter()
+            .map(|label| label.as_str().into())
+            .collect::<Vec<slint::SharedString>>(),
+    ))));
 }
 
 fn snippet_tag_model(tags: &[crate::snippets::Tag]) -> ModelRc<SnippetTagView> {

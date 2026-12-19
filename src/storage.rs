@@ -41,6 +41,7 @@ pub(crate) struct Entry {
     pub(crate) text: String,
     pub(crate) kind: ContentKind,
     pub(crate) pinned: bool,
+    pub(crate) captured_at: i64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -52,6 +53,18 @@ pub(crate) struct Snippet {
     pub(crate) created_at: i64,
     pub(crate) updated_at: i64,
     pub(crate) tags: Vec<Tag>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SavedCapture {
+    pub(crate) entry: Entry,
+    pub(crate) removed_ids: Vec<i64>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct TogglePinOutcome {
+    pub(crate) pinned: Option<bool>,
+    pub(crate) removed_ids: Vec<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -476,16 +489,26 @@ impl History {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn save_text(&mut self, text: &str) -> rusqlite::Result<bool> {
-        if !should_capture(true, false, text) {
-            return Ok(false);
-        }
-        self.save_text_at(text, unix_time_seconds()?)
+        Ok(self.capture_text(text)?.is_some())
     }
 
+    #[cfg(test)]
     fn save_text_at(&mut self, text: &str, now: i64) -> rusqlite::Result<bool> {
+        Ok(self.capture_text_at(text, now)?.is_some())
+    }
+
+    pub(crate) fn capture_text(&mut self, text: &str) -> rusqlite::Result<Option<SavedCapture>> {
         if !should_capture(true, false, text) {
-            return Ok(false);
+            return Ok(None);
+        }
+        self.capture_text_at(text, unix_time_seconds()?)
+    }
+
+    fn capture_text_at(&mut self, text: &str, now: i64) -> rusqlite::Result<Option<SavedCapture>> {
+        if !should_capture(true, false, text) {
+            return Ok(None);
         }
         let kind = detect_kind(text);
         let sealed = self
@@ -493,6 +516,7 @@ impl History {
             .seal(text, crypto::CLIPBOARD_TEXT)
             .map_err(crypto_error)?;
 
+        let mut removed_ids = Self::expired_ids(&self.connection, now)?;
         Self::prune_expired_at(&self.connection, now)?;
         let transaction = self
             .connection
@@ -531,17 +555,19 @@ impl History {
         if pinned_count + 1 > MAX_ENTRIES as i64
             || pinned_bytes + text.len() as i64 > MAX_HISTORY_BYTES as i64
         {
-            return Ok(false);
+            return Ok(None);
         }
-        for id in matching_ids {
-            transaction.execute("DELETE FROM clipboard_history WHERE id = ?1", [id])?;
+        for id in &matching_ids {
+            transaction.execute("DELETE FROM clipboard_history WHERE id = ?1", [*id])?;
         }
+        removed_ids.extend(matching_ids);
         transaction.execute(
             "INSERT INTO clipboard_history
              (text_cipher, byte_len, captured_at, is_pinned, content_kind)
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![sealed, text.len() as i64, now, pinned, kind.storage_key()],
         )?;
+        let id = transaction.last_insert_rowid();
 
         loop {
             let count: i64 =
@@ -551,17 +577,19 @@ impl History {
             if count <= MAX_ENTRIES as i64 {
                 break;
             }
-            if transaction.execute(
-                "DELETE FROM clipboard_history
-                 WHERE id = (
-                     SELECT id FROM clipboard_history WHERE is_pinned = 0
-                     ORDER BY id ASC LIMIT 1
-                 )",
-                [],
-            )? == 0
-            {
-                return Ok(false);
-            }
+            let Some(oldest) = transaction
+                .query_row(
+                    "SELECT id FROM clipboard_history WHERE is_pinned = 0
+                     ORDER BY id ASC LIMIT 1",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?
+            else {
+                return Ok(None);
+            };
+            transaction.execute("DELETE FROM clipboard_history WHERE id = ?1", [oldest])?;
+            removed_ids.push(oldest);
         }
 
         loop {
@@ -573,25 +601,39 @@ impl History {
             if total_bytes <= MAX_HISTORY_BYTES as i64 {
                 break;
             }
-            if transaction.execute(
-                "DELETE FROM clipboard_history
-                 WHERE id = (
-                     SELECT id FROM clipboard_history WHERE is_pinned = 0
-                     ORDER BY id ASC LIMIT 1
-                 )",
-                [],
-            )? == 0
-            {
-                return Ok(false);
-            }
+            let Some(oldest) = transaction
+                .query_row(
+                    "SELECT id FROM clipboard_history WHERE is_pinned = 0
+                     ORDER BY id ASC LIMIT 1",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?
+            else {
+                return Ok(None);
+            };
+            transaction.execute("DELETE FROM clipboard_history WHERE id = ?1", [oldest])?;
+            removed_ids.push(oldest);
         }
         let saved: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM clipboard_history WHERE id = ?1)",
-            [transaction.last_insert_rowid()],
+            [id],
             |row| row.get(0),
         )?;
         transaction.commit()?;
-        Ok(saved)
+        if !saved {
+            return Ok(None);
+        }
+        Ok(Some(SavedCapture {
+            entry: Entry {
+                id,
+                text: text.to_owned(),
+                kind,
+                pinned,
+                captured_at: now,
+            },
+            removed_ids,
+        }))
     }
 
     pub(crate) fn entries(&self) -> rusqlite::Result<Vec<Entry>> {
@@ -602,7 +644,7 @@ impl History {
         Self::prune_expired_at(&self.connection, now)?;
         let cipher = &self.cipher;
         let mut statement = self.connection.prepare(
-            "SELECT id, text_cipher, is_pinned, content_kind FROM clipboard_history
+            "SELECT id, text_cipher, is_pinned, content_kind, captured_at FROM clipboard_history
                  ORDER BY is_pinned DESC, id DESC",
         )?;
         statement
@@ -615,21 +657,24 @@ impl History {
                         .map_err(crypto_error)?,
                     kind: stored_content_kind(row, 3)?,
                     pinned: row.get::<_, i64>(2)? != 0,
+                    captured_at: row.get(4)?,
                 })
             })?
             .collect()
     }
 
+    #[cfg(test)]
     pub(crate) fn get(&self, id: i64) -> rusqlite::Result<Option<Entry>> {
         self.get_at(id, unix_time_seconds()?)
     }
 
+    #[cfg(test)]
     fn get_at(&self, id: i64, now: i64) -> rusqlite::Result<Option<Entry>> {
         Self::prune_expired_at(&self.connection, now)?;
         let cipher = &self.cipher;
         self.connection
             .query_row(
-                "SELECT id, text_cipher, is_pinned, content_kind
+                "SELECT id, text_cipher, is_pinned, content_kind, captured_at
                  FROM clipboard_history WHERE id = ?1",
                 [id],
                 |row| {
@@ -641,17 +686,29 @@ impl History {
                             .map_err(crypto_error)?,
                         kind: stored_content_kind(row, 3)?,
                         pinned: row.get::<_, i64>(2)? != 0,
+                        captured_at: row.get(4)?,
                     })
                 },
             )
             .optional()
     }
 
+    #[cfg(test)]
     pub(crate) fn toggle_pin(&self, id: i64) -> rusqlite::Result<Option<bool>> {
         self.toggle_pin_at(id, unix_time_seconds()?)
     }
 
+    #[cfg(test)]
     fn toggle_pin_at(&self, id: i64, now: i64) -> rusqlite::Result<Option<bool>> {
+        Ok(self.toggle_pin_tracked_at(id, now)?.pinned)
+    }
+
+    pub(crate) fn toggle_pin_tracked(&self, id: i64) -> rusqlite::Result<TogglePinOutcome> {
+        self.toggle_pin_tracked_at(id, unix_time_seconds()?)
+    }
+
+    fn toggle_pin_tracked_at(&self, id: i64, now: i64) -> rusqlite::Result<TogglePinOutcome> {
+        let removed_ids = Self::expired_ids(&self.connection, now)?;
         Self::prune_expired_at(&self.connection, now)?;
         let transaction = self.connection.unchecked_transaction()?;
         let pinned = transaction
@@ -662,7 +719,10 @@ impl History {
             )
             .optional()?;
         let Some(pinned) = pinned else {
-            return Ok(None);
+            return Ok(TogglePinOutcome {
+                pinned: None,
+                removed_ids,
+            });
         };
         let pinned = pinned == 0;
         transaction.execute(
@@ -670,7 +730,19 @@ impl History {
             params![pinned, id],
         )?;
         transaction.commit()?;
-        Ok(Some(pinned))
+        Ok(TogglePinOutcome {
+            pinned: Some(pinned),
+            removed_ids,
+        })
+    }
+
+    fn expired_ids(connection: &Connection, now: i64) -> rusqlite::Result<Vec<i64>> {
+        let mut statement = connection.prepare(
+            "SELECT id FROM clipboard_history WHERE captured_at <= ?1 AND is_pinned = 0",
+        )?;
+        statement
+            .query_map([expiration_cutoff(now)], |row| row.get(0))?
+            .collect()
     }
 
     fn prune_expired_at(connection: &Connection, now: i64) -> rusqlite::Result<()> {
@@ -800,14 +872,17 @@ impl History {
         Ok(snippets)
     }
 
-    pub(crate) fn create_snippet(&mut self, draft: &Draft) -> rusqlite::Result<i64> {
+    pub(crate) fn create_snippet(&mut self, draft: &Draft) -> rusqlite::Result<Snippet> {
         self.save_snippet_at(None, draft, unix_time_millis()?)?
             .ok_or(rusqlite::Error::InvalidQuery)
     }
 
-    pub(crate) fn update_snippet(&mut self, id: i64, draft: &Draft) -> rusqlite::Result<bool> {
+    pub(crate) fn update_snippet(
+        &mut self,
+        id: i64,
+        draft: &Draft,
+    ) -> rusqlite::Result<Option<Snippet>> {
         self.save_snippet_at(Some(id), draft, unix_time_millis()?)
-            .map(|saved| saved.is_some())
     }
 
     fn save_snippet_at(
@@ -815,7 +890,7 @@ impl History {
         id: Option<i64>,
         draft: &Draft,
         now: i64,
-    ) -> rusqlite::Result<Option<i64>> {
+    ) -> rusqlite::Result<Option<Snippet>> {
         let kind = detect_kind(&draft.content);
         let title_cipher = self
             .cipher
@@ -828,7 +903,7 @@ impl History {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let snippet_id = if let Some(id) = id {
+        let (snippet_id, created_at) = if let Some(id) = id {
             if transaction.execute(
                 "UPDATE snippets
                  SET title_cipher = ?1, content_cipher = ?2, content_kind = ?3, updated_at = ?4
@@ -839,7 +914,12 @@ impl History {
                 return Ok(None);
             }
             transaction.execute("DELETE FROM snippet_tags WHERE snippet_id = ?1", [id])?;
-            id
+            let created_at = transaction.query_row(
+                "SELECT created_at FROM snippets WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )?;
+            (id, created_at)
         } else {
             transaction.execute(
                 "INSERT INTO snippets
@@ -847,7 +927,7 @@ impl History {
                  VALUES (?1, ?2, ?3, ?4, ?4)",
                 params![title_cipher, content_cipher, kind.storage_key(), now],
             )?;
-            transaction.last_insert_rowid()
+            (transaction.last_insert_rowid(), now)
         };
         for (tag_index, tag) in draft.tags.iter().enumerate() {
             let tag_cipher = self
@@ -866,7 +946,17 @@ impl History {
             )?;
         }
         transaction.commit()?;
-        Ok(Some(snippet_id))
+        let mut tags = draft.tags.clone();
+        tags.sort_by(|left, right| left.normalized.cmp(&right.normalized));
+        Ok(Some(Snippet {
+            id: snippet_id,
+            title: draft.title.clone(),
+            content: draft.content.clone(),
+            kind,
+            created_at,
+            updated_at: now,
+            tags,
+        }))
     }
 
     pub(crate) fn delete_snippet(&self, id: i64) -> rusqlite::Result<bool> {
@@ -1045,7 +1135,7 @@ fn migrate_to_encrypted(connection: &Connection, cipher: &Cipher) -> rusqlite::R
     Ok(())
 }
 
-fn unix_time_seconds() -> rusqlite::Result<i64> {
+pub(crate) fn unix_time_seconds() -> rusqlite::Result<i64> {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?
@@ -1227,6 +1317,7 @@ mod tests {
 
     use super::*;
     use crate::clipboard::{HISTORY_RETENTION_SECONDS, MAX_ENTRY_BYTES, matches_query};
+    use crate::history_cache::HistoryCache;
 
     struct TempDb(PathBuf);
 
@@ -2052,8 +2143,16 @@ mod tests {
         let mut history = open(&db.0);
         let first = crate::snippets::draft("First", "First content", "#Work, #Email").unwrap();
         let second = crate::snippets::draft("Second", "Second content", "#home").unwrap();
-        let first_id = history.save_snippet_at(None, &first, 10).unwrap().unwrap();
-        let second_id = history.save_snippet_at(None, &second, 20).unwrap().unwrap();
+        let first_id = history
+            .save_snippet_at(None, &first, 10)
+            .unwrap()
+            .unwrap()
+            .id;
+        let second_id = history
+            .save_snippet_at(None, &second, 20)
+            .unwrap()
+            .unwrap()
+            .id;
         let edited =
             crate::snippets::draft("Updated", "{\"changed\": true}", "#Work, #work").unwrap();
         history
@@ -2256,7 +2355,8 @@ mod tests {
         let id = history
             .save_snippet_at(None, &original, 10)
             .unwrap()
-            .unwrap();
+            .unwrap()
+            .id;
         history
             .connection
             .execute_batch(
@@ -2281,12 +2381,13 @@ mod tests {
         let first = crate::snippets::draft("First", "Keep first", "").unwrap();
         let second = crate::snippets::draft("Second", "Keep second", "").unwrap();
 
-        let first_id = history.create_snippet(&first).unwrap();
-        let second_id = history.create_snippet(&second).unwrap();
+        let first_id = history.create_snippet(&first).unwrap().id;
+        let second_id = history.create_snippet(&second).unwrap().id;
 
         assert_ne!(first_id, second_id);
         assert_eq!(history.snippets().unwrap().len(), 2);
-        assert!(history.update_snippet(first_id, &second).unwrap());
+        let updated = history.update_snippet(first_id, &second).unwrap();
+        assert!(updated.is_some_and(|snippet| snippet.id == first_id && snippet.title == "Second"));
         let snippets = history.snippets().unwrap();
         assert_eq!(snippets.len(), 2);
         assert!(snippets.iter().any(|snippet| snippet.id == second_id));
@@ -2413,6 +2514,86 @@ mod tests {
 
         assert!(history.entries().is_err());
         assert!(history.get(1).is_err());
+    }
+
+    #[test]
+    fn cache_mirrors_database_after_captures_pins_snippets_and_pruning() {
+        const NOW: i64 = 2_000_000_000;
+        let cache_entries = |cache: &HistoryCache| {
+            cache
+                .filter_entries("")
+                .into_iter()
+                .filter_map(|index| cache.entry(index).cloned())
+                .collect::<Vec<_>>()
+        };
+        let cache_snippets = |cache: &HistoryCache| {
+            cache
+                .filter_snippets("")
+                .into_iter()
+                .filter_map(|index| cache.snippet(index).cloned())
+                .collect::<Vec<_>>()
+        };
+        let db = TempDb::new();
+        let mut history = open(&db.0);
+        insert_clipboard_at(&history, "expired", expiration_cutoff(NOW) - 1, false);
+        let mut cache = HistoryCache::new(history.entries().unwrap(), history.snippets().unwrap());
+
+        let saved = history.capture_text_at("alpha", NOW).unwrap().unwrap();
+        let alpha_id = saved.entry.id;
+        cache.apply_capture(saved);
+        assert_eq!(cache_entries(&cache), history.entries_at(NOW).unwrap());
+
+        let outcome = history.toggle_pin_tracked_at(alpha_id, NOW + 1).unwrap();
+        assert_eq!(outcome.pinned, Some(true));
+        for id in outcome.removed_ids {
+            cache.remove_entry(id);
+        }
+        cache.set_pinned(alpha_id, true);
+        assert_eq!(cache_entries(&cache), history.entries_at(NOW + 1).unwrap());
+
+        let saved = history
+            .capture_text_at("alpha\r\n", NOW + 2)
+            .unwrap()
+            .unwrap();
+        assert!(saved.entry.pinned);
+        let saved_id = saved.entry.id;
+        cache.apply_capture(saved);
+        assert_eq!(cache_entries(&cache), history.entries_at(NOW + 2).unwrap());
+
+        let saved = history.capture_text_at("beta", NOW + 3).unwrap().unwrap();
+        let beta_id = saved.entry.id;
+        cache.apply_capture(saved);
+        assert!(history.remove(beta_id).unwrap());
+        cache.remove_entry(beta_id);
+        assert_eq!(cache_entries(&cache), history.entries_at(NOW + 3).unwrap());
+
+        let first = crate::snippets::draft("First", "First content", "#Work").unwrap();
+        let second = crate::snippets::draft("Second", "Second content", "#Home").unwrap();
+        let created = history.save_snippet_at(None, &first, 10).unwrap().unwrap();
+        let first_id = created.id;
+        cache.upsert_snippet(created);
+        let created = history.save_snippet_at(None, &second, 20).unwrap().unwrap();
+        cache.upsert_snippet(created);
+        let edited =
+            crate::snippets::draft("Updated", "{\"changed\": true}", "#Work, #work").unwrap();
+        let updated = history
+            .save_snippet_at(Some(first_id), &edited, 30)
+            .unwrap()
+            .unwrap();
+        cache.upsert_snippet(updated);
+        assert_eq!(cache_snippets(&cache), history.snippets().unwrap());
+
+        assert!(history.delete_snippet(first_id).unwrap());
+        cache.remove_snippet(first_id);
+        assert_eq!(cache_snippets(&cache), history.snippets().unwrap());
+        assert_eq!(
+            cache
+                .filter_entries("alpha")
+                .into_iter()
+                .filter_map(|index| cache.entry(index).map(|entry| entry.id))
+                .collect::<Vec<_>>(),
+            [saved_id]
+        );
     }
 
     #[test]
