@@ -3421,14 +3421,14 @@ slint::slint! {
                 }
             }
             VerticalLayout {
-                width: 310px;
+                width: 330px;
                 alignment: center;
                 HorizontalLayout {
                     width: 100%;
                     spacing: 12px;
                     alignment: end;
                     Rectangle {
-                        width: 220px;
+                        width: 240px;
                         height: 34px;
                         background: rgb(11, 14, 21);
                         border-width: 1px;
@@ -4321,8 +4321,8 @@ slint::slint! {
                             width: 100%;
                             spacing: 9px;
                             Rectangle {
-                                horizontal-stretch: 1;
-                                height: 122px;
+                                width: 240px;
+                                height: 116px;
                                 background: #ffffff04;
                                 border-width: 1px;
                                 border-color: #292e3d;
@@ -4352,7 +4352,7 @@ slint::slint! {
                             }
                             Rectangle {
                                 horizontal-stretch: 1;
-                                height: 122px;
+                                height: 116px;
                                 background: #ffffff04;
                                 border-width: 1px;
                                 border-color: #292e3d;
