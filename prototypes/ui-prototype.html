@@ -178,13 +178,51 @@
     .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 12px #84d9b275; }
 
     .window {
-      width: min(540px, calc(100% - 32px));
+      position: relative;
+      width: min(820px, calc(100% - 32px));
       overflow: hidden;
       border: 1px solid #ffffff18;
       border-radius: 18px;
       background: #11141df5;
       box-shadow: 0 24px 80px #0009, 0 0 0 1px #0005;
       backdrop-filter: blur(20px);
+    }
+
+    .window.has-preview .items,
+    .window.has-preview .list-label { width: calc(100% - 280px); }
+    .manager-preview {
+      position: absolute;
+      z-index: 2;
+      top: 190px;
+      right: 14px;
+      bottom: 56px;
+      display: flex;
+      width: 250px;
+      flex-direction: column;
+      gap: 10px;
+      padding: 14px;
+      overflow: hidden;
+      border: 1px solid #8799dc55;
+      border-radius: 12px;
+      color: var(--text);
+      background: #1b2030f5;
+      box-shadow: 0 12px 34px #0005;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(18px);
+      transition: opacity .18s ease, transform .18s ease;
+    }
+    .manager-preview.open { opacity: 1; pointer-events: auto; transform: translateX(0); }
+    .manager-preview h3 { margin: 0; color: #dce2ff; font-size: 12px; font-weight: 650; }
+    .manager-preview p {
+      min-height: 0;
+      margin: 0;
+      overflow: auto;
+      color: #e2e5ef;
+      font-size: 11px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
     }
 
     .shortcut-window {
@@ -477,6 +515,17 @@
       .topbar { margin-bottom: 34px; }
       .preview-stage { min-height: 490px; }
       .window { width: calc(100% - 20px); }
+      .window.has-preview .items,
+      .window.has-preview .list-label { width: 100%; }
+      .manager-preview {
+        position: relative;
+        inset: auto;
+        width: auto;
+        min-height: 100px;
+        margin: 0 12px 12px;
+        transform: translateY(8px);
+      }
+      .manager-preview.open { transform: translateY(0); }
       .shortcut-stage { min-height: 610px; height: 78vh; }
       .shortcut-window { width: calc(100% - 20px); height: calc(78vh - 28px); min-height: 480px; }
       .shortcut-favorites { grid-template-columns: repeat(5, minmax(88px, 1fr)); overflow-x: auto; }
@@ -579,7 +628,7 @@
           </div>
           <div class="preview-stage">
             <div class="stage-caption"><span class="live-dot"></span> Anteprima cronologia · dati di esempio</div>
-            <section class="window" aria-label="Anteprima cronologia clipboard">
+            <section class="window" id="manager-window" aria-label="Anteprima cronologia clipboard">
               <header class="window-head">
                 <div class="window-icon">▣</div>
                 <div class="window-title"><h2 id="manager-title">Clipboard</h2><p id="manager-subtitle">Elementi copiati di recente</p></div>
@@ -618,35 +667,39 @@
               <div class="list-label" id="clipboard-label">RECENTI <span id="clip-count">· 5 elementi</span></div>
               <div class="list-label" id="snippet-label" hidden>SNIPPET <span id="snippet-count">· 3 elementi</span></div>
               <div class="items" id="clipboard-list">
-                <div class="item" tabindex="0" data-search="pinned appunti progetto shortcutbuddy descrizione breve">
+                <div class="item" tabindex="0" data-search="pinned appunti progetto shortcutbuddy descrizione breve" data-preview-title="Appunti progetto ShortcutBuddy" data-preview-content="ShortcutBuddy è un promemoria di scorciatoie da tastiera e un gestore locale di clipboard e snippet.">
                   <button class="item-action pinned" title="Sblocca elemento" aria-label="Sblocca elemento">★</button><div class="item-copy"><div class="item-name">Appunti progetto ShortcutBuddy</div><div class="item-meta">Fissato · testo</div></div><span class="item-meta">ora</span>
                 </div>
-                <div class="item selected" tabindex="0" data-search="url documentazione slint docs slint ui">
+                <div class="item selected" tabindex="0" data-search="url documentazione slint docs slint ui" data-preview-title="Link · testo" data-preview-content="https://docs.slint.dev/latest/docs/slint/">
                   <button class="item-action" title="Fissa elemento" aria-label="Fissa elemento">☆</button><div class="item-copy"><div class="item-name">https://docs.slint.dev/latest/docs/slint/</div><div class="item-meta">Link · 2 min fa</div></div>
                 </div>
-                <div class="item" tabindex="0" data-search="email esempio nome cognome example.com">
+                <div class="item" tabindex="0" data-search="email esempio nome cognome example.com" data-preview-title="Testo" data-preview-content="nome.cognome@example.com">
                   <button class="item-action" title="Fissa elemento" aria-label="Fissa elemento">☆</button><div class="item-copy"><div class="item-name">nome.cognome@example.com</div><div class="item-meta">Testo · 8 min fa</div></div>
                 </div>
-                <div class="item" tabindex="0" data-search="comando cargo test locked powershell">
+                <div class="item" tabindex="0" data-search="comando cargo test locked powershell" data-preview-title="Testo" data-preview-content="cargo test --locked">
                   <button class="item-action" title="Fissa elemento" aria-label="Fissa elemento">☆</button><div class="item-copy"><div class="item-name">cargo test --locked</div><div class="item-meta">Testo · 14 min fa</div></div>
                 </div>
-                <div class="item" tabindex="0" data-search="indirizzo via roma 12 milano">
+                <div class="item" tabindex="0" data-search="indirizzo via roma 12 milano" data-preview-title="Testo" data-preview-content="Via Roma 12, 20121 Milano">
                   <button class="item-action" title="Fissa elemento" aria-label="Fissa elemento">☆</button><div class="item-copy"><div class="item-name">Via Roma 12, 20121 Milano</div><div class="item-meta">Testo · 31 min fa</div></div>
                 </div>
                 <div class="empty" id="clipboard-empty"><strong>Nessun elemento trovato</strong>Prova con un’altra ricerca.</div>
               </div>
               <div class="items snippet-list" id="snippet-list" hidden aria-label="Snippet">
-                <div class="item selected" tabindex="0" data-search="firma email cordiali saluti firma">
+                <div class="item selected" tabindex="0" data-search="firma email cordiali saluti firma" data-preview-title="Firma email" data-preview-content="Cordiali saluti,\nMarco">
                   <div class="item-copy"><div class="item-name">Firma email</div><div class="item-meta">Cordiali saluti, Marco</div><div class="snippet-tags"><span class="snippet-tag">email</span><span class="snippet-tag">lavoro</span></div></div>
                 </div>
-                <div class="item" tabindex="0" data-search="indirizzo ufficio via roma milano">
+                <div class="item" tabindex="0" data-search="indirizzo ufficio via roma milano" data-preview-title="Indirizzo ufficio" data-preview-content="Via Roma 12, 20121 Milano">
                   <div class="item-copy"><div class="item-name">Indirizzo ufficio</div><div class="item-meta">Via Roma 12, 20121 Milano</div><div class="snippet-tags"><span class="snippet-tag">indirizzo</span></div></div>
                 </div>
-                <div class="item" tabindex="0" data-search="risposta ricevuto grazie messaggio">
+                <div class="item" tabindex="0" data-search="risposta ricevuto grazie messaggio" data-preview-title="Risposta breve" data-preview-content="Ricevuto, grazie!">
                   <div class="item-copy"><div class="item-name">Risposta breve</div><div class="item-meta">Ricevuto, grazie!</div><div class="snippet-tags"><span class="snippet-tag">messaggi</span></div></div>
                 </div>
                 <div class="empty" id="snippet-empty"><strong>Nessuno snippet trovato</strong>Prova con un’altra ricerca.</div>
               </div>
+              <aside class="manager-preview" id="manager-preview" aria-live="polite">
+                <h3 id="manager-preview-title"></h3>
+                <p id="manager-preview-content"></p>
+              </aside>
               <footer class="window-foot" id="manager-footer"><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span></footer>
             </section>
             <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -691,6 +744,7 @@
       document.querySelector("#snippet-label").hidden = !snippets;
       document.querySelector("#clipboard-list").hidden = snippets;
       document.querySelector("#snippet-list").hidden = !snippets;
+      updatePreview();
       document.querySelector("#manager-footer").innerHTML = snippets
         ? "<span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>Invio</b> incolla (demo)</span><span><b>Esc</b> chiude ricerca</span>"
         : "<span><b>Tab</b> cambia vista</span><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span>";
@@ -715,12 +769,24 @@
         });
         empty.style.display = visible.length ? "none" : "block";
         if (counter) counter.textContent = `· ${visible.length} ${visible.length === 1 ? "elemento" : "elementi"}`;
-        if (visible.length) selectRow(list, visible[0]);
+        selectRow(list, visible[0] || null);
       });
     }
 
     function selectRow(list, row) {
       list.querySelectorAll(".item").forEach(item => item.classList.toggle("selected", item === row));
+      updatePreview();
+    }
+
+    function updatePreview() {
+      const list = document.querySelector(managerMode === "snippets" ? "#snippet-list" : "#clipboard-list");
+      const row = list.querySelector(".item.selected:not([hidden])");
+      const preview = document.querySelector("#manager-preview");
+      document.querySelector("#manager-window").classList.toggle("has-preview", Boolean(row));
+      preview.classList.toggle("open", Boolean(row));
+      document.querySelector("#manager-preview-title").textContent = row?.dataset.previewTitle || "";
+      document.querySelector("#manager-preview-content").textContent =
+        (row?.dataset.previewContent || "").replaceAll("\\n", "\n");
     }
 
     function moveShortcutSelection(page, key) {
@@ -747,6 +813,7 @@
     setupSearch("shortcut-search", "shortcut-list", "shortcut-empty");
     setupSearch("clipboard-search", "clipboard-list", "clipboard-empty", "clip-count");
     setupSearch("snippet-search", "snippet-list", "snippet-empty", "snippet-count");
+    updatePreview();
 
     const tagColors = new Map();
     const tagPaletteSize = 6;
@@ -832,6 +899,8 @@
       }
       row.querySelector(".item-name").textContent = title;
       row.querySelector(".item-meta").textContent = text;
+      row.dataset.previewTitle = title;
+      row.dataset.previewContent = text;
       row.dataset.search = [title, text, ...tags].join(" ").toLocaleLowerCase("it");
       const tagList = row.querySelector(".snippet-tags");
       tagList.replaceChildren();
