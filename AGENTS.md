@@ -46,6 +46,38 @@ Keep the shortcut and clipboard rules independent of Slint, SQLite and Win32. Ad
 - Seed the shipped catalog from the pinned Java defaults. Seed only missing databases; preserve later local changes.
 - Use synthetic data for tests. Keep personal databases, snippet files and logs out of Git.
 
+## Debug driver
+
+Debug builds only expose a headless loopback HTTP/JSON driver (`--debug`,
+compiled under `debug_assertions` from `src/platform/windows/debug.rs`). It
+tests every keyboard feature without touching the user's desktop. Simulated
+foreground windows, virtual modifier state, an in-memory clipboard and
+recorded deliveries replace only the OS boundary in `platform/windows`;
+`--real-io` swaps in the real foreground window, `SendInput` and the system
+clipboard with a temporary visible target window.
+
+- The driver never writes `%LOCALAPPDATA%\ShortcutBuddy`. Its database
+  defaults to `%TEMP%\ShortcutBuddyDebug` and accepts `--data-dir <path>`.
+- It installs no hooks or tray icon and keeps Slint windows hidden through
+  `ui::set_headless`.
+- Commands are documented in `README.md`. Key/typing commands go through the
+  same `process_key_event`, history/catalog handlers, search query updates
+  and Slint key dispatch used by the real keyboard flow.
+- Keep debug-only behaviour behind `#[cfg(debug_assertions)]` and preserve the
+  normal Windows path unchanged.
+
+After changing keyboard behaviour, build and run the acceptance script:
+
+```powershell
+cargo build --locked
+powershell -ExecutionPolicy Bypass -File scripts\debug-smoke.ps1
+```
+
+`--real-io` briefly steals focus and overwrites the clipboard, so run it
+deliberately or pass `-SkipRealIo`. Manual checks on a real desktop remain
+required for the physical `WH_KEYBOARD_LL` hook, foreground detection for
+arbitrary executables, tray interaction, mixed DPI and visual rendering.
+
 ## Roadmap
 
 | Milestone | Deliverable | Acceptance criteria |

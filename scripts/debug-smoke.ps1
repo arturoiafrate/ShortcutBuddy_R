@@ -1,0 +1,663 @@
+param(
+    [string]$Exe = (Join-Path $PSScriptRoot '..\target\debug\shortcutbuddy-r.exe'),
+    [switch]$SkipSimulated,
+    [switch]$SkipRealIo,
+    [switch]$KeepData
+)
+
+$ErrorActionPreference = 'Stop'
+
+$exePath = (Resolve-Path $Exe).Path
+$script:Failures = 0
+
+function Assert-True($condition, [string]$message) {
+    if ($condition) {
+        Write-Host "  ok: $message"
+    } else {
+        Write-Host "  FAIL: $message" -ForegroundColor Red
+        $script:Failures++
+    }
+}
+
+function New-DebugDataDir([string]$label) {
+    $dir = Join-Path $env:TEMP ("ShortcutBuddyDebugSmoke-{0}-{1}" -f $label, [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    return $dir
+}
+
+function Start-DebugApp([string]$dataDir, [string[]]$extraArgs = @()) {
+    $errorLog = Join-Path $env:TEMP ("ShortcutBuddyDebugSmoke-{0}.log" -f [guid]::NewGuid().ToString('N'))
+    $portFile = Join-Path $dataDir 'debug-port.txt'
+    if (Test-Path $portFile) { Remove-Item $portFile -Force }
+    $arguments = @("--debug", "--data-dir", ('"{0}"' -f $dataDir)) + $extraArgs
+    $process = Start-Process -FilePath $exePath -ArgumentList $arguments -PassThru -RedirectStandardError $errorLog -RedirectStandardOutput ($errorLog + '.stdout')
+    for ($i = 0; $i -lt 200 -and -not (Test-Path $portFile); $i++) {
+        if ($process.HasExited) { break }
+        Start-Sleep -Milliseconds 50
+    }
+    if (-not (Test-Path $portFile)) {
+        $log = if (Test-Path $errorLog) { Get-Content $errorLog -Raw } else { '' }
+        if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+        throw "debug app did not announce a port. Log: $log"
+    }
+    $port = (Get-Content $portFile -Raw).Trim()
+    $baseUrl = "http://127.0.0.1:$port"
+    for ($i = 0; $i -lt 100; $i++) {
+        try {
+            Invoke-RestMethod -Uri "$baseUrl/state" -TimeoutSec 2 | Out-Null
+            break
+        } catch {
+            if ($process.HasExited) { break }
+            Start-Sleep -Milliseconds 50
+        }
+    }
+    return [pscustomobject]@{
+        Process = $process
+        BaseUrl = $baseUrl
+        ErrorLog = $errorLog
+        DataDir = $dataDir
+    }
+}
+
+function Stop-DebugApp($app) {
+    if ($null -eq $app -or $null -eq $app.Process) { return }
+    if (-not $app.Process.HasExited) {
+        try { Invoke-RestMethod -Uri "$($app.BaseUrl)/command" -Method Post -ContentType 'application/json' -Body '{"cmd":"quit"}' -TimeoutSec 5 | Out-Null } catch {}
+        if (-not $app.Process.WaitForExit(5000)) {
+            Stop-Process -Id $app.Process.Id -Force
+        }
+    }
+}
+
+function Get-State($app) {
+    return Invoke-RestMethod -Uri "$($app.BaseUrl)/state" -TimeoutSec 10
+}
+
+function Invoke-Command($app, [string]$command, [hashtable]$parameters = @{}) {
+    $request = @{ cmd = $command }
+    foreach ($key in $parameters.Keys) { $request[$key] = $parameters[$key] }
+    $body = $request | ConvertTo-Json -Compress -Depth 8
+    return Invoke-RestMethod -Uri "$($app.BaseUrl)/command" -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 10
+}
+
+function Send-Key($app, [string]$key, [string]$action = 'tap') {
+    $response = Invoke-Command $app 'key' @{ key = $key; action = $action }
+    if (-not $response.ok) { throw "key $key failed: $($response.error)" }
+    return $response
+}
+
+function Tap-Key($app, [string]$key) {
+    Send-Key $app $key 'down' | Out-Null
+    Send-Key $app $key 'up' | Out-Null
+}
+
+function Send-Text($app, [string]$text, [string]$field = '') {
+    $parameters = @{ text = $text }
+    if ($field) { $parameters.field = $field }
+    $response = Invoke-Command $app 'type' $parameters
+    if (-not $response.ok) { throw "type failed: $($response.error)" }
+    return $response
+}
+
+function Invoke-Action($app, [string]$name, [hashtable]$parameters = @{}) {
+    $request = @{ name = $name }
+    foreach ($key in $parameters.Keys) { $request[$key] = $parameters[$key] }
+    $response = Invoke-Command $app 'action' $request
+    if (-not $response.ok) { throw "action $name failed: $($response.error)" }
+    return $response
+}
+
+function Wait-Ms([int]$milliseconds) {
+    Start-Sleep -Milliseconds $milliseconds
+}
+
+function Test-SimulatedMode {
+    Write-Host "== Simulated debug mode =="
+    $dataDir = New-DebugDataDir 'sim'
+    $app = Start-DebugApp $dataDir
+    try {
+        $s = Get-State $app
+        Assert-True ($s.ok -eq $true) 'state responds'
+        Assert-True ($s.debug.mode -eq 'simulated') 'mode is simulated'
+        Assert-True ($s.runtime.monitor -eq 'running') 'monitor starts running'
+        Assert-True ($s.runtime.capture_enabled -eq $false) 'capture starts disabled'
+        Assert-True ($s.overlay.open -eq $false) 'overlay starts hidden'
+        Assert-True ($s.overlay.entries -contains 'Copy') 'generic catalog is displayed in the overlay model'
+        Assert-True ($s.runtime.monitor -eq 'running') 'fresh debug database is seeded'
+        $wait = Invoke-Command $app 'wait' @{ ms = 20 }
+        Assert-True ($wait.ok -eq $true -and $wait.waited_ms -eq 20) 'wait command sleeps on the debug server'
+
+        # --- Overlay: preview, navigation, cancellation and delivery ---
+        $fg = Invoke-Command $app 'foreground' @{ exe = 'unknown-app.exe' }
+        Assert-True ($fg.ok -eq $true -and $fg.result.id -eq 1) 'foreground creates a virtual window'
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 380
+        $s = Get-State $app
+        Assert-True ($s.overlay.open -eq $true) 'holding Ctrl opens the overlay after the preview delay'
+        Assert-True ($s.runtime.session.visible -eq $true) 'session visible while Ctrl is held'
+        Assert-True ($s.runtime.session.profile -eq 'Common shortcuts') 'unknown executable falls back to the generic profile'
+        Assert-True ($s.runtime.session.selected -eq 0) 'first shortcut is initially selected'
+        Tap-Key $app 'Right'
+        $s = Get-State $app
+        Assert-True ($s.runtime.session.selected -eq 1 -and $s.overlay.current -eq 1) 'Right arrow moves the selection'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.overlay.open -eq $true) 'navigation pins the preview after Ctrl release'
+        Tap-Key $app 'Enter'
+        Wait-Ms 40
+        $s = Get-State $app
+        Assert-True ($s.overlay.open -eq $false) 'Enter closes the overlay'
+        Assert-True ($s.runtime.pending.shortcut_delivery -eq $false) 'delivery completes once Ctrl is released'
+        $delivery = $s.debug.delivered[-1]
+        Assert-True ($delivery.label -like 'Ctrl+X*Cut') 'selected generic shortcut is delivered'
+        Assert-True ($delivery.destination -eq 1) 'shortcut is delivered to the original window'
+        Assert-True (($delivery.events -join ',') -eq 'Ctrl down,X down,X up,Ctrl up') 'delivered key events match the shortcut'
+
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 360
+        Assert-True ((Get-State $app).overlay.open -eq $true) 'Ctrl hold opens the preview again'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        Assert-True ((Get-State $app).overlay.open -eq $false) 'releasing Ctrl without engaging dismisses the preview'
+
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        Wait-Ms 360
+        Assert-True ((Get-State $app).overlay.open -eq $false) 'a quick Ctrl tap never opens the overlay'
+
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 360
+        Assert-True ((Get-State $app).overlay.open -eq $true) 'preview open before switching apps'
+        $other = Invoke-Command $app 'foreground' @{ exe = 'other.exe' }
+        $s = Get-State $app
+        Assert-True ($s.overlay.open -eq $false) 'switching foreground apps cancels the preview'
+        Assert-True ($s.runtime.session.visible -eq $false) 'cancelled session is cleared'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+
+        $closing = Invoke-Command $app 'foreground' @{ exe = 'closing.exe' }
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 360
+        Assert-True ((Get-State $app).overlay.open -eq $true) 'preview open before closing the destination'
+        $closed = Invoke-Command $app 'close-window' @{ id = $closing.result.id }
+        Assert-True ($closed.ok -eq $true) 'close-window closes a virtual window'
+        $s = Get-State $app
+        Assert-True ($s.overlay.open -eq $false) 'destroying the destination cancels the preview'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+
+        # --- Overlay search ---
+        Invoke-Command $app 'foreground' @{ exe = 'unknown-app.exe' } | Out-Null
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 360
+        Tap-Key $app 'Space'
+        $s = Get-State $app
+        Assert-True ($s.overlay.searching -eq $true -and $s.overlay.open -eq $true) 'Space opens search inside the overlay'
+        Send-Text $app 'copy' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.overlay.query -eq 'copy') 'typing filters the overlay'
+        Assert-True ($s.overlay.entry_count -eq 1 -and $s.overlay.entries[0] -eq 'Copy') 'search keeps only the matching shortcut'
+        Tap-Key $app 'Esc'
+        $s = Get-State $app
+        Assert-True ($s.overlay.searching -eq $false -and $s.overlay.query -eq '') 'Esc closes search and clears its filter'
+        Assert-True ($s.overlay.open -eq $true -and $s.overlay.entry_count -eq 5) 'first Esc keeps the overlay open'
+        Tap-Key $app 'Esc'
+        $s = Get-State $app
+        Assert-True ($s.overlay.open -eq $false) 'second Esc cancels the overlay'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+
+        # --- Catalog overlay: favorites, restore prompt and catalog delivery ---
+        $chrome = Invoke-Command $app 'foreground' @{ exe = 'chrome.exe' }
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 380
+        $s = Get-State $app
+        Assert-True ($s.runtime.session.profile -eq 'Google Chrome') 'chrome.exe selects the seeded Chrome profile'
+        Assert-True ($s.overlay.entries -contains 'Open a new tab and switch to it') 'catalog descriptions are rendered'
+        $favoritesBefore = $s.overlay.favorite_count
+        Tap-Key $app 'F2'
+        $s = Get-State $app
+        Assert-True ($s.overlay.favorite_count -eq ($favoritesBefore + 1)) 'F2 adds the selected catalog shortcut to favorites'
+        Assert-True ($s.overlay.favorites -contains 'Open a new tab and switch to it') 'favorite row shows the catalog description'
+        Tap-Key $app 'F2'
+        $s = Get-State $app
+        Assert-True ($s.overlay.favorite_count -eq $favoritesBefore) 'F2 again removes the favorite'
+        Tap-Key $app 'F3'
+        $s = Get-State $app
+        Assert-True ($s.runtime.pending.'shortcut_delivery' -eq $false) 'sanity check of pending fields'
+        Assert-True ($s.overlay.status -like 'Restore default keys?*') 'F3 asks to confirm restoring default keys'
+        Tap-Key $app 'Esc'
+        $s = Get-State $app
+        Assert-True ($s.overlay.open -eq $true -and $s.overlay.status -notlike 'Restore default keys?*') 'Esc cancels the restore prompt without closing the overlay'
+        Tap-Key $app 'F3'
+        Tap-Key $app 'Enter'
+        $s = Get-State $app
+        Assert-True ($s.overlay.open -eq $true) 'Enter confirms the restore and keeps the catalog open'
+        Assert-True ($s.overlay.status -like 'Shortcut already uses default keys*') 'restore reports the default keys'
+        Tap-Key $app 'Enter'
+        $s = Get-State $app
+        Assert-True ($s.overlay.open -eq $false) 'Enter on the catalog closes the overlay'
+        Assert-True ($s.runtime.pending.catalog_delivery -eq $true) 'catalog delivery waits for Ctrl to be released'
+        Assert-True ($s.debug.delivered[-1].label -notlike 'Ctrl+T*Open a new tab and switch to it') 'delivery has not completed before Ctrl release'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        Wait-Ms 60
+        $s = Get-State $app
+        Assert-True ($s.runtime.pending.catalog_delivery -eq $false) 'catalog delivery completes after releasing Ctrl'
+        $delivery = $s.debug.delivered[-1]
+        Assert-True ($delivery.label -like 'Ctrl+T*Open a new tab and switch to it') 'catalog delivery reports its label'
+        Assert-True (($delivery.events -join ',') -eq 'Ctrl down,T down,T up,Ctrl up') 'catalog shortcut key events are delivered'
+        Assert-True ($delivery.destination -eq $chrome.result.id) 'catalog shortcut targets the original window'
+
+        # --- Clipboard capture hotkey and manager navigation ---
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Send-Key $app 'Shift' 'down' | Out-Null
+        Tap-Key $app 'F11'
+        Send-Key $app 'Shift' 'up' | Out-Null
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.capture_enabled -eq $true) 'Ctrl+Shift+F11 enables clipboard capture'
+        Invoke-Command $app 'clipboard-set' @{ text = 'alpha clipboard' } | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ text = 'beta clipboard' } | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ text = 'beta clipboard' } | Out-Null
+
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Send-Key $app 'Shift' 'down' | Out-Null
+        Tap-Key $app 'V'
+        Send-Key $app 'Shift' 'up' | Out-Null
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $true) 'Ctrl+Shift+V opens the manager'
+        Assert-True ($s.history.entries.Count -eq 2) 'duplicate clipboard text is deduplicated'
+        Assert-True ($s.history.entries[0].label -eq 'beta clipboard') 'newest clipboard entry is listed first'
+        Assert-True ($s.history.entries[1].label -eq 'alpha clipboard') 'older clipboard entry follows'
+        Assert-True ($s.history.preview_content -eq 'beta clipboard') 'selected clipboard entry is previewed'
+        Assert-True ($s.history.search_open -eq $false) 'manager search starts closed'
+
+        Tap-Key $app 'Down'
+        $s = Get-State $app
+        Assert-True ($s.history.current -eq 1 -and $s.history.preview_content -eq 'alpha clipboard') 'Down selects the next clipboard entry and updates the preview'
+        Tap-Key $app 'Up'
+        $s = Get-State $app
+        Assert-True ($s.history.current -eq 0) 'Up returns to the previous entry'
+
+        Tap-Key $app 'Down'
+        Tap-Key $app 'F2'
+        $s = Get-State $app
+        Assert-True ($s.history.pinned_entries.Count -eq 1 -and $s.history.pinned_entries[0] -eq 'alpha clipboard') 'F2 pins the selected history entry'
+        Assert-True ($s.history.current -eq 0 -and $s.history.preview_content -eq 'alpha clipboard') 'pinning keeps the same entry selected'
+        Tap-Key $app 'F2'
+        $s = Get-State $app
+        Assert-True ($s.history.pinned_entries.Count -eq 0) 'F2 unpins the entry'
+
+        Tap-Key $app 'Space'
+        $s = Get-State $app
+        Assert-True ($s.history.search_open -eq $true -and $s.runtime.history_search_open -eq $true) 'Space opens manager search'
+        Send-Text $app 'alpha' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.query -eq 'alpha' -and $s.history.entries.Count -eq 1) 'typing filters clipboard history'
+        Assert-True ($s.history.preview_content -eq 'alpha clipboard') 'filtered selection updates the preview'
+        Tap-Key $app 'Esc'
+        $s = Get-State $app
+        Assert-True ($s.history.search_open -eq $false -and $s.history.query -eq '' -and $s.runtime.history_visible -eq $true) 'Esc closes manager search and keeps the manager open'
+        Assert-True ($s.history.entries.Count -eq 2) 'closing search restores all entries'
+
+        Tap-Key $app 'Enter'
+        Wait-Ms 80
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $false) 'Enter pastes the selected entry and closes the manager'
+        Assert-True ($s.debug.clipboard -eq 'beta clipboard') 'paste places the selected text in the clipboard'
+        $delivery = $s.debug.delivered[-1]
+        Assert-True ($delivery.label -eq 'paste') 'paste uses the history paste delivery'
+        Assert-True (($delivery.events -join ',') -eq 'Ctrl down,V down,V up,Ctrl up') 'paste sends Ctrl+V'
+        Assert-True ($delivery.destination -eq $chrome.result.id) 'paste targets the original window'
+
+        Tap-Key $app 'Delete'
+        Assert-True ((Get-State $app).runtime.history_visible -eq $false) 'Delete without an open manager does nothing'
+
+        # reopen manager, delete the selected entry
+        Invoke-Command $app 'foreground' @{ exe = 'chrome.exe' } | Out-Null
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Send-Key $app 'Shift' 'down' | Out-Null
+        Tap-Key $app 'V'
+        Send-Key $app 'Shift' 'up' | Out-Null
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        Tap-Key $app 'Delete'
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $true) 'Delete removes the selected entry without closing the manager'
+        Assert-True ($s.history.entries.Count -eq 1 -and $s.history.entries[0].label -eq 'alpha clipboard') 'only the selected history entry is removed'
+        Tap-Key $app 'Esc'
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $false) 'Esc closes the manager'
+
+        # capture off ignores clipboard changes, no captures while paused
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Send-Key $app 'Shift' 'down' | Out-Null
+        Tap-Key $app 'F11'
+        Send-Key $app 'Shift' 'up' | Out-Null
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        Assert-True ((Get-State $app).runtime.capture_enabled -eq $false) 'Ctrl+Shift+F11 disables clipboard capture'
+        Invoke-Command $app 'clipboard-set' @{ text = 'ignored while disabled' } | Out-Null
+        Invoke-Action $app 'toggle-capture' | Out-Null
+        Invoke-Action $app 'capture-pause' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.capture_enabled -eq $true -and $s.runtime.capture_paused -eq $true) 'capture pause is independent of capture enabled'
+        Invoke-Command $app 'clipboard-set' @{ text = 'ignored while paused' } | Out-Null
+        Invoke-Action $app 'capture-resume' | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ text = 'captured after resume' } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        $labels = @($s.history.entries | ForEach-Object { $_.label })
+        Assert-True ($labels -contains 'captured after resume') 'clipboard capture resumes after pause'
+        Assert-True ($labels -notcontains 'ignored while paused') 'no capture happens while paused'
+        Assert-True ($labels -notcontains 'ignored while disabled') 'no capture happens while disabled'
+        Assert-True ($labels -contains 'alpha clipboard') 'history persisted in the debug database'
+
+        # --- Snippet manager ---
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.history.snippet_mode -eq $true -and $s.runtime.history_visible -eq $true) 'Tab switches the manager to snippets'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.history.snippet_mode -eq $false) 'Tab toggles back to clipboard mode'
+        Tap-Key $app 'Tab'
+        Tap-Key $app 'Insert'
+        $s = Get-State $app
+        Assert-True ($s.runtime.snippet_editor_visible -eq $true -and $s.history.snippet_editor_open -eq $true) 'Insert opens the new snippet editor'
+        Assert-True ($s.history.snippet_editor_new -eq $true) 'new snippet editor is marked as new'
+        Wait-Ms 120
+        Send-Text $app 'Email reply' 'snippet-title' | Out-Null
+        Send-Text $app 'Hello team' 'snippet-content' | Out-Null
+        Send-Text $app '#work, #email' 'snippet-tags' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.snippet_title -eq 'Email reply') 'typing fills the snippet title'
+        Assert-True ($s.history.snippet_content -eq 'Hello team') 'typing fills the snippet content'
+        Assert-True ($s.history.snippet_tags -eq '#work, #email') 'typing fills the snippet tags'
+        Invoke-Action $app 'snippet-save' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.snippet_editor_visible -eq $false -and $s.history.snippet_editor_open -eq $false) 'saving closes the editor'
+        Assert-True ($s.history.entries.Count -eq 1 -and $s.history.entries[0].label -eq 'Email reply') 'new snippet appears in the list'
+        Assert-True ($s.history.entries[0].detail -eq 'Hello team') 'snippet preview shows the content'
+        Assert-True ((($s.history.entries[0].tags | Sort-Object) -join ',') -eq '#email,#work') 'snippet tags are rendered'
+        Assert-True ($s.history.preview_content -eq 'Hello team') 'saved snippet is selected and previewed'
+
+        # edit via F2, modify content and title, save
+        Tap-Key $app 'F2'
+        $s = Get-State $app
+        Assert-True ($s.runtime.snippet_editor_visible -eq $true -and $s.history.snippet_editor_new -eq $false) 'F2 edits the selected snippet'
+        Assert-True ($s.history.snippet_title -eq 'Email reply' -and $s.history.snippet_content -eq 'Hello team') 'editor is prefilled with snippet data'
+        Wait-Ms 120
+        Send-Text $app 'X' 'snippet-title' | Out-Null
+        Send-Text $app ' updated' 'snippet-content' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.snippet_title -like '*Email reply*' -and $s.history.snippet_content -like '*updated*') 'typing modifies prefilled snippet fields'
+        Invoke-Action $app 'snippet-save' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.snippet_editor_open -eq $false) 'saving edits closes the editor'
+        Assert-True ($s.history.entries.Count -eq 1) 'editing does not create a duplicate snippet'
+
+        # delete confirmation: Esc cancels, Delete then Enter confirms
+        Tap-Key $app 'Delete'
+        $s = Get-State $app
+        Assert-True ($s.history.delete_confirmation -eq $true -and $s.history.delete_title -like '*Email reply*') 'Delete asks for confirmation'
+        Tap-Key $app 'Esc'
+        $s = Get-State $app
+        Assert-True ($s.history.delete_confirmation -eq $false -and $s.history.entries.Count -eq 1) 'Esc cancels snippet deletion'
+        Tap-Key $app 'Delete'
+        Tap-Key $app 'Enter'
+        $s = Get-State $app
+        Assert-True ($s.history.delete_confirmation -eq $false -and $s.history.entries.Count -eq 0) 'Delete then Enter removes the snippet'
+
+        # create a persisted snippet
+        Tap-Key $app 'Insert'
+        Wait-Ms 120
+        Send-Text $app 'Persisted snippet' 'snippet-title' | Out-Null
+        Send-Text $app 'Persisted content' 'snippet-content' | Out-Null
+        Send-Text $app '#keep' 'snippet-tags' | Out-Null
+        Invoke-Action $app 'snippet-save' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.entries.Count -eq 1 -and $s.history.entries[0].label -eq 'Persisted snippet') 'second snippet is saved'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.history.snippet_mode -eq $false) 'Tab returns to clipboard mode'
+        Tap-Key $app 'Esc'
+        Assert-True ((Get-State $app).runtime.history_visible -eq $false) 'Esc closes the snippet manager'
+
+        # --- Catalog editor ---
+        Invoke-Action $app 'open-catalog-editor' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.catalog_editor_visible -eq $true) 'catalog editor opens'
+        Assert-True ($s.runtime.monitor -eq 'paused') 'shortcut monitor pauses while editing the catalog'
+        Assert-True ($s.catalog_editor.profiles.Count -eq 17) 'seeded catalog contains 17 profiles'
+        Assert-True ($s.catalog_editor.profile_deletable -eq $false) 'default profile is not deletable'
+
+        Invoke-Action $app 'editor-new-profile' | Out-Null
+        Send-Text $app 'debugapp.exe' 'app-name' | Out-Null
+        Send-Text $app 'Debug App' 'display-name' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.app_name -eq 'debugapp.exe' -and $s.catalog_editor.display_name -eq 'Debug App') 'typing fills profile fields'
+        Assert-True ($s.runtime.editor.profile_dirty -eq $true) 'profile draft is dirty'
+        Invoke-Action $app 'editor-save-profile' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profiles -contains 'Debug App (debugapp.exe)') 'saved profile appears in the list'
+        Assert-True ($s.catalog_editor.profile_deletable -eq $true) 'custom profile is deletable'
+        Assert-True ($s.catalog_editor.status -eq 'Profile saved') 'profile save reports success'
+        $debugProfileIndex = [Array]::IndexOf($s.catalog_editor.profiles, 'Debug App (debugapp.exe)')
+        Assert-True ($s.catalog_editor.current_profile -eq $debugProfileIndex) 'saved profile is selected'
+
+        Invoke-Action $app 'editor-new-shortcut' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.status -like 'New shortcut*press keys to record') 'new shortcut asks for keys'
+        Invoke-Action $app 'editor-start-capture' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.editor.key_capture -eq $true -and $s.catalog_editor.capture_active -eq $true) 'key capture starts'
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Send-Key $app 'Shift' 'down' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.status -eq 'Recording: Ctrl+Shift') 'recording shows held modifiers'
+        Send-Key $app 'K' 'down' | Out-Null
+        Send-Key $app 'K' 'up' | Out-Null
+        Send-Key $app 'Shift' 'up' | Out-Null
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.editor.key_capture -eq $false) 'releasing all keys completes capture'
+        Assert-True ($s.catalog_editor.keys -eq 'Ctrl+Shift+K') 'captured combination is displayed'
+        Assert-True ($s.catalog_editor.status -eq 'Key combination recorded') 'capture reports the recorded keys'
+        Send-Text $app 'Debug shortcut' 'description' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.description -eq 'Debug shortcut') 'typing fills the shortcut description'
+        Invoke-Action $app 'editor-save-shortcut' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.status -eq 'Shortcut saved') 'shortcut save reports success'
+        Assert-True ($s.catalog_editor.shortcuts.Count -eq 1) 'new shortcut is listed'
+        Assert-True ($s.catalog_editor.shortcuts[0] -like '*Debug shortcut*') 'shortcut label includes its description'
+        Assert-True ($s.catalog_editor.shortcut_deletable -eq $true) 'custom shortcut is deletable'
+
+        # default protection checks
+        $chromeProfileIndex = 0
+        for ($i = 0; $i -lt $s.catalog_editor.profiles.Count; $i++) {
+            if ($s.catalog_editor.profiles[$i] -like '*chrome.exe*') { $chromeProfileIndex = $i; break }
+        }
+        Invoke-Action $app 'editor-select-profile' @{ index = $chromeProfileIndex } | Out-Null
+        Invoke-Action $app 'editor-select-shortcut' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_deletable -eq $false -and $s.catalog_editor.shortcut_deletable -eq $false) 'default profile and shortcut are protected'
+        $chromeShortcutCount = $s.catalog_editor.shortcuts.Count
+        Invoke-Action $app 'editor-delete-shortcut' | Out-Null
+        Invoke-Action $app 'editor-delete-shortcut' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.shortcuts.Count -eq $chromeShortcutCount) 'default shortcut cannot be deleted'
+        Assert-True ($s.catalog_editor.status -eq 'Default shortcuts cannot be deleted') 'deleting a default shortcut explains the protection'
+        Invoke-Action $app 'editor-select-profile' @{ index = $debugProfileIndex } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_deletable -eq $true) 'custom profile selected again'
+
+        Invoke-Action $app 'editor-close' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.catalog_editor_visible -eq $false) 'catalog editor closes'
+        Assert-True ($s.runtime.monitor -eq 'running') 'monitor resumes after closing the editor'
+
+        # use the new catalog entry in the overlay
+        $debugFg = Invoke-Command $app 'foreground' @{ exe = 'debugapp.exe' }
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 380
+        $s = Get-State $app
+        Assert-True ($s.runtime.session.active_catalog -eq 'Debug App') 'custom profile is selected by executable'
+        Assert-True ($s.overlay.entries -contains 'Debug shortcut') 'custom catalog shortcut is rendered in the overlay'
+        $deliveredBefore = $s.debug.delivered.Count
+        Tap-Key $app 'Enter'
+        Wait-Ms 30
+        $s = Get-State $app
+        Assert-True ($s.runtime.pending.catalog_delivery -eq $true) 'custom catalog delivery waits for Ctrl release'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        Wait-Ms 60
+        $s = Get-State $app
+        $delivery = $s.debug.delivered[-1]
+        Assert-True ($s.debug.delivered.Count -eq ($deliveredBefore + 1)) 'custom catalog shortcut is delivered'
+        Assert-True ($delivery.label -like 'Ctrl+Shift+K*Debug shortcut') 'custom catalog delivery label matches'
+        Assert-True (($delivery.events -join ',') -eq 'Ctrl down,Shift down,K down,K up,Shift up,Ctrl up') 'custom catalog key events match'
+        Assert-True ($delivery.destination -eq $debugFg.result.id) 'custom catalog delivery targets the right window'
+
+        # delete the custom shortcut and profile through the editor
+        Invoke-Action $app 'open-catalog-editor' | Out-Null
+        Invoke-Action $app 'editor-select-profile' @{ index = $debugProfileIndex } | Out-Null
+        Invoke-Action $app 'editor-select-shortcut' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'editor-delete-shortcut' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.status -eq 'Press Delete shortcut again to confirm') 'deleting a custom shortcut requires confirmation'
+        Assert-True ($s.catalog_editor.shortcuts.Count -eq 1) 'shortcut still exists after first delete'
+        Invoke-Action $app 'editor-delete-shortcut' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.shortcuts.Count -eq 0 -and $s.catalog_editor.status -eq 'Shortcut deleted') 'second delete removes the custom shortcut'
+        Invoke-Action $app 'editor-delete-profile' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.status -eq 'Press Delete profile again to confirm') 'deleting a custom profile requires confirmation'
+        Assert-True ($s.catalog_editor.profiles -contains 'Debug App (debugapp.exe)') 'profile still exists after first delete'
+        Invoke-Action $app 'editor-delete-profile' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profiles -notcontains 'Debug App (debugapp.exe)' -and $s.catalog_editor.status -eq 'Profile deleted') 'second delete removes the custom profile'
+        Assert-True ($s.catalog_editor.profiles.Count -eq 17) 'seeded profiles remain after custom deletion'
+        Invoke-Action $app 'editor-close' | Out-Null
+
+        # --- Pause hotkey and monitor lifecycle ---
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Send-Key $app 'Shift' 'down' | Out-Null
+        Tap-Key $app 'F12'
+        Send-Key $app 'Shift' 'up' | Out-Null
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.monitor -eq 'paused') 'Ctrl+Shift+F12 pauses the monitor'
+        Invoke-Command $app 'foreground' @{ exe = 'unknown-app.exe' } | Out-Null
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 380
+        Assert-True ((Get-State $app).overlay.open -eq $false) 'paused monitor ignores Ctrl holds'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        Invoke-Action $app 'resume-monitor' | Out-Null
+        Assert-True ((Get-State $app).runtime.monitor -eq 'running') 'resume-monitor restores listening'
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 360
+        Assert-True ((Get-State $app).overlay.open -eq $true) 'overlay works again after resume'
+        Send-Key $app 'Esc' | Out-Null
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+
+        # --- Persistence across restart ---
+        $quit = Invoke-Command $app 'quit'
+        Assert-True ($quit.ok -eq $true) 'quit command responds'
+        Assert-True ($app.Process.WaitForExit(5000)) 'debug app exits after quit'
+        $app = $null
+
+        $app = Start-DebugApp $dataDir
+        $s = Get-State $app
+        Assert-True ($s.runtime.capture_enabled -eq $true) 'capture preference persists across restart'
+        $fg = Invoke-Command $app 'foreground' @{ exe = 'chrome.exe' }
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        $labels = @($s.history.entries | ForEach-Object { $_.label })
+        Assert-True ($labels -contains 'alpha clipboard') 'clipboard history persists across restart'
+        Assert-True ($labels -contains 'captured after resume') 'new captures persist across restart'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.history.entries.Count -eq 1 -and $s.history.entries[0].label -eq 'Persisted snippet') 'snippet persists across restart'
+        Assert-True ($s.history.entries[0].detail -eq 'Persisted content') 'persisted snippet content matches'
+        Assert-True (($s.history.entries[0].tags -join ',') -eq '#keep') 'persisted snippet tags match'
+        Tap-Key $app 'Esc'
+    } finally {
+        Stop-DebugApp $app
+        if (-not $KeepData) {
+            try { Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue } catch {}
+            try { Remove-Item -Force $app.ErrorLog, ($app.ErrorLog + '.stdout') -ErrorAction SilentlyContinue } catch {}
+        } else {
+            Write-Host "  data kept at $dataDir"
+        }
+    }
+}
+
+function Test-RealIoMode {
+    Write-Host "== Real-IO debug mode =="
+    $dataDir = New-DebugDataDir 'real'
+    $app = Start-DebugApp $dataDir @('--real-io')
+    try {
+        $s = Get-State $app
+        Assert-True ($s.debug.mode -eq 'real-io') 'mode is real-io'
+        Invoke-Action $app 'toggle-capture' | Out-Null
+        $fg = Invoke-Command $app 'foreground' @{ exe = 'chrome.exe' }
+        Assert-True ($fg.ok -eq $true) 'real target window is created and activated'
+        if (-not $fg.ok) { Write-Host "    foreground error: $($fg.error)"; return }
+        $targetId = $fg.result.id
+        $s = Get-State $app
+        Assert-True ($s.foreground -eq $targetId) 'real target is the foreground window'
+        Assert-True (@($s.debug.windows | Where-Object { $_.id -eq $targetId -and $_.exe -eq 'chrome.exe' }).Count -eq 1) 'real target maps to the requested executable'
+
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Wait-Ms 380
+        $s = Get-State $app
+        Assert-True ($s.overlay.open -eq $true -and $s.runtime.session.profile -eq 'Google Chrome') 'overlay opens for the real target with its catalog'
+        Tap-Key $app 'Right'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.overlay.open -eq $true) 'navigation pins the real-io preview'
+        Tap-Key $app 'Enter'
+        Wait-Ms 120
+        $s = Get-State $app
+        Assert-True ($s.runtime.pending.catalog_delivery -eq $false) 'real catalog delivery completes'
+        Assert-True ($s.real_target.keys.Count -ge 2) 'real target window receives the injected shortcut keys'
+        Assert-True (@($s.real_target.keys) -contains '0x11') 'real target receives Ctrl'
+        Assert-True ($s.debug.delivered[-1].label -like '*Open a new window*') 'selected real-io catalog shortcut matches'
+
+        Invoke-Command $app 'clipboard-set' @{ text = 'real clipboard text' } | Out-Null
+        $clip = Invoke-Command $app 'clipboard-get'
+        Assert-True ($clip.result.text -eq 'real clipboard text') 'real clipboard get returns what was set'
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $true) 'real-io manager opens'
+        $labels = @($s.history.entries | ForEach-Object { $_.label })
+        Assert-True ($labels -contains 'real clipboard text') 'real clipboard capture reaches history'
+        Tap-Key $app 'Enter'
+        Wait-Ms 200
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -eq $false) 'real-io paste closes the manager'
+        Assert-True ($s.debug.delivered[-1].label -eq 'paste') 'real-io paste delivery is recorded'
+        Assert-True ($s.real_target.text -eq 'real clipboard text') 'real target receives the pasted text via SendInput'
+        Invoke-Command $app 'target-reset' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.real_target.text -eq '' -and $s.real_target.keys.Count -eq 0) 'target log resets'
+        $closed = Invoke-Command $app 'close-window' @{ id = $targetId }
+        Assert-True ($closed.ok -eq $true) 'real target window closes'
+        $quit = Invoke-Command $app 'quit'
+        Assert-True ($quit.ok -eq $true) 'real-io quit responds'
+        Assert-True ($app.Process.WaitForExit(5000)) 'real-io app exits'
+        $app = $null
+    } finally {
+        Stop-DebugApp $app
+        if (-not $KeepData) {
+            try { Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue } catch {}
+            if ($app) { try { Remove-Item -Force $app.ErrorLog, ($app.ErrorLog + '.stdout') -ErrorAction SilentlyContinue } catch {} }
+        } else {
+            Write-Host "  data kept at $dataDir"
+        }
+    }
+}
+
+if (-not $SkipSimulated) { Test-SimulatedMode }
+if (-not $SkipRealIo) { Test-RealIoMode }
+
+if ($script:Failures -gt 0) {
+    Write-Host ("FAILED: {0} assertion(s)" -f $script:Failures) -ForegroundColor Red
+    exit 1
+}
+Write-Host "All debug smoke assertions passed."

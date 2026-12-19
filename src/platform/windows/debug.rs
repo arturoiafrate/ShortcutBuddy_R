@@ -1,0 +1,1147 @@
+use super::*;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+    net::{TcpListener, TcpStream},
+    path::PathBuf,
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    RegisterClassW, SW_SHOW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+};
+
+const DEBUG_PORT_FILE: &str = "debug-port.txt";
+const DEBUG_TARGET_CLASS: &str = "ShortcutBuddyDebugTarget";
+
+thread_local! {
+    static IN_REQUEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+static PORT_FILE: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+
+pub(crate) fn in_request() -> bool {
+    IN_REQUEST.with(|value| value.get())
+}
+
+pub(crate) fn cleanup() {
+    if let Some(slot) = PORT_FILE.get()
+        && let Ok(mut slot) = slot.lock()
+        && let Some(path) = slot.take()
+    {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+pub(crate) struct Config {
+    pub(crate) real_io: bool,
+    pub(crate) data_dir: PathBuf,
+}
+
+impl Config {
+    pub(crate) fn from_args() -> Result<Option<Self>, Box<dyn std::error::Error>> {
+        let mut debug = false;
+        let mut real_io = false;
+        let mut data_dir: Option<PathBuf> = None;
+        let mut args = std::env::args().skip(1);
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--debug" => debug = true,
+                "--real-io" => real_io = true,
+                "--data-dir" => {
+                    let value = args.next().ok_or("--data-dir requires a directory path")?;
+                    data_dir = Some(PathBuf::from(value));
+                }
+                value if value.starts_with("--data-dir=") => {
+                    data_dir = Some(PathBuf::from(&value["--data-dir=".len()..]));
+                }
+                _ => {}
+            }
+        }
+        if !debug {
+            if real_io || data_dir.is_some() {
+                return Err("--real-io and --data-dir require --debug".into());
+            }
+            return Ok(None);
+        }
+        let data_dir = data_dir.unwrap_or_else(|| std::env::temp_dir().join("ShortcutBuddyDebug"));
+        Ok(Some(Self { real_io, data_dir }))
+    }
+
+    pub(crate) fn prepare_database_path(&self) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        std::fs::create_dir_all(&self.data_dir)?;
+        let port_file = self.data_dir.join(DEBUG_PORT_FILE);
+        if port_file.exists() {
+            let _ = std::fs::remove_file(port_file);
+        }
+        Ok(self.data_dir.join("history.sqlite"))
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Delivery {
+    destination: Option<WindowId>,
+    label: String,
+    events: Vec<String>,
+}
+
+pub(crate) struct Runtime {
+    pub(crate) real_io: bool,
+    pub(crate) foreground: Option<WindowId>,
+    pub(crate) windows: HashMap<isize, String>,
+    pub(crate) next_window: isize,
+    pub(crate) held_keys: HashSet<u32>,
+    pub(crate) clipboard: String,
+    pub(crate) delivered: Vec<Delivery>,
+    pub(crate) real_target: Option<isize>,
+}
+
+impl Runtime {
+    pub(crate) fn new(real_io: bool) -> Self {
+        Self {
+            real_io,
+            foreground: None,
+            windows: HashMap::new(),
+            next_window: 1,
+            held_keys: HashSet::new(),
+            clipboard: String::new(),
+            delivered: Vec::new(),
+            real_target: None,
+        }
+    }
+
+    pub(crate) fn key_down(&self, vk: u32) -> bool {
+        let any = |codes: &[u32]| codes.iter().any(|code| self.held_keys.contains(code));
+        match vk {
+            value if value == VK_CONTROL.0 as u32 || value == 0xA2 || value == 0xA3 => {
+                any(&[VK_CONTROL.0 as u32, 0xA2, 0xA3])
+            }
+            value if value == VK_SHIFT.0 as u32 || value == 0xA0 || value == 0xA1 => {
+                any(&[VK_SHIFT.0 as u32, 0xA0, 0xA1])
+            }
+            0x12 | 0xA4 | 0xA5 => any(&[0x12, 0xA4, 0xA5]),
+            0x5B | 0x5C => any(&[0x5B, 0x5C]),
+            other => self.held_keys.contains(&other),
+        }
+    }
+
+    pub(crate) fn set_key(&mut self, vk: u32, down: bool) {
+        if down {
+            self.held_keys.insert(vk);
+        } else {
+            self.held_keys.remove(&vk);
+        }
+    }
+
+    pub(crate) fn record_delivery(
+        &mut self,
+        destination: Option<WindowId>,
+        events: &[KeyEvent],
+        label: &str,
+    ) {
+        self.delivered.push(Delivery {
+            destination,
+            label: label.to_owned(),
+            events: event_names(events),
+        });
+    }
+}
+
+pub(crate) fn start(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let port = listener.local_addr()?.port();
+    let port_file = config.data_dir.join(DEBUG_PORT_FILE);
+    std::fs::write(&port_file, format!("{port}\n"))?;
+    if let Some(slot) = PORT_FILE.get() {
+        *slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(port_file);
+    } else {
+        let _ = PORT_FILE.set(Mutex::new(Some(port_file)));
+    }
+    eprintln!(
+        "[debug] mode={} data-dir={} listening=http://127.0.0.1:{port}",
+        if config.real_io {
+            "real-io"
+        } else {
+            "simulated"
+        },
+        config.data_dir.display()
+    );
+    let real_io = config.real_io;
+    with_runtime(|runtime| {
+        runtime.debug = Some(Runtime::new(real_io));
+        let _ = runtime.monitor.resume();
+    });
+    thread::Builder::new()
+        .name("shortcutbuddy-debug".into())
+        .spawn(move || {
+            for stream in listener.incoming() {
+                match stream {
+                    Ok(stream) => {
+                        if handle_connection(stream) {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        })?;
+    Ok(())
+}
+
+fn event_names(events: &[KeyEvent]) -> Vec<String> {
+    events
+        .iter()
+        .map(|event| {
+            format!(
+                "{} {}",
+                key_name(event.key),
+                if event.pressed { "down" } else { "up" }
+            )
+        })
+        .collect()
+}
+
+fn key_name(key: ShortcutKey) -> String {
+    match key {
+        ShortcutKey::Control => "Ctrl".into(),
+        ShortcutKey::Shift => "Shift".into(),
+        ShortcutKey::Alt => "Alt".into(),
+        ShortcutKey::Windows => "Win".into(),
+        ShortcutKey::Letter(letter) => char::from(letter).to_string(),
+        ShortcutKey::Digit(number) => number.to_string(),
+        ShortcutKey::Function(number) => format!("F{number}"),
+        ShortcutKey::Named(named) => match named {
+            NamedKey::Backspace => "Backspace".into(),
+            NamedKey::Tab => "Tab".into(),
+            NamedKey::Enter => "Enter".into(),
+            NamedKey::Escape => "Escape".into(),
+            NamedKey::Space => "Space".into(),
+            NamedKey::Delete => "Delete".into(),
+            NamedKey::Insert => "Insert".into(),
+            NamedKey::Home => "Home".into(),
+            NamedKey::End => "End".into(),
+            NamedKey::PageUp => "PageUp".into(),
+            NamedKey::PageDown => "PageDown".into(),
+            NamedKey::Left => "Left".into(),
+            NamedKey::Up => "Up".into(),
+            NamedKey::Right => "Right".into(),
+            NamedKey::Down => "Down".into(),
+            NamedKey::NumpadAdd => "NumpadAdd".into(),
+            NamedKey::NumpadSubtract => "NumpadSubtract".into(),
+            NamedKey::NumpadDivide => "NumpadDivide".into(),
+        },
+        ShortcutKey::Symbol(symbol) => symbol.to_string(),
+    }
+}
+
+fn on_ui<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    let (sender, receiver) = mpsc::channel();
+    slint::invoke_from_event_loop(move || {
+        IN_REQUEST.with(|value| value.set(true));
+        let result = f();
+        IN_REQUEST.with(|value| value.set(false));
+        let _ = sender.send(result);
+    })
+    .map_err(|error| error.to_string())?;
+    receiver
+        .recv_timeout(Duration::from_secs(20))
+        .map_err(|error| error.to_string())
+}
+
+enum Outcome {
+    Ready(Value),
+    Wait(u64),
+    Quit(Value),
+}
+
+fn handle_connection(mut stream: TcpStream) -> bool {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let header_end;
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => return false,
+            Ok(count) => {
+                buffer.extend_from_slice(&chunk[..count]);
+                if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+                    header_end = position + 4;
+                    break;
+                }
+                if buffer.len() > 64 * 1024 {
+                    return false;
+                }
+            }
+            Err(_) => return false,
+        }
+    }
+    let header = String::from_utf8_lossy(&buffer[..header_end]).to_string();
+    let mut lines = header.split("\r\n");
+    let mut request_line = lines.next().unwrap_or("").split_whitespace();
+    let method = request_line.next().unwrap_or("").to_owned();
+    let path = request_line.next().unwrap_or("").to_owned();
+    let mut content_length = 0usize;
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            content_length = value.trim().parse().unwrap_or(0);
+        }
+    }
+    let mut body = buffer[header_end..].to_vec();
+    while body.len() < content_length {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => body.extend_from_slice(&chunk[..count]),
+            Err(_) => return false,
+        }
+    }
+    let body = &body[..content_length.min(body.len())];
+
+    let (status, outcome) = match (method.as_str(), path.as_str()) {
+        ("GET", "/state") => match on_ui(snapshot) {
+            Ok(state) => (200, Outcome::Ready(state)),
+            Err(error) => (500, Outcome::Ready(json!({"ok": false, "error": error}))),
+        },
+        ("POST", "/command") => match serde_json::from_slice::<Value>(body) {
+            Ok(request) => execute_command(request),
+            Err(error) => (
+                400,
+                Outcome::Ready(json!({"ok": false, "error": format!("invalid JSON: {error}")})),
+            ),
+        },
+        _ => (
+            404,
+            Outcome::Ready(json!({"ok": false, "error": "use GET /state or POST /command"})),
+        ),
+    };
+
+    match outcome {
+        Outcome::Ready(response) => {
+            write_response(&mut stream, status, &response);
+            false
+        }
+        Outcome::Wait(ms) => {
+            thread::sleep(Duration::from_millis(ms));
+            write_response(&mut stream, 200, &json!({"ok": true, "waited_ms": ms}));
+            false
+        }
+        Outcome::Quit(response) => {
+            write_response(&mut stream, 200, &response);
+            let _ = stream.flush();
+            QUIT_REQUESTED.store(true, Ordering::Relaxed);
+            let _ = slint::invoke_from_event_loop(exit_application);
+            true
+        }
+    }
+}
+
+fn write_response(stream: &mut TcpStream, status: u16, body: &Value) {
+    let text = body.to_string();
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        404 => "Not Found",
+        _ => "Internal Server Error",
+    };
+    let response = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+        text.len()
+    );
+    let _ = stream.write_all(response.as_bytes());
+    let _ = stream.flush();
+}
+
+fn execute_command(request: Value) -> (u16, Outcome) {
+    let Some(cmd) = request["cmd"].as_str() else {
+        return (
+            400,
+            Outcome::Ready(json!({"ok": false, "error": "missing cmd"})),
+        );
+    };
+    match cmd {
+        "wait" => {
+            let ms = request["ms"].as_u64().unwrap_or(0).min(60_000);
+            (200, Outcome::Wait(ms))
+        }
+        "quit" => (200, Outcome::Quit(json!({"ok": true}))),
+        _ => match on_ui(move || run_command(request)) {
+            Ok(response) => (200, Outcome::Ready(response)),
+            Err(error) => (500, Outcome::Ready(json!({"ok": false, "error": error}))),
+        },
+    }
+}
+
+fn ok_with(result: Value) -> Value {
+    json!({"ok": true, "result": result})
+}
+
+fn run_command(request: Value) -> Value {
+    match request["cmd"].as_str().unwrap_or("") {
+        "state" => ok_with(snapshot()),
+        "key" => command_key(&request),
+        "type" => command_type(&request),
+        "focus" => command_focus(&request),
+        "foreground" => command_foreground(&request),
+        "close-window" => command_close_window(&request),
+        "clipboard-set" => command_clipboard_set(&request),
+        "clipboard-get" => ok_with(json!({"text": app_clipboard_read()})),
+        "action" => match run_action(&request) {
+            Ok(result) => ok_with(result),
+            Err(error) => json!({"ok": false, "error": error}),
+        },
+        "target-reset" => {
+            reset_target_log();
+            ok_with(Value::Null)
+        }
+        other => json!({"ok": false, "error": format!("unknown cmd: {other}")}),
+    }
+}
+
+struct KeySpec {
+    vk: u32,
+    text: String,
+}
+
+fn slint_key(key: slint::platform::Key) -> String {
+    let text: slint::SharedString = key.into();
+    text.to_string()
+}
+
+fn key_spec(name: &str) -> Option<KeySpec> {
+    let special = |vk: u32, key: slint::platform::Key| {
+        Some(KeySpec {
+            vk,
+            text: slint_key(key),
+        })
+    };
+    let name_lower = name.to_ascii_lowercase();
+    match name_lower.as_str() {
+        "ctrl" | "control" => special(VK_CONTROL.0 as u32, slint::platform::Key::Control),
+        "shift" => special(VK_SHIFT.0 as u32, slint::platform::Key::Shift),
+        "alt" => special(0x12, slint::platform::Key::Alt),
+        "win" | "windows" | "meta" => special(0x5B, slint::platform::Key::Meta),
+        "enter" | "return" => special(VK_RETURN.0 as u32, slint::platform::Key::Return),
+        "esc" | "escape" => special(VK_ESCAPE.0 as u32, slint::platform::Key::Escape),
+        "tab" => special(VK_TAB.0 as u32, slint::platform::Key::Tab),
+        "space" | "spacebar" => special(VK_SPACE.0 as u32, slint::platform::Key::Space),
+        "backspace" | "back" => special(VK_BACK.0 as u32, slint::platform::Key::Backspace),
+        "delete" | "del" => special(VK_DELETE.0 as u32, slint::platform::Key::Delete),
+        "insert" | "ins" => special(VK_INSERT.0 as u32, slint::platform::Key::Insert),
+        "up" | "uparrow" => special(VK_UP.0 as u32, slint::platform::Key::UpArrow),
+        "down" | "downarrow" => special(VK_DOWN.0 as u32, slint::platform::Key::DownArrow),
+        "left" | "leftarrow" => special(VK_LEFT.0 as u32, slint::platform::Key::LeftArrow),
+        "right" | "rightarrow" => special(VK_RIGHT.0 as u32, slint::platform::Key::RightArrow),
+        "home" => special(0x24, slint::platform::Key::Home),
+        "end" => special(0x23, slint::platform::Key::End),
+        "pageup" | "pgup" => special(0x21, slint::platform::Key::PageUp),
+        "pagedown" | "pgdn" => special(0x22, slint::platform::Key::PageDown),
+        _ => function_key(&name_lower).or_else(|| single_key(name)),
+    }
+}
+
+fn function_key(name: &str) -> Option<KeySpec> {
+    use slint::platform::Key;
+    let number: u8 = name.strip_prefix('f')?.parse().ok()?;
+    let (vk, text) = match number {
+        1 => (0x70, Key::F1),
+        2 => (0x71, Key::F2),
+        3 => (0x72, Key::F3),
+        4 => (0x73, Key::F4),
+        5 => (0x74, Key::F5),
+        6 => (0x75, Key::F6),
+        7 => (0x76, Key::F7),
+        8 => (0x77, Key::F8),
+        9 => (0x78, Key::F9),
+        10 => (0x79, Key::F10),
+        11 => (0x7A, Key::F11),
+        12 => (0x7B, Key::F12),
+        13 => (0x7C, Key::F13),
+        14 => (0x7D, Key::F14),
+        15 => (0x7E, Key::F15),
+        16 => (0x7F, Key::F16),
+        17 => (0x80, Key::F17),
+        18 => (0x81, Key::F18),
+        19 => (0x82, Key::F19),
+        20 => (0x83, Key::F20),
+        21 => (0x84, Key::F21),
+        22 => (0x85, Key::F22),
+        23 => (0x86, Key::F23),
+        24 => (0x87, Key::F24),
+        _ => return None,
+    };
+    Some(KeySpec {
+        vk,
+        text: slint_key(text),
+    })
+}
+
+fn single_key(name: &str) -> Option<KeySpec> {
+    let mut chars = name.chars();
+    let character = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    let upper = character.to_ascii_uppercase();
+    let (vk, text) = if upper.is_ascii_alphabetic() {
+        (upper as u32, character.to_ascii_lowercase().to_string())
+    } else if character.is_ascii_digit() {
+        (character as u32, character.to_string())
+    } else {
+        let vk = match character {
+            ' ' => 0x20,
+            '+' | '=' => 0xBB,
+            ',' => 0xBC,
+            '-' => 0xBD,
+            '.' => 0xBE,
+            '/' => 0xBF,
+            '`' => 0xC0,
+            '[' => 0xDB,
+            '\\' => 0xDC,
+            ']' => 0xDD,
+            ';' => 0xBA,
+            '\'' => 0xDE,
+            _ => return None,
+        };
+        (vk, character.to_string())
+    };
+    Some(KeySpec { vk, text })
+}
+
+fn slint_target() -> Option<&'static str> {
+    with_runtime(|runtime| {
+        if runtime.catalog_editor_visible {
+            Some("catalog-editor")
+        } else if runtime.snippet_editor_visible {
+            Some("snippet-editor")
+        } else if runtime.history_visible {
+            Some("history")
+        } else if runtime.session.is_visible() {
+            Some("overlay")
+        } else {
+            None
+        }
+    })
+}
+
+fn dispatch_to_slint(target: &str, text: &str, down: bool) {
+    match target {
+        "catalog-editor" => ui::dispatch_catalog_key(text, down),
+        "snippet-editor" | "history" => ui::dispatch_history_key(text, down),
+        "overlay" => ui::dispatch_overlay_key(text, down),
+        _ => {}
+    }
+}
+
+fn send_key(spec: &KeySpec, down: bool) -> bool {
+    let swallow = process_key_event(spec.vk, 0, down, false);
+    if !swallow && let Some(target) = slint_target() {
+        dispatch_to_slint(target, &spec.text, down);
+    }
+    swallow
+}
+
+fn command_key(request: &Value) -> Value {
+    let Some(name) = request["key"].as_str() else {
+        return json!({"ok": false, "error": "missing key"});
+    };
+    let Some(spec) = key_spec(name) else {
+        return json!({"ok": false, "error": format!("unknown key: {name}")});
+    };
+    let action = request["action"].as_str().unwrap_or("tap");
+    let swallowed = match action {
+        "down" => vec![send_key(&spec, true)],
+        "up" => vec![send_key(&spec, false)],
+        "tap" => {
+            let down = send_key(&spec, true);
+            let up = send_key(&spec, false);
+            vec![down, up]
+        }
+        other => return json!({"ok": false, "error": format!("unknown key action: {other}")}),
+    };
+    ok_with(json!({"swallowed": swallowed}))
+}
+
+fn focus_field(field: &str) -> bool {
+    match field {
+        "snippet-title" | "snippet-content" | "snippet-tags" => ui::focus_snippet_field(field),
+        "app-name" | "display-name" | "filter" | "description" => ui::focus_catalog_field(field),
+        _ => false,
+    }
+}
+
+fn command_focus(request: &Value) -> Value {
+    let Some(field) = request["field"].as_str() else {
+        return json!({"ok": false, "error": "missing field"});
+    };
+    ok_with(json!({"focused": focus_field(field)}))
+}
+
+fn command_type(request: &Value) -> Value {
+    let text = request["text"].as_str().unwrap_or("");
+    if let Some(field) = request["field"].as_str()
+        && !focus_field(field)
+    {
+        return json!({"ok": false, "error": format!("unknown field: {field}")});
+    }
+    let (catalog_visible, snippet_visible, overlay_searching, history_visible, search_open) =
+        with_runtime(|runtime| {
+            (
+                runtime.catalog_editor_visible,
+                runtime.snippet_editor_visible,
+                runtime.session.is_searching(),
+                runtime.history_visible,
+                runtime.history_search_open,
+            )
+        });
+    let target = if catalog_visible {
+        "catalog-editor"
+    } else if snippet_visible {
+        "snippet-editor"
+    } else if overlay_searching {
+        "overlay-search"
+    } else if history_visible && search_open {
+        "history-search"
+    } else {
+        "none"
+    };
+    match target {
+        "catalog-editor" | "snippet-editor" => {
+            for character in text.chars() {
+                let piece = character.to_string();
+                dispatch_to_slint(target, &piece, true);
+                dispatch_to_slint(target, &piece, false);
+            }
+        }
+        "overlay-search" => {
+            change_search_query(|query| query.push_str(text));
+        }
+        "history-search" => {
+            with_runtime(|runtime| {
+                if runtime.snippet_mode {
+                    runtime.snippet_query.push_str(text);
+                } else {
+                    runtime.history_query.push_str(text);
+                }
+                runtime.history_search_focused = true;
+            });
+            update_history_view();
+        }
+        _ => {}
+    }
+    ok_with(json!({"target": target, "typed": text}))
+}
+
+fn command_clipboard_set(request: &Value) -> Value {
+    let Some(text) = request["text"].as_str() else {
+        return json!({"ok": false, "error": "missing text"});
+    };
+    if !app_is_virtual() {
+        let written =
+            with_runtime(|runtime| runtime.debug.as_ref().is_some_and(|debug| debug.real_io));
+        if written && set_clipboard_text(text).is_err() {
+            return json!({"ok": false, "error": "could not write the real clipboard"});
+        }
+    }
+    #[cfg(debug_assertions)]
+    with_runtime(|runtime| {
+        if let Some(debug) = runtime.debug.as_mut()
+            && !debug.real_io
+        {
+            debug.clipboard = text.to_owned();
+        }
+    });
+    capture_clipboard_text(text.to_owned());
+    ok_with(Value::Null)
+}
+
+fn notify_foreground_changed(foreground: WindowId) {
+    let history_open = with_runtime(|runtime| runtime.history_visible);
+    if history_open {
+        close_history();
+    }
+    apply_foreground_to_session(Some(foreground));
+}
+
+fn command_foreground(request: &Value) -> Value {
+    let real_io = with_runtime(|runtime| runtime.debug.as_ref().is_some_and(|debug| debug.real_io));
+    if let Some(id) = request["id"].as_i64() {
+        let window = WindowId(id as isize);
+        if !app_window_exists(window) {
+            return json!({"ok": false, "error": format!("unknown window id {id}")});
+        }
+        if real_io && !force_foreground(window) {
+            return json!({"ok": false, "error": "Windows refused to activate the window"});
+        }
+        notify_foreground_changed(window);
+        return ok_with(json!({"id": window.0}));
+    }
+    let Some(exe) = request["exe"].as_str() else {
+        return json!({"ok": false, "error": "missing exe or id"});
+    };
+    let window = if real_io {
+        create_or_reuse_real_target(exe)
+    } else {
+        Ok(with_runtime(|runtime| {
+            let debug = runtime.debug.as_mut().expect("debug runtime");
+            let raw = debug.next_window;
+            debug.next_window += 1;
+            debug.windows.insert(raw, exe.to_owned());
+            let window = WindowId(raw);
+            debug.foreground = Some(window);
+            window
+        }))
+    };
+    let window = match window {
+        Ok(window) => window,
+        Err(error) => return json!({"ok": false, "error": error}),
+    };
+    if real_io && !force_foreground(window) {
+        return json!({"ok": false, "error": "Windows refused to activate the debug target window"});
+    }
+    notify_foreground_changed(window);
+    ok_with(json!({"id": window.0, "exe": exe}))
+}
+
+fn command_close_window(request: &Value) -> Value {
+    let id = request["id"].as_i64().map(|value| value as isize);
+    let target = match id {
+        Some(raw) => Some(WindowId(raw)),
+        None => app_foreground(),
+    };
+    let Some(target) = target else {
+        return json!({"ok": false, "error": "no foreground window to close"});
+    };
+    let real_io = with_runtime(|runtime| runtime.debug.as_ref().is_some_and(|debug| debug.real_io));
+    if real_io {
+        if !unsafe { IsWindow(Some(HWND(target.0 as *mut _))).as_bool() } {
+            return json!({"ok": false, "error": "window does not exist"});
+        }
+        unsafe {
+            let _ = DestroyWindow(HWND(target.0 as *mut _));
+        }
+        let still_real_target = with_runtime(|runtime| {
+            runtime
+                .debug
+                .as_ref()
+                .is_some_and(|debug| debug.real_target == Some(target.0))
+        });
+        if still_real_target {
+            reset_target_log();
+            with_runtime(|runtime| {
+                if let Some(debug) = runtime.debug.as_mut() {
+                    debug.real_target = None;
+                }
+            });
+        }
+    }
+    with_runtime(|runtime| {
+        if let Some(debug) = runtime.debug.as_mut() {
+            debug.windows.remove(&target.0);
+            if debug.foreground == Some(target) {
+                debug.foreground = None;
+            }
+        }
+    });
+    let history_open = with_runtime(|runtime| runtime.history_visible);
+    if history_open {
+        close_history();
+    }
+    let foreground = app_foreground();
+    apply_foreground_to_session(foreground);
+    ok_with(json!({"closed": target.0}))
+}
+
+fn run_action(request: &Value) -> Result<Value, String> {
+    let Some(name) = request["name"].as_str() else {
+        return Err("missing action name".into());
+    };
+    let index = request["index"].as_i64().unwrap_or(-1) as i32;
+    let text = request["text"].as_str().unwrap_or("");
+    let text2 = request["text2"].as_str().unwrap_or("");
+    match name {
+        "open-history" => open_history(),
+        "open-catalog-editor" => open_catalog_editor(),
+        "toggle-capture" => toggle_capture(),
+        "capture-pause" => pause_capture(),
+        "capture-resume" => resume_capture(),
+        "pause-monitor" => pause_monitor(),
+        "resume-monitor" => resume_monitor(),
+        "exit" => exit_application(),
+        "history-mode-clipboard" => {
+            handle_history_action(0, index, "".into(), "".into(), "".into())
+        }
+        "history-mode-snippet" => handle_history_action(1, index, "".into(), "".into(), "".into()),
+        "snippet-new" => handle_history_action(2, index, "".into(), "".into(), "".into()),
+        "snippet-edit" => handle_history_action(3, index, "".into(), "".into(), "".into()),
+        "snippet-delete" => handle_history_action(4, index, "".into(), "".into(), "".into()),
+        "snippet-save" => {
+            let editor = ui::debug_snapshot_history();
+            let title = editor["snippet_title"].as_str().unwrap_or("").to_owned();
+            let content = editor["snippet_content"].as_str().unwrap_or("").to_owned();
+            let tags = editor["snippet_tags"].as_str().unwrap_or("").to_owned();
+            handle_history_action(5, -1, title.into(), content.into(), tags.into());
+        }
+        "snippet-editor-cancel" => handle_history_action(6, -1, "".into(), "".into(), "".into()),
+        "snippet-delete-confirm" => {
+            handle_history_action(7, index, "".into(), "".into(), "".into())
+        }
+        "snippet-delete-cancel" => handle_history_action(8, index, "".into(), "".into(), "".into()),
+        "history-close" => handle_history_action(9, -1, "".into(), "".into(), "".into()),
+        "history-up" => handle_history_action(10, index, "".into(), "".into(), "".into()),
+        "history-down" => handle_history_action(11, index, "".into(), "".into(), "".into()),
+        "editor-select-profile" => handle_catalog_editor_action(0, index, "", ""),
+        "editor-select-shortcut" => handle_catalog_editor_action(1, index, "", ""),
+        "editor-filter" => handle_catalog_editor_action(2, 0, text, ""),
+        "editor-save-profile" => {
+            let editor = ui::debug_snapshot_catalog_editor();
+            let app_name = editor["app_name"].as_str().unwrap_or("").to_owned();
+            let display_name = editor["display_name"].as_str().unwrap_or("").to_owned();
+            handle_catalog_editor_action(3, 0, &app_name, &display_name);
+        }
+        "editor-delete-profile" => handle_catalog_editor_action(4, 0, "", ""),
+        "editor-new-profile" => handle_catalog_editor_action(5, 0, "", ""),
+        "editor-save-shortcut" => {
+            let editor = ui::debug_snapshot_catalog_editor();
+            let keys = editor["keys"].as_str().unwrap_or("").to_owned();
+            let description = editor["description"].as_str().unwrap_or("").to_owned();
+            handle_catalog_editor_action(6, 0, &keys, &description);
+        }
+        "editor-new-shortcut" => handle_catalog_editor_action(7, 0, "", ""),
+        "editor-delete-shortcut" => handle_catalog_editor_action(8, 0, "", ""),
+        "editor-restore-keys" => handle_catalog_editor_action(9, 0, "", ""),
+        "editor-start-capture" => handle_catalog_editor_action(10, 0, "", ""),
+        "editor-close" => handle_catalog_editor_action(11, 0, "", ""),
+        "editor-set-app-name" => handle_catalog_editor_action(12, 0, text, ""),
+        "editor-set-display-name" => handle_catalog_editor_action(13, 0, text, ""),
+        "editor-set-description" => handle_catalog_editor_action(14, 0, text, ""),
+        _ => return Err(format!("unknown action: {name}")),
+    }
+    let _ = text2;
+    Ok(Value::Null)
+}
+
+fn snapshot() -> Value {
+    let runtime_state = with_runtime(|runtime| {
+        let monitor = match runtime.monitor {
+            MonitorState::Running => "running",
+            MonitorState::Paused => "paused",
+            MonitorState::Exited => "exited",
+        };
+        json!({
+            "monitor": monitor,
+            "capture_enabled": runtime.capture_enabled,
+            "capture_paused": runtime.capture_paused,
+            "history_visible": runtime.history_visible,
+            "history_destination": runtime.history_destination.map(|window| window.0),
+            "snippet_editor_visible": runtime.snippet_editor_visible,
+            "catalog_editor_visible": runtime.catalog_editor_visible,
+            "snippet_query": runtime.snippet_query,
+            "history_query": runtime.history_query,
+            "history_search_open": runtime.history_search_open,
+            "history_search_focused": runtime.history_search_focused,
+            "session": {
+                "visible": runtime.session.is_visible(),
+                "searching": runtime.session.is_searching(),
+                "selected": runtime.session.selected(),
+                "destination": runtime.session.destination().map(|window| window.0),
+                "profile": runtime.session.profile().map(|profile| shortcuts::profile(profile).name),
+                "pending": runtime.session.has_pending(),
+                "active_catalog": runtime.active_catalog.as_ref().map(|catalog| catalog.name.clone()),
+            },
+            "pending": {
+                "shortcut_delivery": runtime.pending_delivery.is_some(),
+                "catalog_delivery": runtime.pending_catalog_delivery.is_some(),
+                "history_paste": runtime.pending_history_paste.is_some(),
+                "editor_delete": runtime.pending_editor_delete.is_some(),
+            },
+            "editor": {
+                "key_capture": runtime.key_capture.is_some(),
+                "profile_id": runtime.editor_profile_id,
+                "shortcut_id": runtime.editor_shortcut_id,
+                "keys_storage": runtime.editor_keys_storage,
+                "profile_dirty": runtime.editor_profile_dirty,
+                "shortcut_dirty": runtime.editor_shortcut_dirty,
+            },
+        })
+    });
+    let debug_state = with_runtime(|runtime| {
+        runtime.debug.as_ref().map(|debug| {
+            let mut windows: Vec<Value> = debug
+                .windows
+                .iter()
+                .map(|(id, exe)| json!({"id": id, "exe": exe}))
+                .collect();
+            windows.sort_by_key(|window| window["id"].as_i64().unwrap_or(0));
+            let mut held: Vec<u32> = debug.held_keys.iter().copied().collect();
+            held.sort_unstable();
+            json!({
+                "mode": if debug.real_io { "real-io" } else { "simulated" },
+                "real_io": debug.real_io,
+                "foreground": if debug.real_io { None } else { debug.foreground.map(|window| window.0) },
+                "windows": windows,
+                "held_keys": held,
+                "clipboard": if debug.real_io { None } else { Some(debug.clipboard.clone()) },
+                "delivered": debug.delivered.iter().map(|delivery| json!({
+                    "destination": delivery.destination.map(|window| window.0),
+                    "label": delivery.label,
+                    "events": delivery.events,
+                })).collect::<Vec<_>>(),
+            })
+        })
+    });
+    let foreground = app_foreground().map(|window| window.0);
+    let clipboard =
+        if with_runtime(|runtime| runtime.debug.as_ref().is_some_and(|debug| !debug.real_io)) {
+            None
+        } else {
+            app_clipboard_read()
+        };
+    let target = target_snapshot();
+    json!({
+        "ok": true,
+        "runtime": runtime_state,
+        "overlay": ui::debug_snapshot_overlay(),
+        "history": ui::debug_snapshot_history(),
+        "catalog_editor": ui::debug_snapshot_catalog_editor(),
+        "debug": debug_state,
+        "foreground": foreground,
+        "clipboard": clipboard,
+        "real_target": target,
+    })
+}
+
+// ---- real-io test target ----------------------------------------------------
+
+#[derive(Default)]
+struct TargetLog {
+    keys: Vec<u32>,
+    text: String,
+    ctrl_down: bool,
+}
+
+fn target_log() -> &'static Mutex<TargetLog> {
+    static LOG: OnceLock<Mutex<TargetLog>> = OnceLock::new();
+    LOG.get_or_init(|| Mutex::new(TargetLog::default()))
+}
+
+fn reset_target_log() {
+    if let Ok(mut log) = target_log().lock() {
+        log.keys.clear();
+        log.text.clear();
+        log.ctrl_down = false;
+    }
+}
+
+fn target_snapshot() -> Value {
+    let log = target_log()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    json!({
+        "keys": log.keys.iter().map(|vk| format!("{vk:#x}")).collect::<Vec<_>>(),
+        "text": log.text,
+    })
+}
+
+unsafe extern "system" fn debug_target_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            let vk = wparam.0 as u32;
+            let is_ctrl = matches!(vk, 0x11 | 0xA2 | 0xA3);
+            let paste = if let Ok(mut log) = target_log().lock() {
+                if is_ctrl {
+                    log.ctrl_down = true;
+                }
+                log.keys.push(vk);
+                vk == 0x56 && log.ctrl_down
+            } else {
+                false
+            };
+            if paste
+                && let Some(text) = read_clipboard_text(None)
+                && let Ok(mut log) = target_log().lock()
+            {
+                log.text.push_str(&text);
+            }
+            LRESULT(0)
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_KEYUP
+        | windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYUP => {
+            let vk = wparam.0 as u32;
+            if matches!(vk, 0x11 | 0xA2 | 0xA3)
+                && let Ok(mut log) = target_log().lock()
+            {
+                log.ctrl_down = false;
+            }
+            LRESULT(0)
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_CHAR => {
+            let code = wparam.0 as u32;
+            if code >= 0x20
+                && code != 0x7F
+                && let Some(character) = char::from_u32(code)
+                && let Ok(mut log) = target_log().lock()
+            {
+                log.text.push(character);
+            }
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+fn create_or_reuse_real_target(exe: &str) -> Result<WindowId, String> {
+    let existing =
+        with_runtime(|runtime| runtime.debug.as_ref().and_then(|debug| debug.real_target));
+    if let Some(raw) = existing
+        && unsafe { IsWindow(Some(HWND(raw as *mut _))).as_bool() }
+    {
+        with_runtime(|runtime| {
+            if let Some(debug) = runtime.debug.as_mut() {
+                debug.windows.insert(raw, exe.to_owned());
+            }
+        });
+        return Ok(WindowId(raw));
+    }
+
+    let class_name: Vec<u16> = DEBUG_TARGET_CLASS.encode_utf16().chain(Some(0)).collect();
+    let title: Vec<u16> = "ShortcutBuddy debug target"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let instance = unsafe { GetModuleHandleW(None) }.map_err(|error| error.to_string())?;
+    let class = WNDCLASSW {
+        lpfnWndProc: Some(debug_target_proc),
+        hInstance: HINSTANCE(instance.0),
+        lpszClassName: windows::core::PCWSTR(class_name.as_ptr()),
+        ..Default::default()
+    };
+    unsafe {
+        let _ = RegisterClassW(&class);
+    }
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            windows::core::PCWSTR(title.as_ptr()),
+            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            120,
+            120,
+            520,
+            260,
+            None,
+            None,
+            Some(HINSTANCE(instance.0)),
+            None,
+        )
+    }
+    .map_err(|error| format!("could not create debug target window: {error}"))?;
+    let raw = hwnd.0 as isize;
+    reset_target_log();
+    with_runtime(|runtime| {
+        if let Some(debug) = runtime.debug.as_mut() {
+            debug.real_target = Some(raw);
+            debug.windows.insert(raw, exe.to_owned());
+            debug.foreground = Some(WindowId(raw));
+        }
+    });
+    Ok(WindowId(raw))
+}
+
+fn force_foreground(window: WindowId) -> bool {
+    let hwnd = HWND(window.0 as *mut _);
+    let current_thread = unsafe { GetCurrentThreadId() };
+    let foreground = unsafe { GetForegroundWindow() };
+    let foreground_thread = unsafe { GetWindowThreadProcessId(foreground, None) };
+    let attached = foreground_thread != 0
+        && foreground_thread != current_thread
+        && unsafe { AttachThreadInput(current_thread, foreground_thread, true).as_bool() };
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+    }
+    if attached {
+        unsafe {
+            let _ = AttachThreadInput(current_thread, foreground_thread, false);
+        }
+    }
+    let current = unsafe { GetForegroundWindow() };
+    current == hwnd
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simulated_modifier_state_tracks_left_right_aliases() {
+        let mut runtime = Runtime::new(false);
+        assert!(!runtime.key_down(VK_CONTROL.0 as u32));
+        runtime.set_key(0xA2, true);
+        assert!(runtime.key_down(0x11));
+        assert!(runtime.key_down(0xA3));
+        runtime.set_key(0xA2, false);
+        assert!(!runtime.key_down(0x11));
+        runtime.set_key(VK_SHIFT.0 as u32, true);
+        runtime.set_key(0x12, true);
+        assert!(runtime.key_down(VK_SHIFT.0 as u32));
+        assert!(runtime.key_down(0xA5));
+        runtime.set_key(0x12, false);
+        assert!(!runtime.key_down(0x12));
+    }
+
+    #[test]
+    fn debug_key_names_map_command_tokens_and_printable_keys() {
+        let key = key_spec("Enter").expect("enter");
+        assert_eq!(key.vk, VK_RETURN.0 as u32);
+        let f12 = key_spec("F12").expect("f12");
+        assert_eq!(f12.vk, 0x7B);
+        let letter = key_spec("v").expect("letter");
+        assert_eq!(letter.vk, 0x56);
+        assert_eq!(letter.text, "v");
+        assert_eq!(key_spec("Right").expect("right").vk, VK_RIGHT.0 as u32);
+        assert!(key_spec("NotAKey").is_none());
+    }
+
+    #[test]
+    fn delivery_records_readable_events_and_destination() {
+        let mut runtime = Runtime::new(false);
+        let events = [
+            KeyEvent {
+                key: ShortcutKey::Control,
+                pressed: true,
+            },
+            KeyEvent {
+                key: ShortcutKey::Letter(b'V'),
+                pressed: true,
+            },
+            KeyEvent {
+                key: ShortcutKey::Letter(b'V'),
+                pressed: false,
+            },
+            KeyEvent {
+                key: ShortcutKey::Control,
+                pressed: false,
+            },
+        ];
+        runtime.record_delivery(Some(WindowId(7)), &events, "paste");
+        let delivery = &runtime.delivered[0];
+        assert_eq!(delivery.destination, Some(WindowId(7)));
+        assert_eq!(delivery.label, "paste");
+        assert_eq!(delivery.events, ["Ctrl down", "V down", "V up", "Ctrl up"]);
+    }
+}

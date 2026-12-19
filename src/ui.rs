@@ -1,7 +1,23 @@
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use raw_window_handle::HasWindowHandle;
 use slint::{ComponentHandle, ModelRc, VecModel};
+
+static HEADLESS: AtomicBool = AtomicBool::new(false);
+
+#[cfg(debug_assertions)]
+pub(crate) fn set_headless(enabled: bool) {
+    HEADLESS.store(enabled, Ordering::Relaxed);
+}
+
+pub(crate) fn is_headless() -> bool {
+    HEADLESS.load(Ordering::Relaxed)
+}
 
 thread_local! {
     static OVERLAY: RefCell<Option<slint::Weak<ShortcutOverlay>>> =
@@ -456,6 +472,18 @@ slint::slint! {
             snippet-title-input.focus();
         }
 
+        public function focus-snippet-title-input() {
+            snippet-title-input.focus();
+        }
+
+        public function focus-snippet-content-input() {
+            snippet-content-input.focus();
+        }
+
+        public function focus-snippet-tags-input() {
+            snippet-tags-input.focus();
+        }
+
         manager-key-scope := FocusScope {
             width: 100%;
             height: 100%;
@@ -906,7 +934,7 @@ slint::slint! {
                         background: #10131b;
                         border-width: 1px;
                         border-color: #505064;
-                        TextEdit {
+                        snippet-content-input := TextEdit {
                             x: 8px;
                             y: 6px;
                             width: parent.width - 16px;
@@ -920,7 +948,7 @@ slint::slint! {
                         background: #10131b;
                         border-width: 1px;
                         border-color: #505064;
-                        TextInput {
+                        snippet-tags-input := TextInput {
                             x: 8px;
                             width: parent.width - 16px;
                             height: 100%;
@@ -984,12 +1012,16 @@ slint::slint! {
         in-out property<string> text;
         callback edited(string);
 
+        public function focus-input() {
+            input.focus();
+        }
+
         height: 32px;
         background: #292932;
         border-width: 1px;
         border-color: #505064;
 
-        TextInput {
+        input := TextInput {
             x: 8px;
             width: parent.width - 16px;
             height: 100%;
@@ -1077,6 +1109,22 @@ slint::slint! {
             capture-scope.focus();
         }
 
+        public function focus-app-name-input() {
+            app-name-input.focus-input();
+        }
+
+        public function focus-display-name-input() {
+            display-name-input.focus-input();
+        }
+
+        public function focus-filter-input() {
+            filter-input.focus-input();
+        }
+
+        public function focus-description-input() {
+            description-input.focus-input();
+        }
+
         capture-scope := FocusScope {
             x: 0;
             y: 0;
@@ -1122,12 +1170,12 @@ slint::slint! {
                 VerticalLayout {
                     spacing: 5px;
                     Text { text: "Executable file name (unique, e.g. app.exe)"; color: #aaa; }
-                    EditorInput {
+                    app-name-input := EditorInput {
                         text <=> root.app-name;
                         edited(text) => { root.action(12, 0, text, ""); }
                     }
                     Text { text: "Display name"; color: #aaa; }
-                    EditorInput {
+                    display-name-input := EditorInput {
                         text <=> root.display-name;
                         edited(text) => { root.action(13, 0, text, ""); }
                     }
@@ -1147,7 +1195,7 @@ slint::slint! {
                         }
                     }
                     Text { text: "Filter shortcuts"; color: #aaa; }
-                    EditorInput {
+                    filter-input := EditorInput {
                         text <=> root.filter;
                         edited(text) => { root.action(2, 0, text, ""); }
                     }
@@ -1162,7 +1210,7 @@ slint::slint! {
                         }
                     }
                     Text { text: "Description"; color: #aaa; }
-                    EditorInput {
+                    description-input := EditorInput {
                         text <=> root.description;
                         edited(text) => { root.action(14, 0, text, ""); }
                     }
@@ -1367,6 +1415,9 @@ pub(crate) fn set_catalog_editor_capture(keys: &str, status: &str, capture_activ
 }
 
 pub(crate) fn show_catalog_editor() -> bool {
+    if is_headless() {
+        return true;
+    }
     CATALOG_EDITOR.with(|editor| {
         editor
             .borrow()
@@ -1384,6 +1435,9 @@ pub(crate) fn focus_catalog_editor_capture() {
 }
 
 pub(crate) fn hide_catalog_editor() {
+    if is_headless() {
+        return;
+    }
     CATALOG_EDITOR.with(|editor| {
         if let Some(component) = editor.borrow().as_ref() {
             let _ = component.window().hide();
@@ -1392,6 +1446,9 @@ pub(crate) fn hide_catalog_editor() {
 }
 
 pub(crate) fn show_history() -> bool {
+    if is_headless() {
+        return true;
+    }
     HISTORY.with(|history| {
         history
             .borrow()
@@ -1401,6 +1458,9 @@ pub(crate) fn show_history() -> bool {
 }
 
 pub(crate) fn hide_history() {
+    if is_headless() {
+        return;
+    }
     HISTORY.with(|history| {
         if let Some(component) = history.borrow().as_ref() {
             let _ = component.window().hide();
@@ -1565,10 +1625,16 @@ pub(crate) fn focus_history_manager() {
 }
 
 pub(crate) fn history_hwnd() -> Option<isize> {
+    if is_headless() {
+        return None;
+    }
     HISTORY.with(|history| history.borrow().as_ref().and_then(hwnd_for_history))
 }
 
 pub(crate) fn catalog_editor_hwnd() -> Option<isize> {
+    if is_headless() {
+        return None;
+    }
     CATALOG_EDITOR.with(|editor| editor.borrow().as_ref().and_then(hwnd_for_editor))
 }
 
@@ -1597,6 +1663,9 @@ fn hwnd_for(component: &ShortcutOverlay) -> Option<isize> {
 }
 
 pub(crate) fn hwnd() -> Option<isize> {
+    if is_headless() {
+        return None;
+    }
     OVERLAY.with(|overlay| {
         overlay
             .borrow()
@@ -1754,6 +1823,180 @@ pub(crate) fn set_status(status: &str) {
 pub(crate) fn selected_entry(profile: crate::shortcuts::ProfileId, index: usize) -> &'static str {
     let shortcuts = crate::shortcuts::profile(profile).shortcuts;
     shortcuts[index.min(shortcuts.len() - 1)].label
+}
+
+#[cfg(debug_assertions)]
+fn dispatch_key_to(window: &slint::Window, text: &str, down: bool) {
+    use slint::platform::WindowEvent;
+    let event = if down {
+        WindowEvent::KeyPressed { text: text.into() }
+    } else {
+        WindowEvent::KeyReleased { text: text.into() }
+    };
+    let _ = window.dispatch_event_with_result(event);
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn dispatch_history_key(text: &str, down: bool) {
+    HISTORY.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            dispatch_key_to(component.window(), text, down);
+        }
+    });
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn dispatch_catalog_key(text: &str, down: bool) {
+    CATALOG_EDITOR.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            dispatch_key_to(component.window(), text, down);
+        }
+    });
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn dispatch_overlay_key(text: &str, down: bool) {
+    OVERLAY.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref().and_then(slint::Weak::upgrade) {
+            dispatch_key_to(component.window(), text, down);
+        }
+    });
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn focus_snippet_field(field: &str) -> bool {
+    HISTORY.with(|slot| {
+        let borrowed = slot.borrow();
+        let Some(component) = borrowed.as_ref() else {
+            return false;
+        };
+        match field {
+            "title" | "snippet-title" => component.invoke_focus_snippet_title_input(),
+            "content" | "snippet-content" => component.invoke_focus_snippet_content_input(),
+            "tags" | "snippet-tags" => component.invoke_focus_snippet_tags_input(),
+            _ => return false,
+        }
+        true
+    })
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn focus_catalog_field(field: &str) -> bool {
+    CATALOG_EDITOR.with(|slot| {
+        let borrowed = slot.borrow();
+        let Some(component) = borrowed.as_ref() else {
+            return false;
+        };
+        match field {
+            "app-name" | "app_name" => component.invoke_focus_app_name_input(),
+            "display-name" | "display_name" => component.invoke_focus_display_name_input(),
+            "filter" => component.invoke_focus_filter_input(),
+            "description" => component.invoke_focus_description_input(),
+            _ => return false,
+        }
+        true
+    })
+}
+
+#[cfg(debug_assertions)]
+fn model_strings(model: &ModelRc<slint::SharedString>) -> Vec<String> {
+    use slint::Model as _;
+    model.iter().map(|value| value.to_string()).collect()
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn debug_snapshot_overlay() -> serde_json::Value {
+    OVERLAY.with(|slot| {
+        let Some(component) = slot.borrow().as_ref().and_then(slint::Weak::upgrade) else {
+            return serde_json::Value::Null;
+        };
+        serde_json::json!({
+            "open": component.get_overlay_open(),
+            "current": component.get_current(),
+            "status": component.get_status().to_string(),
+            "entries": model_strings(&component.get_entries()),
+            "favorites": model_strings(&component.get_favorites()),
+            "favorite_count": component.get_favorite_count(),
+            "entry_count": component.get_entry_count(),
+            "query": component.get_query().to_string(),
+            "searching": component.get_searching(),
+            "has_entries": component.get_has_entries(),
+        })
+    })
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn debug_snapshot_history() -> serde_json::Value {
+    HISTORY.with(|slot| {
+        let borrowed = slot.borrow();
+        let Some(component) = borrowed.as_ref() else {
+            return serde_json::Value::Null;
+        };
+        let rows: Vec<serde_json::Value> = {
+            use slint::Model as _;
+            component
+                .get_entries()
+                .iter()
+                .map(|row| {
+                    let tags: Vec<String> =
+                        row.tags.iter().map(|tag| tag.label.to_string()).collect();
+                    serde_json::json!({
+                        "label": row.label.to_string(),
+                        "detail": row.detail.to_string(),
+                        "tags": tags,
+                    })
+                })
+                .collect()
+        };
+        serde_json::json!({
+            "pinned_entries": model_strings(&component.get_pinned_entries()),
+            "pinned_types": model_strings(&component.get_pinned_types()),
+            "entries": rows,
+            "pinned_current": component.get_pinned_current(),
+            "entry_current": component.get_entry_current(),
+            "current": component.get_current(),
+            "query": component.get_query().to_string(),
+            "preview_title": component.get_preview_title().to_string(),
+            "preview_content": component.get_preview_content().to_string(),
+            "search_open": component.get_search_open(),
+            "search_focused": component.get_search_focused(),
+            "snippet_mode": component.get_snippet_mode(),
+            "snippet_editor_open": component.get_snippet_editor_open(),
+            "snippet_editor_new": component.get_snippet_editor_new(),
+            "snippet_title": component.get_snippet_title().to_string(),
+            "snippet_content": component.get_snippet_content().to_string(),
+            "snippet_tags": component.get_snippet_tags().to_string(),
+            "snippet_editor_error": component.get_snippet_editor_error().to_string(),
+            "delete_confirmation": component.get_delete_confirmation(),
+            "delete_title": component.get_delete_title().to_string(),
+        })
+    })
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn debug_snapshot_catalog_editor() -> serde_json::Value {
+    CATALOG_EDITOR.with(|slot| {
+        let borrowed = slot.borrow();
+        let Some(component) = borrowed.as_ref() else {
+            return serde_json::Value::Null;
+        };
+        serde_json::json!({
+            "profiles": model_strings(&component.get_profiles()),
+            "shortcuts": model_strings(&component.get_shortcuts()),
+            "current_profile": component.get_current_profile(),
+            "current_shortcut": component.get_current_shortcut(),
+            "app_name": component.get_app_name().to_string(),
+            "display_name": component.get_display_name().to_string(),
+            "description": component.get_description().to_string(),
+            "keys": component.get_keys().to_string(),
+            "filter": component.get_filter().to_string(),
+            "profile_deletable": component.get_profile_deletable(),
+            "shortcut_selected": component.get_shortcut_selected(),
+            "shortcut_deletable": component.get_shortcut_deletable(),
+            "capture_active": component.get_capture_active(),
+            "status": component.get_status().to_string(),
+        })
+    })
 }
 
 #[cfg(test)]

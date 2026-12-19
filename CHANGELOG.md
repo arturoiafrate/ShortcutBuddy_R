@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add a debug-build-only headless driver (`--debug`) with a loopback JSON
+  endpoint to simulate keyboard input, foreground windows, clipboard and
+  deliveries for every feature, an isolated `--data-dir` database, and an
+  opt-in `--real-io` mode using the real foreground window, `SendInput` and
+  system clipboard with a debug target window; add `scripts/debug-smoke.ps1`.
 - Show the selected clipboard entry or snippet in an animated side preview panel
   with its full text, and widen the manager window to fit it.
 - Restyle the snippet manager with shortcut-matched controls, compact actions

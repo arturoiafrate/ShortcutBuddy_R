@@ -60,6 +60,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
+#[cfg(debug_assertions)]
+mod debug;
+
 const PREVIEW_DELAY_MS: u32 = 300;
 const TO_UNICODE_NO_STATE_CHANGE: u32 = 4;
 const CF_UNICODETEXT: u32 = 13;
@@ -117,6 +120,8 @@ struct Runtime {
     editor_status: String,
     pending_editor_delete: Option<(i64, Option<i64>)>,
     key_capture: Option<ShortcutCapture>,
+    #[cfg(debug_assertions)]
+    debug: Option<debug::Runtime>,
 }
 
 #[derive(Default)]
@@ -228,6 +233,18 @@ const MENU_CAPTURE_PAUSE: usize = 6;
 const MENU_CAPTURE_RESUME: usize = 7;
 const MENU_CATALOG_EDITOR: usize = 8;
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(debug_assertions)]
+    let debug_config = debug::Config::from_args()?;
+    #[cfg(not(debug_assertions))]
+    let debug_active = false;
+    #[cfg(debug_assertions)]
+    let debug_active = debug_config.is_some();
+    #[cfg(debug_assertions)]
+    let database_path = match &debug_config {
+        Some(config) => config.prepare_database_path()?,
+        None => history_database_path()?,
+    };
+    #[cfg(not(debug_assertions))]
     let database_path = history_database_path()?;
     let history = History::open(database_path)
         .map_err(|_| "could not open ShortcutBuddy clipboard history database")?;
@@ -243,10 +260,15 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             slint::CloseRequestResponse::HideWindow
         },
     )?;
-    overlay
-        .show_to_create_hwnd()
-        .map_err(|error| format!("showing Slint window failed: {error:?}"))?;
-    ui::show_splash()?;
+    if debug_active {
+        #[cfg(debug_assertions)]
+        ui::set_headless(true);
+    } else {
+        overlay
+            .show_to_create_hwnd()
+            .map_err(|error| format!("showing Slint window failed: {error:?}"))?;
+        ui::show_splash()?;
+    }
     RUNTIME.get_or_init(|| {
         Mutex::new(Runtime {
             session: Session::default(),
@@ -301,17 +323,30 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             editor_status: String::new(),
             pending_editor_delete: None,
             key_capture: None,
+            #[cfg(debug_assertions)]
+            debug: None,
         })
     });
 
-    BOOT_TIMER.with(|timer| {
-        timer.borrow_mut().start(
-            slint::TimerMode::SingleShot,
-            std::time::Duration::from_millis(1),
-            initialize,
-        );
-    });
+    if debug_active {
+        #[cfg(debug_assertions)]
+        if let Some(config) = debug_config {
+            debug::start(config)?;
+        }
+    } else {
+        BOOT_TIMER.with(|timer| {
+            timer.borrow_mut().start(
+                slint::TimerMode::SingleShot,
+                std::time::Duration::from_millis(1),
+                initialize,
+            );
+        });
+    }
     let event_loop = slint::run_event_loop_until_quit();
+    #[cfg(debug_assertions)]
+    if debug_active {
+        debug::cleanup();
+    }
     PREVIEW_TIMER.with(|timer| timer.borrow().stop());
     BOOT_TIMER.with(|timer| timer.borrow().stop());
     DELIVERY_TIMER.with(|timer| timer.borrow().stop());
@@ -653,9 +688,13 @@ fn handle_clipboard_update(owner: HWND) {
     if !should_read {
         return;
     }
-    let Some(text) = read_clipboard_text(owner) else {
+    let Some(text) = read_clipboard_text(Some(owner)) else {
         return;
     };
+    capture_clipboard_text(text);
+}
+
+fn capture_clipboard_text(text: String) {
     if !clipboard::should_capture(true, false, &text) {
         return;
     }
@@ -673,11 +712,9 @@ fn handle_clipboard_update(owner: HWND) {
     }
 }
 
-fn read_clipboard_text(owner: HWND) -> Option<String> {
+fn read_clipboard_text(owner: Option<HWND>) -> Option<String> {
     unsafe {
-        if IsClipboardFormatAvailable(CF_UNICODETEXT).is_err()
-            || OpenClipboard(Some(owner)).is_err()
-        {
+        if IsClipboardFormatAvailable(CF_UNICODETEXT).is_err() || OpenClipboard(owner).is_err() {
             return None;
         }
         let text = (|| {
@@ -792,7 +829,7 @@ fn show_tray_menu(hwnd: HWND) {
     }
     let mut point = POINT::default();
     if unsafe { GetCursorPos(&mut point) }.is_ok() {
-        capture_history_destination(window_id(unsafe { GetForegroundWindow() }));
+        capture_history_destination(app_foreground());
         let _ = unsafe { SetForegroundWindow(hwnd) };
         let selected =
             unsafe { TrackPopupMenu(menu, TPM_RETURNCMD, point.x, point.y, None, hwnd, None) };
@@ -1536,184 +1573,190 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
         let message = wparam.0 as u32;
         let down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
         let up = message == WM_KEYUP || message == WM_SYSKEYUP;
-        if down || up {
-            let vk = key.vkCode;
-            if with_runtime(|runtime| {
-                runtime.catalog_editor_visible || runtime.snippet_editor_visible
-            }) {
-                if up && vk == VK_TAB.0 as u32 {
-                    with_runtime(|runtime| runtime.history_tab = HotkeyState::default());
-                }
-                return CallNextHookEx(None, code, wparam, lparam);
-            }
-            if vk == VK_F11.0 as u32 {
-                let (swallow, toggle) = with_runtime(|runtime| {
-                    hotkey_edge(&mut runtime.capture_toggle, down, ctrl_shift_down())
-                });
-                if toggle {
-                    let _ = slint::invoke_from_event_loop(toggle_capture);
-                }
-                if swallow {
-                    return LRESULT(1);
-                }
-            }
-            if vk == 0x56 {
-                let (swallow, open) = with_runtime(|runtime| {
-                    hotkey_edge(&mut runtime.history_hotkey, down, ctrl_shift_down())
-                });
-                if open {
-                    capture_history_destination(window_id(GetForegroundWindow()));
-                    let _ = slint::invoke_from_event_loop(open_history);
-                }
-                if swallow {
-                    return LRESULT(1);
-                }
-            }
-            if down
-                && vk == VK_F12.0 as u32
-                && GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0
-                && GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000 != 0
-            {
-                let _ = slint::invoke_from_event_loop(pause_monitor);
-                return CallNextHookEx(None, code, wparam, lparam);
-            }
-
-            if up
-                && with_runtime(|runtime| {
-                    if runtime.history_key_up_to_swallow == Some(vk) {
-                        runtime.history_key_up_to_swallow = None;
-                        true
-                    } else {
-                        false
-                    }
-                })
-            {
-                return LRESULT(1);
-            }
-            if handle_history_key(vk, key.scanCode, down) {
-                return LRESULT(1);
-            }
-            if let Some(swallow) = handle_catalog_key(vk, down) {
-                return if swallow {
-                    LRESULT(1)
-                } else {
-                    CallNextHookEx(None, code, wparam, lparam)
-                };
-            }
-            if with_runtime(|runtime| runtime.monitor != MonitorState::Running) {
-                return CallNextHookEx(None, code, wparam, lparam);
-            }
-
-            if let Some(swallow) = handle_search_key(vk, key.scanCode, down) {
-                return if swallow {
-                    LRESULT(1)
-                } else {
-                    CallNextHookEx(None, code, wparam, lparam)
-                };
-            }
-            if down && vk == VK_SPACE.0 as u32 && start_search() {
-                return LRESULT(1);
-            }
-
-            if down {
-                let handled = if matches!(
-                    vk,
-                    value if value == VK_UP.0 as u32
-                        || value == VK_DOWN.0 as u32
-                        || value == VK_LEFT.0 as u32
-                        || value == VK_RIGHT.0 as u32
-                ) {
-                    navigate_shortcut_grid(vk)
-                } else if vk == VK_RETURN.0 as u32 {
-                    confirm_selection(false)
-                } else if vk == VK_ESCAPE.0 as u32 {
-                    let (action, hwnd) = with_runtime(|runtime| {
-                        if runtime.session.is_visible() {
-                            (runtime.session.cancel(), runtime.overlay_hwnd)
-                        } else {
-                            (None, runtime.overlay_hwnd)
-                        }
-                    });
-                    dispatch(action, hwnd);
-                    action.is_some()
-                } else {
-                    false
-                };
-                if handled {
-                    return LRESULT(1);
-                }
-            }
-
-            let mapped = match vk {
-                v if v == VK_CONTROL.0 as u32 => {
-                    if key
-                        .flags
-                        .contains(windows::Win32::UI::WindowsAndMessaging::KBDLLHOOKSTRUCT_FLAGS(1))
-                    {
-                        Some(Key::RightControl)
-                    } else {
-                        Some(Key::LeftControl)
-                    }
-                }
-                v if v == VK_LCONTROL.0 as u32 => Some(Key::LeftControl),
-                v if v == VK_RCONTROL.0 as u32 => Some(Key::RightControl),
-                v if v == VK_RMENU.0 as u32 => Some(Key::RightAlt),
-                _ if down => Some(Key::Other),
-                _ => None,
-            };
-            if let Some(mapped) = mapped {
-                if down {
-                    let foreground = window_id(GetForegroundWindow());
-                    if matches!(mapped, Key::LeftControl | Key::RightControl) {
-                        eprintln!(
-                            "[input] Ctrl down; foreground HWND={}",
-                            foreground
-                                .map_or_else(|| "none".to_owned(), |id| format!("{:#x}", id.0))
-                        );
-                    }
-                    let (action, start_timer, stop_timer, hwnd) = with_runtime(|runtime| {
-                        let action =
-                            runtime
-                                .session
-                                .key_down(mapped, runtime.started.elapsed(), foreground);
-                        let start_timer = runtime.session.has_pending() && !runtime.timer_active;
-                        let stop_timer = !runtime.session.has_pending() && runtime.timer_active;
-                        if start_timer {
-                            runtime.timer_active = true;
-                        } else if stop_timer {
-                            runtime.timer_active = false;
-                        }
-                        (action, start_timer, stop_timer, runtime.overlay_hwnd)
-                    });
-                    if start_timer {
-                        start_preview_timer();
-                    } else if stop_timer {
-                        stop_preview_timer();
-                    }
-                    dispatch(action, hwnd);
-                } else {
-                    if matches!(mapped, Key::LeftControl | Key::RightControl) {
-                        eprintln!("[input] Ctrl up");
-                    }
-                    let (action, stop_timer, hwnd) = with_runtime(|runtime| {
-                        let action = runtime.session.key_up(mapped);
-                        let stop_timer = !runtime.session.has_pending() && runtime.timer_active;
-                        if stop_timer {
-                            runtime.timer_active = false;
-                        }
-                        (action, stop_timer, runtime.overlay_hwnd)
-                    });
-                    if stop_timer {
-                        stop_preview_timer();
-                    }
-                    dispatch(action, hwnd);
-                }
-            }
-            // Ctrl remains available to the app; search keystrokes are captured
-            // only after Space explicitly activates search.
+        if (down || up)
+            && process_key_event(
+                key.vkCode,
+                key.scanCode,
+                down,
+                key.flags
+                    .contains(windows::Win32::UI::WindowsAndMessaging::KBDLLHOOKSTRUCT_FLAGS(1)),
+            )
+        {
+            return LRESULT(1);
         }
         CallNextHookEx(None, code, wparam, lparam)
     }
+}
+
+// Returns true when the key is consumed and must not reach the foreground app.
+fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> bool {
+    #[cfg(debug_assertions)]
+    with_runtime(|runtime| {
+        if let Some(debug) = runtime.debug.as_mut() {
+            debug.set_key(vk, down);
+        }
+    });
+
+    if with_runtime(|runtime| runtime.catalog_editor_visible || runtime.snippet_editor_visible) {
+        if !down && vk == VK_TAB.0 as u32 {
+            with_runtime(|runtime| runtime.history_tab = HotkeyState::default());
+        }
+        return false;
+    }
+    if vk == VK_F11.0 as u32 {
+        let chord = ctrl_shift_down();
+        let (swallow, toggle) =
+            with_runtime(|runtime| hotkey_edge(&mut runtime.capture_toggle, down, chord));
+        if toggle {
+            on_ui_thread(toggle_capture);
+        }
+        if swallow {
+            return true;
+        }
+    }
+    if vk == 0x56 {
+        let chord = ctrl_shift_down();
+        let (swallow, open) =
+            with_runtime(|runtime| hotkey_edge(&mut runtime.history_hotkey, down, chord));
+        if open {
+            capture_history_destination(app_foreground());
+            on_ui_thread(open_history);
+        }
+        if swallow {
+            return true;
+        }
+    }
+    if down
+        && vk == VK_F12.0 as u32
+        && app_key_down(VK_CONTROL.0 as u32)
+        && app_key_down(VK_SHIFT.0 as u32)
+    {
+        on_ui_thread(pause_monitor);
+        return false;
+    }
+
+    if !down
+        && with_runtime(|runtime| {
+            if runtime.history_key_up_to_swallow == Some(vk) {
+                runtime.history_key_up_to_swallow = None;
+                true
+            } else {
+                false
+            }
+        })
+    {
+        return true;
+    }
+    if handle_history_key(vk, scan_code, down) {
+        return true;
+    }
+    if let Some(swallow) = handle_catalog_key(vk, down) {
+        return swallow;
+    }
+    if with_runtime(|runtime| runtime.monitor != MonitorState::Running) {
+        return false;
+    }
+
+    if let Some(swallow) = handle_search_key(vk, scan_code, down) {
+        return swallow;
+    }
+    if down && vk == VK_SPACE.0 as u32 && start_search() {
+        return true;
+    }
+
+    if down {
+        let handled = if matches!(
+            vk,
+            value if value == VK_UP.0 as u32
+                || value == VK_DOWN.0 as u32
+                || value == VK_LEFT.0 as u32
+                || value == VK_RIGHT.0 as u32
+        ) {
+            navigate_shortcut_grid(vk)
+        } else if vk == VK_RETURN.0 as u32 {
+            confirm_selection(false)
+        } else if vk == VK_ESCAPE.0 as u32 {
+            let (action, hwnd) = with_runtime(|runtime| {
+                if runtime.session.is_visible() {
+                    (runtime.session.cancel(), runtime.overlay_hwnd)
+                } else {
+                    (None, runtime.overlay_hwnd)
+                }
+            });
+            dispatch(action, hwnd);
+            action.is_some()
+        } else {
+            false
+        };
+        if handled {
+            return true;
+        }
+    }
+
+    let mapped = match vk {
+        v if v == VK_CONTROL.0 as u32 => {
+            if extended {
+                Some(Key::RightControl)
+            } else {
+                Some(Key::LeftControl)
+            }
+        }
+        v if v == VK_LCONTROL.0 as u32 => Some(Key::LeftControl),
+        v if v == VK_RCONTROL.0 as u32 => Some(Key::RightControl),
+        v if v == VK_RMENU.0 as u32 => Some(Key::RightAlt),
+        _ if down => Some(Key::Other),
+        _ => None,
+    };
+    if let Some(mapped) = mapped {
+        if down {
+            let foreground = app_foreground();
+            if matches!(mapped, Key::LeftControl | Key::RightControl) {
+                eprintln!(
+                    "[input] Ctrl down; foreground HWND={}",
+                    foreground.map_or_else(|| "none".to_owned(), |id| format!("{:#x}", id.0))
+                );
+            }
+            let (action, start_timer, stop_timer, hwnd) = with_runtime(|runtime| {
+                let action =
+                    runtime
+                        .session
+                        .key_down(mapped, runtime.started.elapsed(), foreground);
+                let start_timer = runtime.session.has_pending() && !runtime.timer_active;
+                let stop_timer = !runtime.session.has_pending() && runtime.timer_active;
+                if start_timer {
+                    runtime.timer_active = true;
+                } else if stop_timer {
+                    runtime.timer_active = false;
+                }
+                (action, start_timer, stop_timer, runtime.overlay_hwnd)
+            });
+            if start_timer {
+                start_preview_timer();
+            } else if stop_timer {
+                stop_preview_timer();
+            }
+            dispatch(action, hwnd);
+        } else {
+            if matches!(mapped, Key::LeftControl | Key::RightControl) {
+                eprintln!("[input] Ctrl up");
+            }
+            let (action, stop_timer, hwnd) = with_runtime(|runtime| {
+                let action = runtime.session.key_up(mapped);
+                let stop_timer = !runtime.session.has_pending() && runtime.timer_active;
+                if stop_timer {
+                    runtime.timer_active = false;
+                }
+                (action, stop_timer, runtime.overlay_hwnd)
+            });
+            if stop_timer {
+                stop_preview_timer();
+            }
+            dispatch(action, hwnd);
+        }
+    }
+    // Ctrl remains available to the app; search keystrokes are captured
+    // only after Space explicitly activates search.
+    false
 }
 
 fn toggle_capture() {
@@ -1763,7 +1806,7 @@ fn resume_capture() {
 }
 
 fn open_history() {
-    capture_history_destination(window_id(unsafe { GetForegroundWindow() }));
+    capture_history_destination(app_foreground());
     let loaded = with_runtime(|runtime| {
         Ok::<_, rusqlite::Error>((runtime.history.entries()?, runtime.history.snippets()?))
     });
@@ -2370,16 +2413,16 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
                 }
             });
             if search_open || cancelled_delete {
-                let _ = slint::invoke_from_event_loop(update_history_view);
+                on_ui_thread(update_history_view);
             } else {
                 eprintln!("[input] manager closed by Escape");
-                let _ = slint::invoke_from_event_loop(close_history);
+                on_ui_thread(close_history);
             }
         }
         value if value == VK_F2.0 as u32 => {
             if with_runtime(|runtime| runtime.snippet_mode) {
                 activate_history_window();
-                let _ = slint::invoke_from_event_loop(|| {
+                on_ui_thread(|| {
                     handle_history_action(3, -1, "".into(), "".into(), "".into());
                 });
             } else {
@@ -2389,7 +2432,7 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
         value if value == VK_INSERT.0 as u32 => {
             if with_runtime(|runtime| runtime.snippet_mode) {
                 activate_history_window();
-                let _ = slint::invoke_from_event_loop(|| {
+                on_ui_thread(|| {
                     handle_history_action(2, -1, "".into(), "".into(), "".into());
                 });
             }
@@ -2419,8 +2462,7 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
             update_history_view();
         }
         value if value == VK_SPACE.0 as u32 => {
-            let control_down =
-                unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0;
+            let control_down = app_key_down(VK_CONTROL.0 as u32);
             with_runtime(|runtime| {
                 if !runtime.history_search_open || control_down {
                     runtime.history_search_open = true;
@@ -2436,11 +2478,14 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
             update_history_view();
         }
         _ => {
-            let control_down =
-                unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0;
+            let control_down = app_key_down(VK_CONTROL.0 as u32);
+            let layout_window = if app_is_virtual() {
+                None
+            } else {
+                app_foreground().map(|id| HWND(id.0 as *mut _))
+            };
             if !control_down
-                && let Some(text) =
-                    translate_search_key_for_window(unsafe { GetForegroundWindow() }, vk, scan_code)
+                && let Some(text) = translate_search_key_for_window(layout_window, vk, scan_code)
             {
                 with_runtime(|runtime| {
                     if runtime.history_search_open {
@@ -2600,18 +2645,17 @@ fn paste_snippet_selection() {
 
 fn paste_selected_text(text: &str) {
     let destination = with_runtime(|runtime| runtime.history_destination);
-    if set_clipboard_text(text).is_err() {
+    if app_clipboard_write(text).is_err() {
         eprintln!("[clipboard] could not prepare selected text for paste");
         return;
     }
     close_history();
     if let Some(destination) = destination {
-        let target = HWND(destination.0 as *mut _);
-        if !unsafe { IsWindow(Some(target)).as_bool() } {
+        if !app_window_exists(destination) {
             eprintln!("[clipboard] original window is no longer available; text remains copied");
             return;
         }
-        let _ = unsafe { SetForegroundWindow(target) };
+        app_set_foreground(destination);
         with_runtime(|runtime| {
             runtime.pending_history_paste =
                 Some((destination, Instant::now() + Duration::from_secs(1)));
@@ -2640,28 +2684,25 @@ fn attempt_history_paste() {
         eprintln!("[clipboard] automatic paste timed out; text remains copied");
         return;
     }
-    if unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) } as u16 & 0x8000 != 0 {
+    if app_key_down(VK_CONTROL.0 as u32) {
         schedule_history_paste();
         return;
     }
-    if window_id(unsafe { GetForegroundWindow() }) != Some(destination)
-        || !unsafe { IsWindow(Some(HWND(destination.0 as *mut _))).as_bool() }
-    {
+    if app_foreground() != Some(destination) || !app_window_exists(destination) {
         with_runtime(|runtime| runtime.pending_history_paste = None);
         eprintln!("[clipboard] focus changed; text remains copied");
         return;
     }
     with_runtime(|runtime| runtime.pending_history_paste = None);
-    if send_shortcut(&shortcuts::paste_events()).is_err() {
-        eprintln!("[clipboard] automatic paste failed; text remains copied");
+    let events = shortcuts::paste_events();
+    match app_send_events(&events) {
+        Ok(()) => record_delivery(Some(destination), &events, "paste"),
+        Err(_) => eprintln!("[clipboard] automatic paste failed; text remains copied"),
     }
 }
 
 fn set_clipboard_text(text: &str) -> Result<(), ()> {
     let owner = TRAY.with(|tray| tray.borrow().as_ref().map(|tray| tray.hwnd));
-    let Some(owner) = owner else {
-        return Err(());
-    };
     let wide = text
         .encode_utf16()
         .chain(std::iter::once(0))
@@ -2676,7 +2717,7 @@ fn set_clipboard_text(text: &str) -> Result<(), ()> {
         }
         std::ptr::copy_nonoverlapping(wide.as_ptr(), pointer, wide.len());
         let _ = GlobalUnlock(memory);
-        if OpenClipboard(Some(owner)).is_err() {
+        if OpenClipboard(owner).is_err() {
             let _ = GlobalFree(Some(memory));
             return Err(());
         }
@@ -3151,32 +3192,32 @@ fn clear_search_or_cancel() {
 }
 
 fn confirm_selection(search_only: bool) -> bool {
+    let target_exists =
+        with_runtime(|runtime| runtime.session.destination()).is_some_and(app_window_exists);
+    let foreground = app_foreground();
     let (action, hwnd) = with_runtime(|runtime| {
         if search_only && runtime.visible_indices.is_empty() {
             return (None, runtime.overlay_hwnd);
         }
-        let target_exists = runtime
-            .session
-            .destination()
-            .is_some_and(|target| unsafe { IsWindow(Some(HWND(target.0 as *mut _))).as_bool() });
-        let action = runtime
-            .session
-            .confirm(window_id(unsafe { GetForegroundWindow() }), target_exists)
-            .map(|action| match action {
-                Action::Confirm {
-                    destination,
-                    profile,
-                    selected,
-                } => match catalog_index(&runtime.visible_indices, selected) {
-                    Some(selected) => Action::Confirm {
+        let action =
+            runtime
+                .session
+                .confirm(foreground, target_exists)
+                .map(|action| match action {
+                    Action::Confirm {
                         destination,
                         profile,
                         selected,
+                    } => match catalog_index(&runtime.visible_indices, selected) {
+                        Some(selected) => Action::Confirm {
+                            destination,
+                            profile,
+                            selected,
+                        },
+                        None => Action::Hide,
                     },
-                    None => Action::Hide,
-                },
-                action => action,
-            });
+                    action => action,
+                });
         (action, runtime.overlay_hwnd)
     });
     dispatch(action, hwnd);
@@ -3185,11 +3226,23 @@ fn confirm_selection(search_only: bool) -> bool {
 
 fn translate_search_key(vk: u32, scan_code: u32) -> Option<String> {
     let destination = with_runtime(|runtime| runtime.session.destination())?;
-    translate_search_key_for_window(HWND(destination.0 as *mut _), vk, scan_code)
+    let window = if app_is_virtual() {
+        None
+    } else {
+        Some(HWND(destination.0 as *mut _))
+    };
+    translate_search_key_for_window(window, vk, scan_code)
 }
 
-fn translate_search_key_for_window(window: HWND, vk: u32, scan_code: u32) -> Option<String> {
-    let thread_id = unsafe { GetWindowThreadProcessId(window, None) };
+fn translate_search_key_for_window(
+    window: Option<HWND>,
+    vk: u32,
+    scan_code: u32,
+) -> Option<String> {
+    let thread_id = match window {
+        Some(window) => unsafe { GetWindowThreadProcessId(window, None) },
+        None => 0,
+    };
     let layout = unsafe { GetKeyboardLayout(thread_id) };
     let mut state = [0u8; 256];
     unsafe { GetKeyboardState(&mut state) }.ok()?;
@@ -3204,7 +3257,7 @@ fn translate_search_key_for_window(window: HWND, vk: u32, scan_code: u32) -> Opt
         0xA4, // VK_LMENU
         0xA5, // VK_RMENU
     ] {
-        if unsafe { GetAsyncKeyState(modifier as i32) } as u16 & 0x8000 != 0 {
+        if app_key_down(modifier as u32) {
             state[modifier as usize] |= 0x80;
         } else {
             state[modifier as usize] &= 0x7f;
@@ -3341,7 +3394,7 @@ unsafe extern "system" fn win_event(
     if event == EVENT_SYSTEM_FOREGROUND {
         let history_window = ui::history_hwnd();
         // Foreground events can arrive late; check the current window, not the event's stale HWND.
-        let foreground = window_id(unsafe { GetForegroundWindow() }).map(|id| id.0);
+        let foreground = app_foreground().map(|id| id.0);
         let should_close_history = with_runtime(|runtime| {
             history_should_close(runtime.history_visible, history_window, foreground)
         });
@@ -3352,26 +3405,9 @@ unsafe extern "system" fn win_event(
     let foreground = if event == EVENT_SYSTEM_FOREGROUND {
         window_id(hwnd)
     } else {
-        window_id(unsafe { GetForegroundWindow() })
+        app_foreground()
     };
-    let (action, stop_timer, overlay_hwnd) = with_runtime(|runtime| {
-        let target = runtime.session.destination();
-        if let Some(target) = target {
-            let exists = unsafe { IsWindow(Some(HWND(target.0 as *mut _))).as_bool() };
-            let action = runtime.session.foreground_changed(foreground, exists);
-            let stop_timer = !runtime.session.has_pending() && runtime.timer_active;
-            if stop_timer {
-                runtime.timer_active = false;
-            }
-            (action, stop_timer, runtime.overlay_hwnd)
-        } else {
-            (None, false, runtime.overlay_hwnd)
-        }
-    });
-    if stop_timer {
-        stop_preview_timer();
-    }
-    dispatch(action, overlay_hwnd);
+    apply_foreground_to_session(foreground);
 }
 
 fn history_should_close(
@@ -3385,19 +3421,17 @@ fn history_should_close(
 fn timer_fired() {
     let destination = with_runtime(|runtime| runtime.session.destination());
     let profile = destination
-        .map(|destination| profile_for_window(HWND(destination.0 as *mut _)))
+        .map(profile_for_window)
         .unwrap_or(shortcuts::ProfileId::Generic);
+    let foreground = app_foreground();
+    let target_exists =
+        with_runtime(|runtime| runtime.session.destination()).is_some_and(app_window_exists);
     let (action, hwnd) = with_runtime(|runtime| {
         runtime.timer_active = false;
-        let foreground = unsafe { GetForegroundWindow() };
-        let target_exists = runtime
-            .session
-            .destination()
-            .is_some_and(|target| unsafe { IsWindow(Some(HWND(target.0 as *mut _))).as_bool() });
         (
             runtime.session.timer(
                 runtime.started.elapsed(),
-                window_id(foreground),
+                foreground,
                 target_exists,
                 profile,
             ),
@@ -3434,8 +3468,7 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
             profile,
         } => {
             let selected_profile = shortcuts::profile(profile);
-            let destination_hwnd = HWND(destination.0 as *mut _);
-            let catalog = executable_for_window(destination_hwnd)
+            let catalog = app_window_executable(destination)
                 .and_then(|path| path.rsplit(['\\', '/']).next().map(str::to_owned))
                 .and_then(|executable| {
                     with_runtime(|runtime| runtime.history.catalog_profile(&executable))
@@ -3551,20 +3584,15 @@ fn attempt_delivery() {
     let Some((destination, profile, selected)) = delivery else {
         return;
     };
-    let control_down = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0 };
-    if window_id(unsafe { GetForegroundWindow() }) != Some(destination)
-        || !unsafe { IsWindow(Some(HWND(destination.0 as *mut _))).as_bool() }
-    {
+    let control_down = app_key_down(VK_CONTROL.0 as u32);
+    let foreground = app_foreground();
+    let target_exists = app_window_exists(destination);
+    if foreground != Some(destination) || !target_exists {
         with_runtime(|runtime| runtime.pending_delivery = None);
         eprintln!("[delivery] cancelled; original window is no longer foreground");
         return;
     }
-    if !app::delivery_is_ready(
-        destination,
-        window_id(unsafe { GetForegroundWindow() }),
-        unsafe { IsWindow(Some(HWND(destination.0 as *mut _))).as_bool() },
-        control_down,
-    ) {
+    if !app::delivery_is_ready(destination, foreground, target_exists, control_down) {
         DELIVERY_TIMER.with(|timer| {
             timer.borrow_mut().start(
                 slint::TimerMode::SingleShot,
@@ -3577,12 +3605,19 @@ fn attempt_delivery() {
 
     with_runtime(|runtime| runtime.pending_delivery = None);
     let events = shortcuts::profile(profile).shortcuts[selected].events();
-    match send_shortcut(&events) {
-        Ok(()) => eprintln!(
-            "[delivery] sent {:?} to foreground HWND={:#x}",
-            ui::selected_entry(profile, selected),
-            destination.0
-        ),
+    match app_send_events(&events) {
+        Ok(()) => {
+            record_delivery(
+                Some(destination),
+                &events,
+                ui::selected_entry(profile, selected),
+            );
+            eprintln!(
+                "[delivery] sent {:?} to foreground HWND={:#x}",
+                ui::selected_entry(profile, selected),
+                destination.0
+            );
+        }
         Err(error) => eprintln!("[delivery] failed: {error}"),
     }
 }
@@ -3602,14 +3637,14 @@ fn attempt_catalog_delivery() {
     let Some((destination, app_id, shortcut_id, events, label)) = delivery else {
         return;
     };
-    let foreground = window_id(unsafe { GetForegroundWindow() });
-    let target_exists = unsafe { IsWindow(Some(HWND(destination.0 as *mut _))).as_bool() };
+    let foreground = app_foreground();
+    let target_exists = app_window_exists(destination);
     if foreground != Some(destination) || !target_exists {
         with_runtime(|runtime| runtime.pending_catalog_delivery = None);
         eprintln!("[delivery] cancelled; original window is no longer foreground");
         return;
     }
-    let control_down = unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0 };
+    let control_down = app_key_down(VK_CONTROL.0 as u32);
     if !app::delivery_is_ready(destination, foreground, target_exists, control_down) {
         DELIVERY_TIMER.with(|timer| {
             timer.borrow_mut().start(
@@ -3621,8 +3656,9 @@ fn attempt_catalog_delivery() {
         return;
     }
     with_runtime(|runtime| runtime.pending_catalog_delivery = None);
-    match send_shortcut(&events) {
+    match app_send_events(&events) {
         Ok(()) => {
+            record_delivery(Some(destination), &events, &label);
             with_runtime(|runtime| {
                 if let Err(error) = runtime.history.record_catalog_usage(app_id, shortcut_id) {
                     eprintln!("[catalog] could not record shortcut use: {error}");
@@ -3754,8 +3790,8 @@ fn virtual_key(key: ShortcutKey) -> Result<u16, String> {
     Ok(vk)
 }
 
-fn profile_for_window(hwnd: HWND) -> shortcuts::ProfileId {
-    executable_for_window(hwnd)
+fn profile_for_window(id: WindowId) -> shortcuts::ProfileId {
+    app_window_executable(id)
         .map(|path| shortcuts::profile_for_executable(Some(&path)).id)
         .unwrap_or(shortcuts::ProfileId::Generic)
 }
@@ -3792,6 +3828,10 @@ fn executable_for_window(hwnd: HWND) -> Option<String> {
 }
 
 fn show_overlay(hwnd: isize, destination: WindowId) {
+    if ui::is_headless() {
+        ui::set_overlay_open(true);
+        return;
+    }
     let hwnd = HWND(hwnd as *mut _);
     let bounds = shortcut_overlay_bounds_for_window(HWND(destination.0 as *mut _));
     unsafe {
@@ -3854,14 +3894,173 @@ fn shortcut_overlay_bounds(work_area: RECT) -> RECT {
 }
 
 fn hide_overlay(hwnd: isize) {
-    unsafe {
-        let _ = ShowWindow(HWND(hwnd as *mut _), SW_HIDE);
+    if !ui::is_headless() {
+        unsafe {
+            let _ = ShowWindow(HWND(hwnd as *mut _), SW_HIDE);
+        }
     }
     ui::set_overlay_open(false);
 }
 
 fn window_id(hwnd: HWND) -> Option<WindowId> {
     (!hwnd.0.is_null()).then_some(WindowId(hwnd.0 as isize))
+}
+
+fn app_is_virtual() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        with_runtime(|runtime| runtime.debug.as_ref().is_some_and(|debug| !debug.real_io))
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        false
+    }
+}
+
+fn app_foreground() -> Option<WindowId> {
+    #[cfg(debug_assertions)]
+    {
+        let virtual_foreground = with_runtime(|runtime| {
+            runtime
+                .debug
+                .as_ref()
+                .filter(|debug| !debug.real_io)
+                .map(|debug| debug.foreground)
+        });
+        if let Some(foreground) = virtual_foreground {
+            return foreground;
+        }
+    }
+    window_id(unsafe { GetForegroundWindow() })
+}
+
+fn app_window_exists(id: WindowId) -> bool {
+    #[cfg(debug_assertions)]
+    {
+        let virtual_exists = with_runtime(|runtime| {
+            runtime
+                .debug
+                .as_ref()
+                .filter(|debug| !debug.real_io)
+                .map(|debug| debug.windows.contains_key(&id.0))
+        });
+        if let Some(exists) = virtual_exists {
+            return exists;
+        }
+    }
+    unsafe { IsWindow(Some(HWND(id.0 as *mut _))).as_bool() }
+}
+
+fn app_window_executable(id: WindowId) -> Option<String> {
+    #[cfg(debug_assertions)]
+    {
+        let mapped = with_runtime(|runtime| {
+            runtime
+                .debug
+                .as_ref()
+                .and_then(|debug| debug.windows.get(&id.0).cloned())
+        });
+        if let Some(executable) = mapped {
+            return Some(executable);
+        }
+    }
+    executable_for_window(HWND(id.0 as *mut _))
+}
+
+fn app_key_down(vk: u32) -> bool {
+    #[cfg(debug_assertions)]
+    {
+        let simulated =
+            with_runtime(|runtime| runtime.debug.as_ref().map(|debug| debug.key_down(vk)));
+        if let Some(down) = simulated {
+            return down;
+        }
+    }
+    unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
+}
+
+fn app_set_foreground(id: WindowId) {
+    if app_is_virtual() {
+        return;
+    }
+    let _ = unsafe { SetForegroundWindow(HWND(id.0 as *mut _)) };
+}
+
+fn app_send_events(events: &[KeyEvent]) -> Result<(), String> {
+    if app_is_virtual() {
+        return Ok(());
+    }
+    send_shortcut(events)
+}
+
+fn record_delivery(destination: Option<WindowId>, events: &[KeyEvent], label: &str) {
+    #[cfg(debug_assertions)]
+    with_runtime(|runtime| {
+        if let Some(debug) = runtime.debug.as_mut() {
+            debug.record_delivery(destination, events, label);
+        }
+    });
+    #[cfg(not(debug_assertions))]
+    let _ = (destination, events, label);
+}
+
+fn app_clipboard_write(text: &str) -> Result<(), ()> {
+    if app_is_virtual() {
+        #[cfg(debug_assertions)]
+        with_runtime(|runtime| {
+            if let Some(debug) = runtime.debug.as_mut() {
+                debug.clipboard = text.to_owned();
+            }
+        });
+        return Ok(());
+    }
+    set_clipboard_text(text)
+}
+
+#[cfg(debug_assertions)]
+fn app_clipboard_read() -> Option<String> {
+    #[cfg(debug_assertions)]
+    {
+        let virtual_text = with_runtime(|runtime| {
+            runtime
+                .debug
+                .as_ref()
+                .filter(|debug| !debug.real_io)
+                .map(|debug| debug.clipboard.clone())
+        });
+        if let Some(text) = virtual_text {
+            return Some(text);
+        }
+    }
+    read_clipboard_text(None)
+}
+
+fn on_ui_thread(f: impl FnOnce() + Send + 'static) {
+    #[cfg(debug_assertions)]
+    if debug::in_request() {
+        f();
+        return;
+    }
+    let _ = slint::invoke_from_event_loop(f);
+}
+
+fn apply_foreground_to_session(foreground: Option<WindowId>) {
+    let target_exists =
+        with_runtime(|runtime| runtime.session.destination()).is_some_and(app_window_exists);
+    let (action, stop_timer, overlay_hwnd) = with_runtime(|runtime| {
+        let action = runtime
+            .session
+            .foreground_changed(foreground, target_exists);
+        let stop_timer = !runtime.session.has_pending() && runtime.timer_active;
+        if stop_timer {
+            runtime.timer_active = false;
+        }
+        (action, stop_timer, runtime.overlay_hwnd)
+    });
+    if stop_timer {
+        stop_preview_timer();
+    }
+    dispatch(action, overlay_hwnd);
 }
 
 fn with_runtime<T>(f: impl FnOnce(&mut Runtime) -> T) -> T {
@@ -3901,12 +4100,8 @@ fn snippet_save_target(mode: SnippetEditorMode) -> Option<SnippetSaveTarget> {
     }
 }
 
-unsafe fn ctrl_shift_down() -> bool {
-    unsafe {
-        GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0
-            && GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000 != 0
-            && GetAsyncKeyState(0x12) as u16 & 0x8000 == 0
-    }
+fn ctrl_shift_down() -> bool {
+    app_key_down(VK_CONTROL.0 as u32) && app_key_down(VK_SHIFT.0 as u32) && !app_key_down(0x12)
 }
 
 #[cfg(test)]

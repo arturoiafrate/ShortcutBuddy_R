@@ -103,6 +103,66 @@ cargo audit
 
 The check needs access to the advisory database. If the database cannot be fetched, the audit is incomplete.
 
+## Debug driver (debug builds only)
+
+Debug builds expose a local HTTP/JSON driver with `cargo run -- --debug` (or
+`shortcutbuddy-r.exe --debug`). It opens, navigates and commands the
+application through the same key-handling code as the keyboard hook. The
+driver is compiled only with `debug_assertions`; release builds do not contain
+it. Debug mode is headless: it installs no keyboard or clipboard hooks, shows
+no tray icon and never displays or focuses Slint windows.
+
+- `--debug` enables the driver. Its SQLite database defaults to
+  `%TEMP%\ShortcutBuddyDebug`, or the directory given with `--data-dir <path>`;
+  the personal `%LOCALAPPDATA%\ShortcutBuddy` database is never touched. The
+  listening port is written to `<data-dir>\debug-port.txt`.
+- `--real-io` keeps the same commands but uses the real foreground window,
+  `SendInput` and the Windows clipboard through a small visible target window
+  that briefly takes focus. Use it deliberately: it overwrites the clipboard
+  and needs an interactive desktop.
+
+`GET http://127.0.0.1:<port>/state` returns a JSON snapshot of the internal
+state and the Slint view models (`runtime`, `overlay`, `history`,
+`catalog_editor`, `debug`). `POST /command` accepts a JSON object with `cmd`:
+
+| cmd | fields | effect |
+| --- | --- | --- |
+| `state` | — | returns the snapshot |
+| `key` | `key`, `action` = `down`/`up`/`tap` | injects a key (`Ctrl`, `Shift`, `Tab`, `Enter`, `Esc`, `F2`, `F3`, `F11`, `F12`, arrows, letters, digits, symbols) into the hook and UI path |
+| `type` | `text`, optional `field` | types literal text into the active search or focused Slint field |
+| `focus` | `field` | focuses an editor field (`snippet-title`, `snippet-content`, `snippet-tags`, `app-name`, `display-name`, `filter`, `description`) |
+| `foreground` | `exe` or `id` | creates or switches to a simulated destination (or the real target with `--real-io`) |
+| `close-window` | optional `id` | destroys the destination, as when the user closes it |
+| `clipboard-set` | `text` | simulates an external copy through the normal capture rules |
+| `clipboard-get` | — | reads the simulated (or real) clipboard |
+| `action` | `name`, optional `index`/`text` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-catalog-editor`, `snippet-save`, `editor-save-profile` |
+| `wait` | `ms` | lets real timers (300 ms preview, 10 ms delivery) run |
+| `target-reset` | — | clears the `--real-io` target log |
+| `quit` | — | exits the app cleanly |
+
+In simulated mode the shortcuts and pastes that would be sent to the
+destination are recorded in `debug.delivered` instead of reaching the desktop;
+foreground windows are virtual and the clipboard lives in memory.
+
+Run the automated acceptance script after building:
+
+```powershell
+cargo build --locked
+powershell -ExecutionPolicy Bypass -File scripts\debug-smoke.ps1
+```
+
+It drives simulated mode end to end (overlay, search, catalog favorites and
+default restore, clipboard capture and paste, snippets, catalog editor,
+hotkeys, pause/resume and persistence across restart) and then the opt-in
+`--real-io` checks (real foreground activation, `SendInput`, system clipboard
+and paste into the debug target window). Pass `-SkipRealIo` to avoid the
+temporary focus change, or `-SkipSimulated` to run only the real-IO checks.
+
+The debug driver verifies application logic and the view models. It does not
+replace manual checks of the physical keyboard hook, real foreground-app
+detection for arbitrary applications, tray interaction, DPI or visual
+rendering.
+
 ## Project scope
 
 Windows is the first target. The design reserves platform-specific code for native desktop integration. macOS and Linux support are planned after the Windows release.
