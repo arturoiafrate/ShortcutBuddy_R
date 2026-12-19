@@ -7,6 +7,8 @@ mod clipboard;
 mod crypto;
 #[cfg(any(windows, test))]
 mod history_cache;
+#[cfg(any(windows, test))]
+mod icons;
 mod platform;
 #[cfg(any(windows, test))]
 mod quick_actions;

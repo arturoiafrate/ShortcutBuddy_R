@@ -1,5 +1,7 @@
 use std::{
     cell::RefCell,
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -28,6 +30,59 @@ thread_local! {
     static SNIPPET_FOCUS_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static CATALOG_EDITOR: RefCell<Option<CatalogEditor>> =
         const { RefCell::new(None) };
+    static ICON_CACHE: RefCell<HashMap<(i64, i64), slint::Image>> =
+        RefCell::new(HashMap::new());
+    static DRAFT_ICON_CACHE: RefCell<Option<(u64, slint::Image)>> =
+        const { RefCell::new(None) };
+}
+
+fn slint_image_from_png(png: &[u8]) -> Option<slint::Image> {
+    let (rgba, width, height) = crate::icons::decode_icon_png(png).ok()?;
+    let buffer =
+        slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, width, height);
+    Some(slint::Image::from_rgba8(buffer))
+}
+
+pub(crate) fn profile_icon_image(
+    profile_id: i64,
+    revision: i64,
+    load_png: impl FnOnce() -> Option<Vec<u8>>,
+) -> Option<slint::Image> {
+    if let Some(image) =
+        ICON_CACHE.with(|cache| cache.borrow().get(&(profile_id, revision)).cloned())
+    {
+        return Some(image);
+    }
+    let png = load_png()?;
+    let image = slint_image_from_png(&png)?;
+    ICON_CACHE.with(|cache| {
+        cache
+            .borrow_mut()
+            .insert((profile_id, revision), image.clone());
+    });
+    Some(image)
+}
+
+pub(crate) fn draft_icon_image(png: &[u8]) -> Option<slint::Image> {
+    let mut hasher = DefaultHasher::new();
+    png.hash(&mut hasher);
+    let key = hasher.finish();
+    if let Some((cached_key, image)) = DRAFT_ICON_CACHE.with(|cache| cache.borrow().clone())
+        && cached_key == key
+    {
+        return Some(image);
+    }
+    let image = slint_image_from_png(png)?;
+    DRAFT_ICON_CACHE.with(|cache| *cache.borrow_mut() = Some((key, image.clone())));
+    Some(image)
+}
+
+pub(crate) fn forget_profile_icon(profile_id: i64) {
+    ICON_CACHE.with(|cache| {
+        cache
+            .borrow_mut()
+            .retain(|(cached_id, _), _| *cached_id != profile_id);
+    });
 }
 
 slint::slint! {
@@ -62,6 +117,8 @@ slint::slint! {
         exe: string,
         meta: string,
         initial: string,
+        icon: image,
+        has-icon: bool,
         custom: bool,
         selected: bool,
     }
@@ -168,6 +225,8 @@ slint::slint! {
 
     component WindowHeader inherits Rectangle {
         in property<string> icon;
+        in property<image> icon-image;
+        in property<bool> has-icon-image;
         in property<string> title;
         in property<string> subtitle;
         in property<string> pill;
@@ -180,11 +239,18 @@ slint::slint! {
             Rectangle {
                 width: 38px;
                 height: 38px;
+                clip: true;
                 background: #778afa18;
                 border-width: 1px;
                 border-color: rgba(158, 175, 255, 0.133);
                 border-radius: 12px;
-                Text {
+                if root.has-icon-image: Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.icon-image;
+                    image-fit: contain;
+                }
+                if !root.has-icon-image: Text {
                     width: 100%;
                     height: 100%;
                     text: root.icon;
@@ -630,6 +696,8 @@ slint::slint! {
 
         in property<bool> native-backdrop;
         in property<bool> overlay-open;
+        in property<image> app-icon;
+        in property<bool> has-app-icon;
         in-out property<int> current;
         in-out property<string> status;
         in property<[string]> entries;
@@ -669,6 +737,8 @@ slint::slint! {
             spacing: 10px;
             WindowHeader {
                 icon: "⌘";
+                icon-image: root.app-icon;
+                has-icon-image: root.has-app-icon;
                 title: "Shortcuts";
                 subtitle: root.status;
                 pill: "LIVE";
@@ -1747,11 +1817,18 @@ slint::slint! {
             Rectangle {
                 width: 29px;
                 height: 29px;
+                clip: true;
                 background: #778afa18;
                 border-width: 1px;
                 border-color: rgba(158, 175, 255, 0.133);
                 border-radius: 8px;
-                Text {
+                if root.item.has-icon: Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.item.icon;
+                    image-fit: contain;
+                }
+                if !root.item.has-icon: Text {
                     width: 100%;
                     height: 100%;
                     text: root.item.initial;
@@ -1927,6 +2004,9 @@ slint::slint! {
         in property<int> current-profile;
         in property<string> profile-name;
         in property<string> profile-exe;
+        in property<image> profile-icon;
+        in property<bool> profile-has-icon;
+        in property<string> profile-initial;
         in property<string> profile-kind;
         in property<bool> profile-custom;
         in property<bool> profile-deletable;
@@ -1961,6 +2041,12 @@ slint::slint! {
         in property<string> profile-dialog-title;
         in property<string> profile-name-error;
         in property<string> profile-app-error;
+        in property<image> profile-icon-draft;
+        in property<bool> profile-icon-draft-has;
+        in property<string> profile-icon-initial;
+        in property<string> profile-icon-status;
+        in property<string> profile-icon-error;
+        in property<bool> profile-icon-reset-enabled;
         in property<bool> delete-profile-open;
         in property<string> delete-profile-name;
         in property<string> delete-profile-detail;
@@ -2283,10 +2369,35 @@ slint::slint! {
                         spacing: 10px;
                         alignment: start;
                         HorizontalLayout {
-                            height: 28px;
+                            height: 30px;
                             width: 100%;
                             spacing: 8px;
                             alignment: stretch;
+                            Rectangle {
+                                width: 30px;
+                                height: 30px;
+                                clip: true;
+                                background: #778afa18;
+                                border-width: 1px;
+                                border-color: rgba(158, 175, 255, 0.133);
+                                border-radius: 9px;
+                                if root.profile-has-icon: Image {
+                                    width: 100%;
+                                    height: 100%;
+                                    source: root.profile-icon;
+                                    image-fit: contain;
+                                }
+                                if !root.profile-has-icon: Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: root.profile-initial;
+                                    color: rgb(158, 175, 255);
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
                             Text {
                                 horizontal-stretch: 1;
                                 text: root.profile-name;
@@ -2721,9 +2832,10 @@ slint::slint! {
                 x: (root.width - self.width) / 2;
                 y: (root.height - self.height) / 2 + (1 - root.profile-dialog-progress) * 8px;
                 width: min(440px, root.width - 28px);
-                height: min(root.height - 40px, 316px
+                height: min(root.height - 40px, 454px
                     + (root.profile-name-error != "" ? 24px : 0px)
-                    + (root.profile-app-error != "" ? 24px : 0px));
+                    + (root.profile-app-error != "" ? 24px : 0px)
+                    + (root.profile-icon-error != "" ? 24px : 0px));
                 transform-scale: 0.98 + 0.02 * root.profile-dialog-progress;
                 background: #141720;
                 border-width: 1px;
@@ -2794,6 +2906,88 @@ slint::slint! {
                             text: root.profile-app-error;
                             color: #fda4af;
                             font-size: 10px;
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 74px;
+                            background: #ffffff05;
+                            border-width: 1px;
+                            border-color: #292e3d;
+                            border-radius: 10px;
+                            HorizontalLayout {
+                                padding: 10px;
+                                spacing: 12px;
+                                Rectangle {
+                                    width: 54px;
+                                    height: 54px;
+                                    clip: true;
+                                    background: #778afa18;
+                                    border-width: 1px;
+                                    border-color: rgba(158, 175, 255, 0.133);
+                                    border-radius: 13px;
+                                    if root.profile-icon-draft-has: Image {
+                                        width: 100%;
+                                        height: 100%;
+                                        source: root.profile-icon-draft;
+                                        image-fit: contain;
+                                    }
+                                    if !root.profile-icon-draft-has: Text {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: root.profile-icon-initial;
+                                        color: rgb(158, 175, 255);
+                                        font-size: 18px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text {
+                                        text: "Icona app";
+                                        color: #c5cada;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: root.profile-icon-status;
+                                        color: #60687c;
+                                        font-size: 10px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            width: 100%;
+                            spacing: 6px;
+                            alignment: start;
+                            ManagerButton {
+                                width: 112px;
+                                label: "Carica icona…";
+                                primary: true;
+                                clicked => { root.action(32, 0, "", ""); }
+                            }
+                            ManagerButton {
+                                width: 120px;
+                                label: "Da eseguibile…";
+                                clicked => { root.action(33, 0, "", ""); }
+                            }
+                            ManagerButton {
+                                width: 82px;
+                                label: "Ripristina";
+                                enabled: root.profile-icon-reset-enabled;
+                                clicked => { root.action(34, 0, "", ""); }
+                            }
+                        }
+                        if root.profile-icon-error != "": Text {
+                            text: root.profile-icon-error;
+                            color: #fda4af;
+                            font-size: 10px;
+                            wrap: word-wrap;
                         }
                         Rectangle { vertical-stretch: 1; }
                         HorizontalLayout {
@@ -2984,6 +3178,7 @@ pub(crate) struct CatalogProfileRowView {
     pub(crate) exe: String,
     pub(crate) meta: String,
     pub(crate) initial: String,
+    pub(crate) icon: Option<slint::Image>,
     pub(crate) custom: bool,
     pub(crate) selected: bool,
 }
@@ -3006,6 +3201,8 @@ pub(crate) struct CatalogEditorView {
     pub(crate) current_profile: i32,
     pub(crate) profile_name: String,
     pub(crate) profile_exe: String,
+    pub(crate) profile_icon: Option<slint::Image>,
+    pub(crate) profile_initial: String,
     pub(crate) profile_kind: String,
     pub(crate) profile_custom: bool,
     pub(crate) profile_deletable: bool,
@@ -3048,6 +3245,11 @@ pub(crate) struct CatalogEditorView {
     pub(crate) display_name: String,
     pub(crate) profile_name_error: String,
     pub(crate) profile_app_error: String,
+    pub(crate) profile_icon_draft: Option<slint::Image>,
+    pub(crate) profile_icon_initial: String,
+    pub(crate) profile_icon_status: String,
+    pub(crate) profile_icon_error: String,
+    pub(crate) profile_icon_reset_enabled: bool,
     pub(crate) delete_profile_open: bool,
     pub(crate) delete_profile_name: String,
     pub(crate) delete_profile_detail: String,
@@ -3210,6 +3412,8 @@ pub(crate) fn set_catalog_editor(view: CatalogEditorView) {
                         exe: row.exe.as_str().into(),
                         meta: row.meta.as_str().into(),
                         initial: row.initial.as_str().into(),
+                        icon: row.icon.clone().unwrap_or_default(),
+                        has_icon: row.icon.is_some(),
                         custom: row.custom,
                         selected: row.selected,
                     })
@@ -3240,6 +3444,9 @@ pub(crate) fn set_catalog_editor(view: CatalogEditorView) {
             editor.set_current_profile(view.current_profile);
             editor.set_profile_name(view.profile_name.into());
             editor.set_profile_exe(view.profile_exe.into());
+            editor.set_profile_icon(view.profile_icon.clone().unwrap_or_default());
+            editor.set_profile_has_icon(view.profile_icon.is_some());
+            editor.set_profile_initial(view.profile_initial.into());
             editor.set_profile_kind(view.profile_kind.into());
             editor.set_profile_custom(view.profile_custom);
             editor.set_profile_deletable(view.profile_deletable);
@@ -3281,6 +3488,12 @@ pub(crate) fn set_catalog_editor(view: CatalogEditorView) {
             editor.set_profile_dialog_title(view.profile_dialog_title.into());
             editor.set_profile_name_error(view.profile_name_error.into());
             editor.set_profile_app_error(view.profile_app_error.into());
+            editor.set_profile_icon_draft(view.profile_icon_draft.clone().unwrap_or_default());
+            editor.set_profile_icon_draft_has(view.profile_icon_draft.is_some());
+            editor.set_profile_icon_initial(view.profile_icon_initial.into());
+            editor.set_profile_icon_status(view.profile_icon_status.into());
+            editor.set_profile_icon_error(view.profile_icon_error.into());
+            editor.set_profile_icon_reset_enabled(view.profile_icon_reset_enabled);
             editor.set_delete_profile_open(view.delete_profile_open);
             editor.set_delete_profile_name(view.delete_profile_name.into());
             editor.set_delete_profile_detail(view.delete_profile_detail.into());
@@ -3691,6 +3904,16 @@ pub(crate) fn set_overlay_open(open: bool) {
     });
 }
 
+pub(crate) fn set_overlay_icon(icon: Option<slint::Image>) {
+    OVERLAY.with(|overlay| {
+        if let Some(component) = overlay.borrow().as_ref().and_then(slint::Weak::upgrade) {
+            let has_icon = icon.is_some();
+            component.set_app_icon(icon.unwrap_or_default());
+            component.set_has_app_icon(has_icon);
+        }
+    });
+}
+
 pub(crate) fn set_entries(profile: &crate::shortcuts::Profile, indices: &[usize]) {
     OVERLAY.with(|overlay| {
         if let Some(component) = overlay.borrow().as_ref().and_then(slint::Weak::upgrade) {
@@ -3916,6 +4139,7 @@ pub(crate) fn debug_snapshot_overlay() -> serde_json::Value {
             "query": component.get_query().to_string(),
             "searching": component.get_searching(),
             "has_entries": component.get_has_entries(),
+            "has_app_icon": component.get_has_app_icon(),
         })
     })
 }
@@ -4000,6 +4224,7 @@ pub(crate) fn debug_snapshot_catalog_editor() -> serde_json::Value {
                 "exe": row.exe.to_string(),
                 "meta": row.meta.to_string(),
                 "initial": row.initial.to_string(),
+                "has_icon": row.has_icon,
                 "custom": row.custom,
                 "selected": row.selected,
             }));
@@ -4220,6 +4445,36 @@ pub(crate) fn debug_snapshot_catalog_editor() -> serde_json::Value {
             &mut map,
             "profile_app_error",
             string(component.get_profile_app_error()),
+        );
+        insert(
+            &mut map,
+            "profile_has_icon",
+            serde_json::json!(component.get_profile_has_icon()),
+        );
+        insert(
+            &mut map,
+            "profile_icon_draft_has",
+            serde_json::json!(component.get_profile_icon_draft_has()),
+        );
+        insert(
+            &mut map,
+            "profile_icon_initial",
+            string(component.get_profile_icon_initial()),
+        );
+        insert(
+            &mut map,
+            "profile_icon_status",
+            string(component.get_profile_icon_status()),
+        );
+        insert(
+            &mut map,
+            "profile_icon_error",
+            string(component.get_profile_icon_error()),
+        );
+        insert(
+            &mut map,
+            "profile_icon_reset_enabled",
+            serde_json::json!(component.get_profile_icon_reset_enabled()),
         );
         insert(
             &mut map,

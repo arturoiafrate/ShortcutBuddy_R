@@ -3663,6 +3663,7 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "getrandom",
+ "image",
  "raw-window-handle",
  "rusqlite",
  "serde_json",

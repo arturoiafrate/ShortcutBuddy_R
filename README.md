@@ -106,6 +106,18 @@ snippet editor to save a new or edited snippet. A snippet requires a title
 and text. Text is limited to 1 MiB. Add comma-separated hashtags, up to 32 tags
 of 64 bytes each.
 
+The shortcut overlay header and the catalog editor show the application's
+icon when available; otherwise they keep the generic glyph or the profile's
+initial. Icons are stored as normalized PNG images (up to 128 px, maximum
+1 MiB input) in the local database, separate from shortcut data. ShortcutBuddy
+extracts the foreground executable's icon in the background and caches it per
+profile; the first overlay may show the fallback until extraction finishes.
+In a profile dialog, **Carica icona…** imports a PNG or ICO file, **Da
+eseguibile…** extracts the icon from a chosen `.exe`, and **Ripristina**
+returns to the automatic icon or fallback. Changes stay in the dialog draft
+until **Salva profilo**, manual icons take precedence over automatic ones, and
+deleting a profile deletes its icon.
+
 Choose **Modifica catalogo** from the tray menu to edit application profiles
 and shortcuts. The window shows a searchable profile rail, a searchable
 shortcut list for the selected profile, and an editor panel for the selected
@@ -193,7 +205,7 @@ state and the Slint view models (`runtime`, `overlay`, `history`,
 | `close-window` | optional `id` | destroys the destination, as when the user closes it |
 | `clipboard-set` | `text` | simulates an external copy through the normal capture rules |
 | `clipboard-get` | — | reads the simulated (or real) clipboard |
-| `action` | `name`, optional `index`/`text` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-catalog-editor`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute` |
+| `action` | `name`, optional `index`/`text` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-catalog-editor`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `editor-upload-icon`, `editor-extract-icon`, `editor-reset-icon`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute`. The icon actions stage synthetic PNGs in simulated mode and never read personal files. |
 | `wait` | `ms` | lets real timers (300 ms preview, 10 ms delivery) run |
 | `target-reset` | — | clears the `--real-io` target log |
 | `quit` | — | exits the app cleanly |

@@ -419,11 +419,21 @@
       width: 38px;
       height: 38px;
       place-items: center;
+      overflow: hidden;
       border: 1px solid #9eafff22;
       border-radius: 12px;
       color: var(--accent);
       background: #778afa18;
       font-size: 20px;
+    }
+    .window-icon img,
+    .profile-icon img,
+    .profile-title-icon img,
+    .profile-dialog-icon img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
     }
 
     .window-title { min-width: 0; }
@@ -713,12 +723,14 @@
     .profile-row:hover { background: #ffffff09; }
     .profile-row.selected { border-color: #94a6ff45; color: var(--text); background: linear-gradient(90deg, #7188fa22, #7188fa0b); }
     .profile-row:focus, .catalog-row:focus { outline: 0; }
-    .profile-initial {
+    .profile-initial,
+    .profile-icon,
+    .profile-title-icon,
+    .profile-dialog-icon {
       display: grid;
-      width: 29px;
-      height: 29px;
       flex: 0 0 auto;
       place-items: center;
+      overflow: hidden;
       border: 1px solid #9eafff22;
       border-radius: 8px;
       color: var(--accent);
@@ -726,6 +738,9 @@
       font-size: 12px;
       font-weight: 700;
     }
+    .profile-initial, .profile-icon { width: 29px; height: 29px; }
+    .profile-title-icon { width: 30px; height: 30px; border-radius: 9px; }
+    .profile-dialog-icon { width: 54px; height: 54px; border-radius: 13px; font-size: 18px; }
     .profile-row .item-name { display: flex; align-items: center; gap: 5px; font-size: 12px; }
     .profile-row .item-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .kind-pill {
@@ -921,6 +936,32 @@
     .form-field { display: grid; gap: 5px; }
     .field-label { color: var(--muted); font-size: 11px; }
     .field-hint { color: var(--faint); font-size: 10px; }
+    .profile-icon-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #ffffff04;
+    }
+    .profile-icon-copy { display: grid; min-width: 0; flex: 1; gap: 2px; }
+    .profile-icon-copy strong { color: #c5cada; font-size: 11px; font-weight: 600; }
+    .profile-icon-copy span { color: var(--faint); font-size: 10px; line-height: 1.35; }
+    .profile-icon-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .profile-icon-actions button {
+      padding: 6px 9px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      color: var(--muted);
+      background: #ffffff05;
+      cursor: pointer;
+      font: inherit;
+      font-size: 10px;
+    }
+    .profile-icon-actions button:hover:not(:disabled) { color: var(--text); background: #ffffff0c; }
+    .profile-icon-actions button.primary { border-color: #9eafff35; color: #dce2ff; background: #778afa18; }
+    .profile-icon-actions button:disabled { opacity: .4; cursor: not-allowed; }
     .snippet-form input.invalid { border-color: #f43f5e88; }
     .catalog-status {
       min-height: 28px;
@@ -1040,7 +1081,7 @@
             <div class="stage-caption"><span class="live-dot"></span> Anteprima overlay · Chrome attivo</div>
             <section class="window shortcut-window" aria-label="Anteprima scorciatoie">
               <header class="window-head">
-                <div class="window-icon">⌘</div>
+                <div class="window-icon" id="shortcut-app-icon" title="Google Chrome" aria-label="Icona Google Chrome"></div>
                 <div class="window-title"><h2>Scorciatoie</h2><p>Google Chrome · 5 preferite</p></div>
                 <div class="context-pill">CTRL premuto</div>
               </header>
@@ -1283,6 +1324,21 @@ ORDER BY created_at DESC;'>
                 <form class="snippet-form" id="profile-form" novalidate>
                   <label class="form-field"><span class="field-label">Nome visualizzato</span><input id="profile-name-input" name="name" placeholder="Es. Blocco note" autocomplete="off"><span class="field-error" id="profile-name-error"></span></label>
                   <label class="form-field"><span class="field-label">Nome eseguibile</span><input id="profile-exe-input" name="exe" placeholder="es. app.exe" autocomplete="off"><span class="field-hint">Nome univoco del file eseguibile, senza cartelle.</span><span class="field-error" id="profile-exe-error"></span></label>
+                  <div class="profile-icon-row">
+                    <span class="profile-dialog-icon" id="profile-icon-preview" aria-hidden="true"></span>
+                    <div class="profile-icon-copy">
+                      <strong>Icona app</strong>
+                      <span id="profile-icon-status"></span>
+                    </div>
+                  </div>
+                  <div class="profile-icon-actions" role="group" aria-label="Icona profilo">
+                    <button type="button" class="primary" id="upload-profile-icon">Carica icona…</button>
+                    <button type="button" id="extract-profile-icon">Da eseguibile…</button>
+                    <button type="button" id="reset-profile-icon">Ripristina</button>
+                  </div>
+                  <span class="field-error" id="profile-icon-error"></span>
+                  <input type="file" id="profile-icon-file" accept=".png,.ico,image/png,image/x-icon" hidden>
+                  <input type="file" id="profile-exe-file" accept=".exe" hidden>
                   <div class="snippet-form-actions">
                     <button type="button" id="cancel-profile">Annulla</button>
                     <button type="submit" id="save-profile">Salva profilo</button>
@@ -1308,7 +1364,7 @@ ORDER BY created_at DESC;'>
             </section>
             <div class="toast" id="catalog-toast" role="status" aria-live="polite"></div>
           </div>
-          <p class="prototype-note">Interazione demo: scegli un profilo, filtra e seleziona una scorciatoia per modificarla nel pannello. <b>F2</b> gestisce i preferiti, <b>Ctrl+S</b> salva, <b>Premi tasti…</b> registra una combinazione da tastiera. I profili e le scorciatoie predefiniti non possono essere eliminati.</p>
+          <p class="prototype-note">Interazione demo: scegli un profilo, filtra e seleziona una scorciatoia per modificarla nel pannello. <b>F2</b> gestisce i preferiti, <b>Ctrl+S</b> salva, <b>Premi tasti…</b> registra una combinazione da tastiera. Nel dialog profilo puoi caricare un’icona PNG/ICO o simulare l’estrazione da un eseguibile: l’icona resta una bozza finché non premi <b>Salva profilo</b>. I profili e le scorciatoie predefiniti non possono essere eliminati.</p>
         </section>
       </div>
     </main>
@@ -2170,6 +2226,39 @@ ORDER BY created_at DESC;'>
     });
 
     // --- Catalog editor prototype ---
+    function svgAppIcon(markup) {
+      return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${markup}</svg>`)}`;
+    }
+
+    const sampleAppIcons = {
+      chrome: svgAppIcon(`<defs><clipPath id="chrome-clip"><circle cx="32" cy="32" r="22"/></clipPath></defs><rect width="64" height="64" rx="14" fill="#f1f5f9"/><g clip-path="url(#chrome-clip)"><rect width="64" height="64" fill="#34a853"/><path d="M0 0h64v32H0z" fill="#ea4335"/><path d="M32 32h32v32H0V32z" fill="#fbbc05"/><path d="M0 32L32 32L0 64Z" fill="#34a853"/></g><circle cx="32" cy="32" r="10.5" fill="#fff"/><circle cx="32" cy="32" r="7" fill="#4285f4"/>`),
+      notepad: svgAppIcon(`<rect width="64" height="64" rx="14" fill="#0f172a"/><rect x="17" y="11" width="30" height="42" rx="4" fill="#f8fafc"/><rect x="17" y="11" width="30" height="9" rx="4" fill="#60a5fa"/><rect x="23" y="27" width="18" height="3" rx="1.5" fill="#94a3b8"/><rect x="23" y="34" width="18" height="3" rx="1.5" fill="#94a3b8"/><rect x="23" y="41" width="12" height="3" rx="1.5" fill="#94a3b8"/>`)
+    };
+
+    function genericAppIcon(label) {
+      const source = String(label || "?");
+      const letter = escapeCatalogHtml(source.trim().charAt(0).toUpperCase() || "?");
+      const palettes = [["#1d4ed8", "#dbeafe"], ["#0f766e", "#ccfbf1"], ["#7c3aed", "#ede9fe"], ["#b45309", "#fef3c7"], ["#be123c", "#ffe4e6"]];
+      const hash = [...source].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
+      const [background, foreground] = palettes[hash % palettes.length];
+      return svgAppIcon(`<rect width="64" height="64" rx="14" fill="${background}"/><text x="32" y="43" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="700" fill="${foreground}" text-anchor="middle">${letter}</text>`);
+    }
+
+    function catalogProfileInitial(name) {
+      return escapeCatalogHtml(String(name || "").trim().charAt(0).toUpperCase() || "?");
+    }
+
+    function catalogProfileIconHtml(profile, className) {
+      return profile.icon
+        ? `<span class="${className}" aria-hidden="true"><img src="${escapeCatalogHtml(profile.icon)}" alt=""></span>`
+        : `<span class="${className}" aria-hidden="true">${catalogProfileInitial(profile.name)}</span>`;
+    }
+
+    const shortcutAppIcon = document.querySelector("#shortcut-app-icon");
+    if (shortcutAppIcon) {
+      shortcutAppIcon.innerHTML = `<img src="${sampleAppIcons.chrome}" alt="">`;
+    }
+
     const catalogData = {
       profiles: [
         {
@@ -2177,6 +2266,9 @@ ORDER BY created_at DESC;'>
           name: "Google Chrome",
           exe: "chrome.exe",
           custom: false,
+          icon: sampleAppIcons.chrome,
+          autoIcon: sampleAppIcons.chrome,
+          iconSource: "extracted",
           shortcuts: [
             { id: 101, keys: ["Ctrl", "T"], description: "Apri una nuova scheda", starred: true, custom: false, uses: 42, defaultKeys: ["Ctrl", "T"] },
             { id: 102, keys: ["Ctrl", "Shift", "T"], description: "Riapri scheda chiusa", starred: true, custom: false, uses: 18, defaultKeys: ["Ctrl", "Shift", "T"] },
@@ -2194,6 +2286,9 @@ ORDER BY created_at DESC;'>
           name: "Blocco note",
           exe: "notepad.exe",
           custom: false,
+          icon: sampleAppIcons.notepad,
+          autoIcon: sampleAppIcons.notepad,
+          iconSource: "extracted",
           shortcuts: [
             { id: 201, keys: ["Ctrl", "N"], description: "Nuovo documento", starred: true, custom: false, uses: 11, defaultKeys: ["Ctrl", "N"] },
             { id: 202, keys: ["Ctrl", "O"], description: "Apri file", starred: false, custom: false, uses: 5, defaultKeys: ["Ctrl", "O"] },
@@ -2206,6 +2301,9 @@ ORDER BY created_at DESC;'>
           name: "App demo",
           exe: "myapp.exe",
           custom: true,
+          icon: null,
+          autoIcon: null,
+          iconSource: null,
           shortcuts: [
             { id: 301, keys: ["Ctrl", "Alt", "N"], description: "Nuovo elemento rapido", starred: true, custom: true, uses: 7, defaultKeys: ["Ctrl", "Alt", "N"] },
             { id: 302, keys: ["Ctrl", "Shift", "E"], description: "Esporta profilo locale", starred: false, custom: true, uses: 3, defaultKeys: ["Ctrl", "Shift", "E"] }
@@ -2230,6 +2328,8 @@ ORDER BY created_at DESC;'>
     let catalogEditor = null;
     let catalogCapture = null;
     let profileDialogEditingId = null;
+    let profileDialogDraftIcon = null;
+    let profileDialogDraftIconSource = null;
     let pendingDeleteProfileId = null;
     let pendingDeleteShortcutId = null;
     let catalogToastTimer;
@@ -2297,9 +2397,8 @@ ORDER BY created_at DESC;'>
       catalogProfileList.innerHTML = profiles.length
         ? profiles.map(profile => {
             const selected = profile.id === catalogSelectedProfileId;
-            const initial = escapeCatalogHtml(profile.name.trim().charAt(0).toUpperCase() || "?");
             return `<div class="profile-row ${selected ? "selected" : ""}" tabindex="0" role="option" aria-selected="${selected}" data-profile-id="${profile.id}">
-              <span class="profile-initial">${initial}</span>
+              ${catalogProfileIconHtml(profile, "profile-icon")}
               <div class="item-copy">
                 <div class="item-name"><span>${escapeCatalogHtml(profile.name)}</span>${profile.custom ? '<span class="kind-pill">Personale</span>' : ""}</div>
                 <div class="item-meta">${escapeCatalogHtml(profile.exe)} · ${formatCatalogCount(profile.shortcuts.length, "scorciatoia", "scorciatoie")}</div>
@@ -2324,7 +2423,7 @@ ORDER BY created_at DESC;'>
         newShortcutButton.disabled = true;
         return;
       }
-      title.innerHTML = `<strong>${escapeCatalogHtml(profile.name)}</strong><span class="exe-chip">${escapeCatalogHtml(profile.exe)}</span><span class="profile-badge ${profile.custom ? "custom" : ""}">${profile.custom ? "Personale" : "Predefinito"}</span>`;
+      title.innerHTML = `${catalogProfileIconHtml(profile, "profile-title-icon")}<strong>${escapeCatalogHtml(profile.name)}</strong><span class="exe-chip">${escapeCatalogHtml(profile.exe)}</span><span class="profile-badge ${profile.custom ? "custom" : ""}">${profile.custom ? "Personale" : "Predefinito"}</span>`;
       const favorites = profile.shortcuts.filter(shortcut => shortcut.starred).length;
       subtitle.textContent = `${profile.name} · ${formatCatalogCount(profile.shortcuts.length, "scorciatoia", "scorciatoie")} · ${formatCatalogCount(favorites, "preferita", "preferite")}`;
       editButton.disabled = false;
@@ -2669,12 +2768,49 @@ ORDER BY created_at DESC;'>
       }
     }
 
+    function setProfileIconError(message) {
+      document.querySelector("#profile-icon-error").textContent = message;
+    }
+
+    function renderProfileIconDraft() {
+      const preview = document.querySelector("#profile-icon-preview");
+      const status = document.querySelector("#profile-icon-status");
+      const reset = document.querySelector("#reset-profile-icon");
+      const nameInput = document.querySelector("#profile-name-input");
+      preview.innerHTML = profileDialogDraftIcon
+        ? `<img src="${escapeCatalogHtml(profileDialogDraftIcon)}" alt="">`
+        : catalogProfileInitial(nameInput.value);
+      if (!profileDialogDraftIcon) {
+        status.textContent = "Nessuna icona · verrà mostrato il fallback";
+      } else if (profileDialogDraftIconSource === "uploaded") {
+        status.textContent = "Icona caricata (PNG/ICO)";
+      } else {
+        status.textContent = "Icona estratta dall’eseguibile";
+      }
+      const profile = profileDialogEditingId != null
+        ? catalogData.profiles.find(item => item.id === profileDialogEditingId)
+        : null;
+      const autoIcon = profile ? profile.autoIcon : null;
+      const autoSource = autoIcon ? "extracted" : null;
+      reset.disabled = profileDialogDraftIcon === autoIcon && profileDialogDraftIconSource === autoSource;
+    }
+
+    function simulatedExeIcon(exeName) {
+      const lower = exeName.toLocaleLowerCase("it");
+      if (lower.includes("chrome")) return sampleAppIcons.chrome;
+      if (lower.includes("notepad") || lower.includes("note")) return sampleAppIcons.notepad;
+      return genericAppIcon(exeName.replace(/\.exe$/i, ""));
+    }
+
     function openCatalogProfileDialog(mode) {
       if (!guardCatalogDirty("Salva le modifiche o chiudi l’editor per scartarle")) return;
       const dialog = document.querySelector("#profile-dialog");
       const nameInput = document.querySelector("#profile-name-input");
       const exeInput = document.querySelector("#profile-exe-input");
       clearCatalogProfileErrors();
+      setProfileIconError("");
+      profileDialogDraftIcon = null;
+      profileDialogDraftIconSource = null;
       if (mode === "edit") {
         const profile = currentCatalogProfile();
         if (!profile) return;
@@ -2682,12 +2818,15 @@ ORDER BY created_at DESC;'>
         document.querySelector("#profile-dialog-title").textContent = "Modifica profilo";
         nameInput.value = profile.name;
         exeInput.value = profile.exe;
+        profileDialogDraftIcon = profile.icon || null;
+        profileDialogDraftIconSource = profile.iconSource || null;
       } else {
         profileDialogEditingId = null;
         document.querySelector("#profile-dialog-title").textContent = "Nuovo profilo";
         nameInput.value = "";
         exeInput.value = "";
       }
+      renderProfileIconDraft();
       dialog.showModal();
       nameInput.focus();
     }
@@ -2740,6 +2879,8 @@ ORDER BY created_at DESC;'>
         return;
       }
       const editingId = profileDialogEditingId;
+      const draftIcon = profileDialogDraftIcon;
+      const draftIconSource = draftIcon ? profileDialogDraftIconSource : null;
       profileDialogEditingId = null;
       dialog.close();
       if (editingId != null) {
@@ -2747,13 +2888,25 @@ ORDER BY created_at DESC;'>
         if (profile) {
           profile.name = name;
           profile.exe = exe;
+          profile.icon = draftIcon;
+          profile.iconSource = draftIconSource;
+          if (draftIconSource === "extracted") profile.autoIcon = draftIcon;
         }
         renderCatalog();
         showCatalogToast("Profilo aggiornato");
         setCatalogStatus("Profilo salvato", "ok");
         return;
       }
-      const profile = { id: ++catalogData.nextId, name, exe, custom: true, shortcuts: [] };
+      const profile = {
+        id: ++catalogData.nextId,
+        name,
+        exe,
+        custom: true,
+        icon: draftIcon,
+        autoIcon: draftIconSource === "extracted" ? draftIcon : null,
+        iconSource: draftIconSource,
+        shortcuts: []
+      };
       catalogData.profiles.push(profile);
       catalogSelectedProfileId = profile.id;
       catalogProfileQuery = "";
@@ -3097,6 +3250,9 @@ ORDER BY created_at DESC;'>
     });
     document.querySelector("#profile-dialog").addEventListener("close", () => {
       profileDialogEditingId = null;
+      profileDialogDraftIcon = null;
+      profileDialogDraftIconSource = null;
+      setProfileIconError("");
       clearCatalogProfileErrors();
     });
     for (const field of ["profile-name", "profile-exe"]) {
@@ -3105,6 +3261,67 @@ ORDER BY created_at DESC;'>
         document.querySelector(`#${field}-error`).textContent = "";
       });
     }
+    document.querySelector("#profile-name-input").addEventListener("input", () => {
+      if (document.querySelector("#profile-dialog").open) renderProfileIconDraft();
+    });
+    document.querySelector("#upload-profile-icon").addEventListener("click", () => {
+      document.querySelector("#profile-icon-file").click();
+    });
+    document.querySelector("#extract-profile-icon").addEventListener("click", () => {
+      document.querySelector("#profile-exe-file").click();
+    });
+    document.querySelector("#reset-profile-icon").addEventListener("click", () => {
+      const profile = profileDialogEditingId != null
+        ? catalogData.profiles.find(item => item.id === profileDialogEditingId)
+        : null;
+      profileDialogDraftIcon = profile && profile.autoIcon ? profile.autoIcon : null;
+      profileDialogDraftIconSource = profileDialogDraftIcon ? "extracted" : null;
+      setProfileIconError("");
+      renderProfileIconDraft();
+    });
+    document.querySelector("#profile-icon-file").addEventListener("change", event => {
+      const input = event.target;
+      const file = input.files && input.files[0];
+      input.value = "";
+      if (!file) return;
+      if (!/\.(png|ico)$/i.test(file.name)) {
+        setProfileIconError("Scegli un file PNG o ICO.");
+        return;
+      }
+      if (file.size > 1024 * 1024) {
+        setProfileIconError("L’icona supera il limite di 1 MiB.");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        profileDialogDraftIcon = String(reader.result);
+        profileDialogDraftIconSource = "uploaded";
+        setProfileIconError("");
+        renderProfileIconDraft();
+      };
+      reader.onerror = () => setProfileIconError("Impossibile leggere il file selezionato.");
+      reader.readAsDataURL(file);
+    });
+    document.querySelector("#profile-exe-file").addEventListener("change", event => {
+      const input = event.target;
+      const file = input.files && input.files[0];
+      input.value = "";
+      if (!file) return;
+      if (!/\.exe$/i.test(file.name)) {
+        setProfileIconError("Scegli un file eseguibile (.exe).");
+        return;
+      }
+      const exeInput = document.querySelector("#profile-exe-input");
+      if (!exeInput.value.trim()) {
+        exeInput.value = file.name;
+        exeInput.classList.remove("invalid");
+        document.querySelector("#profile-exe-error").textContent = "";
+      }
+      profileDialogDraftIcon = simulatedExeIcon(file.name);
+      profileDialogDraftIconSource = "extracted";
+      setProfileIconError("");
+      renderProfileIconDraft();
+    });
     document.querySelector("#cancel-delete-profile").addEventListener("click", () => {
       document.querySelector("#delete-profile-dialog").close();
     });

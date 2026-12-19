@@ -863,6 +863,15 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "editor-edit-profile" => handle_catalog_editor_action(26, 0, "", ""),
         "editor-escape" => handle_catalog_editor_action(30, 0, "", ""),
         "editor-f2" => handle_catalog_editor_action(31, 0, "", ""),
+        "editor-upload-icon" => {
+            debug_inject_editor_profile_icon(false);
+            refresh_catalog_editor();
+        }
+        "editor-extract-icon" => {
+            debug_inject_editor_profile_icon(true);
+            refresh_catalog_editor();
+        }
+        "editor-reset-icon" => handle_catalog_editor_action(34, 0, "", ""),
         _ => return Err(format!("unknown action: {name}")),
     }
     let _ = text2;

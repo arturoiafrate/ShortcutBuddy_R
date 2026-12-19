@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add application icons for catalog profiles: the shortcut overlay header and
+  the catalog editor show the active app's icon, falling back to the existing
+  glyph or initial. The foreground executable's icon is extracted in the
+  background and cached in a new `application_icons` SQLite table (schema v10,
+  migrates existing databases without touching catalog data). In the profile
+  dialog, **Carica icona…** imports a PNG/ICO (maximum 1 MiB, normalized to a
+  128 px PNG with alpha), **Da eseguibile…** extracts from a chosen `.exe`, and
+  **Ripristina** returns to the automatic icon or fallback. Dialog changes stay
+  in a draft until **Salva profilo**; manual icons are never overwritten by
+  automatic extraction, and deleting a profile removes its icon.
 - Add a clipboard-entry editor: in the history window **F2** opens a text-only
   modal prefilled with the selected entry, **Ctrl+S** saves and **Esc** cancels;
   the entry text, detected content kind and size update in place while its

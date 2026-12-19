@@ -19,7 +19,8 @@ const SNIPPET_SCHEMA_VERSION: i64 = 6;
 const SNIPPET_CREATED_AT_SCHEMA_VERSION: i64 = 7;
 const CONTENT_KIND_SCHEMA_VERSION: i64 = 8;
 const ENCRYPTED_SCHEMA_VERSION: i64 = 9;
-const SCHEMA_VERSION: i64 = ENCRYPTED_SCHEMA_VERSION;
+const ICONS_SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = ICONS_SCHEMA_VERSION;
 const SCRUB_PENDING_KEY: &str = "encryption_scrub_pending";
 
 pub(crate) const fn encrypted_schema_version() -> i64 {
@@ -83,7 +84,20 @@ pub(crate) struct CatalogProfile {
     pub(crate) app_name: String,
     pub(crate) name: String,
     pub(crate) user_defined: bool,
+    pub(crate) icon_revision: Option<i64>,
     pub(crate) shortcuts: Vec<CatalogShortcut>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum IconSource {
+    Extracted,
+    Uploaded,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct StoredIcon {
+    pub(crate) png: Vec<u8>,
+    pub(crate) source: IconSource,
 }
 
 #[derive(Clone, Debug)]
@@ -204,6 +218,18 @@ impl History {
                 [SCRUB_PENDING_KEY],
             )?;
         }
+        if schema_version < ICONS_SCHEMA_VERSION {
+            connection.execute_batch(
+                "CREATE TABLE application_icons (
+                    app_id INTEGER PRIMARY KEY REFERENCES applications(id) ON DELETE CASCADE,
+                    auto_png BLOB,
+                    auto_source TEXT,
+                    uploaded_png BLOB,
+                    revision INTEGER NOT NULL DEFAULT 1,
+                    updated_at INTEGER NOT NULL
+                 );",
+            )?;
+        }
         connection.execute_batch(&format!(
             "PRAGMA user_version = {SCHEMA_VERSION};
              COMMIT;"
@@ -268,7 +294,8 @@ impl History {
         let profile = self
             .connection
             .query_row(
-                "SELECT app_name, display_name, user_defined
+                "SELECT app_name, display_name, user_defined,
+                        (SELECT revision FROM application_icons WHERE app_id = applications.id)
                  FROM applications WHERE id = ?1",
                 [id],
                 |row| {
@@ -276,11 +303,12 @@ impl History {
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, i64>(2)? != 0,
+                        row.get::<_, Option<i64>>(3)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((app_name, name, user_defined)) = profile else {
+        let Some((app_name, name, user_defined, icon_revision)) = profile else {
             return Ok(None);
         };
         let mut statement = self.connection.prepare(
@@ -306,6 +334,7 @@ impl History {
             app_name,
             name,
             user_defined,
+            icon_revision,
             shortcuts,
         }))
     }
@@ -368,6 +397,149 @@ impl History {
         let removed = transaction.execute("DELETE FROM applications WHERE id = ?1", [id])? != 0;
         transaction.commit()?;
         Ok(removed)
+    }
+
+    pub(crate) fn effective_icon(&self, app_id: i64) -> rusqlite::Result<Option<StoredIcon>> {
+        self.connection
+            .query_row(
+                "SELECT CASE WHEN uploaded_png IS NOT NULL THEN 1 ELSE 0 END,
+                        COALESCE(uploaded_png, auto_png)
+                 FROM application_icons
+                 WHERE app_id = ?1 AND (uploaded_png IS NOT NULL OR auto_png IS NOT NULL)",
+                [app_id],
+                |row| {
+                    let source = if row.get::<_, i64>(0)? != 0 {
+                        IconSource::Uploaded
+                    } else {
+                        IconSource::Extracted
+                    };
+                    Ok(StoredIcon {
+                        png: row.get(1)?,
+                        source,
+                    })
+                },
+            )
+            .optional()
+    }
+
+    pub(crate) fn auto_icon_png(&self, app_id: i64) -> rusqlite::Result<Option<Vec<u8>>> {
+        self.connection
+            .query_row(
+                "SELECT auto_png FROM application_icons WHERE app_id = ?1",
+                [app_id],
+                |row| row.get::<_, Option<Vec<u8>>>(0),
+            )
+            .optional()
+            .map(Option::flatten)
+    }
+
+    pub(crate) fn auto_icon_source(&self, app_id: i64) -> rusqlite::Result<Option<String>> {
+        self.connection
+            .query_row(
+                "SELECT auto_source FROM application_icons WHERE app_id = ?1",
+                [app_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map(Option::flatten)
+    }
+
+    pub(crate) fn store_auto_icon(
+        &self,
+        app_id: i64,
+        png: &[u8],
+        source: &str,
+    ) -> rusqlite::Result<Option<i64>> {
+        if !self.catalog_profile_exists(app_id)? {
+            return Ok(None);
+        }
+        let now = unix_time_seconds()?;
+        self.connection.execute(
+            "INSERT INTO application_icons (app_id, auto_png, auto_source, revision, updated_at)
+             VALUES (?1, ?2, ?3, 1, ?4)
+             ON CONFLICT(app_id) DO UPDATE SET
+                 auto_png = excluded.auto_png,
+                 auto_source = excluded.auto_source,
+                 updated_at = excluded.updated_at,
+                 revision = application_icons.revision
+                     + CASE WHEN application_icons.uploaded_png IS NULL THEN 1 ELSE 0 END",
+            params![app_id, png, source, now],
+        )?;
+        self.icon_revision(app_id)
+    }
+
+    pub(crate) fn store_uploaded_icon(
+        &self,
+        app_id: i64,
+        png: &[u8],
+    ) -> rusqlite::Result<Option<i64>> {
+        if !self.catalog_profile_exists(app_id)? {
+            return Ok(None);
+        }
+        let now = unix_time_seconds()?;
+        self.connection.execute(
+            "INSERT INTO application_icons (app_id, uploaded_png, revision, updated_at)
+             VALUES (?1, ?2, 1, ?3)
+             ON CONFLICT(app_id) DO UPDATE SET
+                 uploaded_png = excluded.uploaded_png,
+                 revision = application_icons.revision + 1,
+                 updated_at = excluded.updated_at",
+            params![app_id, png, now],
+        )?;
+        self.icon_revision(app_id)
+    }
+
+    pub(crate) fn reset_uploaded_icon(&self, app_id: i64) -> rusqlite::Result<Option<StoredIcon>> {
+        let transaction = self.connection.unchecked_transaction()?;
+        let row = transaction
+            .query_row(
+                "SELECT auto_png FROM application_icons WHERE app_id = ?1",
+                [app_id],
+                |row| row.get::<_, Option<Vec<u8>>>(0),
+            )
+            .optional()?;
+        let result = match row {
+            Some(Some(auto_png)) => {
+                transaction.execute(
+                    "UPDATE application_icons
+                     SET uploaded_png = NULL,
+                         revision = revision + 1,
+                         updated_at = ?2
+                     WHERE app_id = ?1",
+                    params![app_id, unix_time_seconds()?],
+                )?;
+                Some(StoredIcon {
+                    png: auto_png,
+                    source: IconSource::Extracted,
+                })
+            }
+            Some(None) => {
+                transaction.execute("DELETE FROM application_icons WHERE app_id = ?1", [app_id])?;
+                None
+            }
+            None => None,
+        };
+        transaction.commit()?;
+        Ok(result)
+    }
+
+    fn catalog_profile_exists(&self, app_id: i64) -> rusqlite::Result<bool> {
+        self.connection
+            .query_row("SELECT 1 FROM applications WHERE id = ?1", [app_id], |_| {
+                Ok(())
+            })
+            .optional()
+            .map(|value| value.is_some())
+    }
+
+    fn icon_revision(&self, app_id: i64) -> rusqlite::Result<Option<i64>> {
+        self.connection
+            .query_row(
+                "SELECT revision FROM application_icons WHERE app_id = ?1",
+                [app_id],
+                |row| row.get(0),
+            )
+            .optional()
     }
 
     pub(crate) fn create_catalog_shortcut(
@@ -2380,6 +2552,89 @@ mod tests {
     }
 
     #[test]
+    fn app_icons_store_auto_uploaded_override_reset_and_cascade() {
+        let db = TempDb::new();
+        let history = open(&db.0);
+        let profile_id = history
+            .create_catalog_profile("icon-test.exe", "Icon test")
+            .unwrap();
+        assert!(history.effective_icon(profile_id).unwrap().is_none());
+        assert!(
+            history
+                .catalog_profile("icon-test.exe")
+                .unwrap()
+                .unwrap()
+                .icon_revision
+                .is_none()
+        );
+
+        let auto = b"auto-icon-png";
+        let revision = history
+            .store_auto_icon(profile_id, auto, "C:\\Apps\\app.exe|1|2")
+            .unwrap()
+            .unwrap();
+        let icon = history.effective_icon(profile_id).unwrap().unwrap();
+        assert_eq!(icon.source, IconSource::Extracted);
+        assert_eq!(icon.png, auto);
+        assert_eq!(
+            history.auto_icon_source(profile_id).unwrap().as_deref(),
+            Some("C:\\Apps\\app.exe|1|2")
+        );
+        assert_eq!(
+            history
+                .catalog_profile("icon-test.exe")
+                .unwrap()
+                .unwrap()
+                .icon_revision,
+            Some(revision)
+        );
+
+        let uploaded = b"uploaded-icon-png";
+        let uploaded_revision = history
+            .store_uploaded_icon(profile_id, uploaded)
+            .unwrap()
+            .unwrap();
+        let icon = history.effective_icon(profile_id).unwrap().unwrap();
+        assert_eq!(icon.source, IconSource::Uploaded);
+        assert_eq!(icon.png, uploaded);
+        assert_eq!(
+            history
+                .catalog_profile("icon-test.exe")
+                .unwrap()
+                .unwrap()
+                .icon_revision,
+            Some(uploaded_revision)
+        );
+
+        let refreshed_auto = b"refreshed-auto-png";
+        let auto_revision = history
+            .store_auto_icon(profile_id, refreshed_auto, "new-fingerprint")
+            .unwrap()
+            .unwrap();
+        assert_eq!(auto_revision, uploaded_revision);
+        assert_eq!(
+            history.effective_icon(profile_id).unwrap().unwrap().png,
+            uploaded
+        );
+        assert_eq!(
+            history.auto_icon_png(profile_id).unwrap().as_deref(),
+            Some(refreshed_auto.as_slice())
+        );
+
+        let reset = history.reset_uploaded_icon(profile_id).unwrap().unwrap();
+        assert_eq!(reset.source, IconSource::Extracted);
+        assert_eq!(reset.png, refreshed_auto);
+        assert_eq!(
+            history.effective_icon(profile_id).unwrap().unwrap().source,
+            IconSource::Extracted
+        );
+
+        assert!(history.remove_catalog_profile(profile_id).unwrap());
+        assert!(history.effective_icon(profile_id).unwrap().is_none());
+        assert!(history.auto_icon_png(profile_id).unwrap().is_none());
+    }
+
+    #[test]
     fn snippets_create_edit_search_order_and_delete_with_tags() {
         let db = TempDb::new();
         let mut history = open(&db.0);
@@ -2735,6 +2990,44 @@ mod tests {
             .unwrap()
             .id;
         assert!(next_id > 7);
+    }
+
+    #[test]
+    fn schema_v9_migration_adds_application_icons_without_touching_local_profiles() {
+        let db = TempDb::new();
+        let history = open(&db.0);
+        let profile_id = history
+            .create_catalog_profile("keep-me.exe", "Keep me")
+            .unwrap();
+        drop(history);
+
+        Connection::open(&db.0)
+            .unwrap()
+            .execute_batch("DROP TABLE application_icons; PRAGMA user_version = 9;")
+            .unwrap();
+
+        let migrated = open(&db.0);
+        assert_eq!(
+            migrated
+                .catalog_profile("keep-me.exe")
+                .unwrap()
+                .unwrap()
+                .name,
+            "Keep me"
+        );
+        assert!(
+            migrated
+                .store_uploaded_icon(profile_id, b"png")
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            migrated
+                .connection
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+                .unwrap(),
+            SCHEMA_VERSION
+        );
     }
 
     #[test]

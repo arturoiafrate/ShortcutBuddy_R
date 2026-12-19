@@ -690,6 +690,29 @@ function Test-SimulatedMode {
         Assert-True ($s.catalog_editor.profile_dialog_open -eq $false) 'profile dialog cancels'
         Assert-True ($s.catalog_editor.profile_exe -eq 'debugapp.exe') 'cancel keeps the original executable name'
 
+        # profile icon draft, reset and save
+        Invoke-Action $app 'editor-edit-profile' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_icon_draft_has -eq $false -and $s.catalog_editor.profile_icon_reset_enabled -eq $false) 'profile without icon shows the fallback and disables reset'
+        Invoke-Action $app 'editor-upload-icon' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_icon_draft_has -eq $true -and $s.catalog_editor.profile_icon_status -eq 'Icona caricata (PNG/ICO)' -and $s.catalog_editor.profile_icon_reset_enabled -eq $true) 'uploading an icon stages a preview and enables reset'
+        Assert-True ($s.catalog_editor.profile_has_icon -eq $false) 'icon change stays in the draft until save'
+        Invoke-Action $app 'editor-cancel-profile' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_has_icon -eq $false) 'cancelling the dialog discards the icon draft'
+        Invoke-Action $app 'editor-edit-profile' | Out-Null
+        Invoke-Action $app 'editor-extract-icon' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_icon_draft_has -eq $true -and $s.catalog_editor.profile_icon_status -eq "Icona estratta dall'eseguibile" -and $s.catalog_editor.profile_icon_reset_enabled -eq $true) 'extracting from an executable stages an icon'
+        Invoke-Action $app 'editor-reset-icon' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_icon_draft_has -eq $false -and $s.catalog_editor.profile_icon_reset_enabled -eq $false) 'reset returns to the fallback when no automatic icon exists'
+        Invoke-Action $app 'editor-upload-icon' | Out-Null
+        Invoke-Action $app 'editor-save-profile' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_dialog_open -eq $false -and $s.catalog_editor.profile_has_icon -eq $true) 'saving persists the uploaded icon'
+
         Invoke-Action $app 'editor-new-shortcut' | Out-Null
         $s = Get-State $app
         Assert-True ($s.catalog_editor.has_editor -eq $true -and $s.catalog_editor.editor_existing -eq $false) 'new shortcut opens a draft panel'
@@ -800,6 +823,7 @@ function Test-SimulatedMode {
         $s = Get-State $app
         Assert-True ($s.runtime.session.active_catalog -eq 'Debug App') 'custom profile is selected by executable'
         Assert-True ($s.overlay.entries -contains 'Debug shortcut') 'custom catalog shortcut is rendered in the overlay'
+        Assert-True ($s.overlay.has_app_icon -eq $true) 'custom profile icon is exposed in the overlay model'
         $deliveredBefore = $s.debug.delivered.Count
         Tap-Key $app 'Enter'
         Wait-Ms 30
@@ -846,6 +870,13 @@ function Test-SimulatedMode {
         $s = Get-State $app
         Assert-True ($s.catalog_editor.profiles -notcontains 'Debug App (debugapp.exe)' -and $s.catalog_editor.status -eq 'Profilo eliminato') 'confirming delete removes the custom profile'
         Assert-True ($s.catalog_editor.profiles.Count -eq 17) 'seeded profiles remain after custom deletion'
+        Invoke-Action $app 'editor-new-profile' | Out-Null
+        Send-Text $app 'iconapp.exe' 'app-name' | Out-Null
+        Send-Text $app 'Icon App' 'display-name' | Out-Null
+        Invoke-Action $app 'editor-upload-icon' | Out-Null
+        Invoke-Action $app 'editor-save-profile' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_has_icon -eq $true) 'new profile saves with an uploaded icon'
         Invoke-Action $app 'editor-close' | Out-Null
 
         # --- Pause hotkey and monitor lifecycle ---
@@ -899,6 +930,17 @@ function Test-SimulatedMode {
         Assert-True ($snippetRows[0].detail -eq 'Persisted content') 'persisted snippet content matches'
         Assert-True (($snippetRows[0].tags -join ',') -eq '#keep') 'persisted snippet tags match'
         Tap-Key $app 'Esc'
+        Invoke-Action $app 'open-catalog-editor' | Out-Null
+        $s = Get-State $app
+        $iconProfileIndex = [Array]::IndexOf($s.catalog_editor.profiles, 'Icon App (iconapp.exe)')
+        Invoke-Action $app 'editor-select-profile' @{ index = $iconProfileIndex } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_has_icon -eq $true) 'uploaded icon persists across restart'
+        Invoke-Action $app 'editor-edit-profile' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.catalog_editor.profile_icon_status -eq 'Icona caricata (PNG/ICO)' -and $s.catalog_editor.profile_icon_reset_enabled -eq $true) 'persisted uploaded icon loads as an editable draft'
+        Invoke-Action $app 'editor-cancel-profile' | Out-Null
+        Invoke-Action $app 'editor-close' | Out-Null
     } finally {
         Stop-DebugApp $app
         if (-not $KeepData) {

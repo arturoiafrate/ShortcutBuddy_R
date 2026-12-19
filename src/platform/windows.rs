@@ -7,10 +7,11 @@ use crate::{
     clipboard,
     crypto::{Cipher, KEY_BYTES},
     history_cache::HistoryCache,
+    icons::{self, IconError},
     quick_actions, snippets,
     storage::{
-        CatalogProfile, CatalogShortcut, History, SavedCapture, Snippet, UpdateEntryOutcome,
-        encrypted_schema_version,
+        CatalogProfile, CatalogShortcut, History, IconSource, SavedCapture, Snippet,
+        UpdateEntryOutcome, encrypted_schema_version,
     },
     writer::Writer,
 };
@@ -18,6 +19,7 @@ use std::{
     cell::RefCell,
     collections::HashSet,
     ffi::c_void,
+    os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
@@ -27,7 +29,9 @@ use windows::Win32::Foundation::{
     POINT, RECT, SetLastError, WIN32_ERROR, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
+    GetMonitorInfoW, GetObjectW, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    ReleaseDC,
 };
 use windows::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
@@ -46,6 +50,10 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
+use windows::Win32::UI::Controls::Dialogs::{
+    GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR,
+    OFN_PATHMUSTEXIST, OPENFILENAMEW,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
     KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, SetFocus, ToUnicodeEx,
@@ -54,22 +62,23 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
-    Shell_NotifyIconW, ShellExecuteW,
+    ExtractIconExW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW, Shell_NotifyIconW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DestroyWindow, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, EnableMenuItem, GWL_EXSTYLE,
-    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HC_ACTION,
-    HHOOK, HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT,
-    LoadIconW, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, MF_STRING, OBJID_WINDOW,
-    SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
-    SystemParametersInfoW, TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
-    WM_KEYDOWN, WM_KEYUP, WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW,
-    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
+    DestroyMenu, DestroyWindow, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, EnableMenuItem,
+    GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetIconInfo, GetWindowLongPtrW,
+    GetWindowThreadProcessId, HC_ACTION, HHOOK, HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
+    ICONINFO, IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT, LoadIconW, MF_BYCOMMAND, MF_ENABLED,
+    MF_GRAYED, MF_STRING, OBJID_WINDOW, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_SHOWNOACTIVATE,
+    SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW, TPM_RETURNCMD,
+    TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_NULL,
+    WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_APPWINDOW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 #[cfg(debug_assertions)]
@@ -154,6 +163,12 @@ struct Runtime {
     editor_keys_storage: String,
     editor_profile_draft: Option<(String, String)>,
     editor_profile_dialog: Option<ProfileDialogMode>,
+    editor_profile_icon_action: IconDraftAction,
+    editor_profile_icon_preview: Option<Vec<u8>>,
+    editor_profile_icon_source: Option<IconSource>,
+    editor_profile_icon_error: String,
+    icon_extraction_attempted: HashSet<(i64, String)>,
+    pending_icon_extractions: HashSet<i64>,
     editor_description_draft: Option<String>,
     editor_profile_dirty: bool,
     editor_shortcut_dirty: bool,
@@ -242,6 +257,18 @@ enum SnippetEditorMode {
 enum ProfileDialogMode {
     New,
     Edit(i64),
+}
+
+#[derive(Clone, Debug, Default)]
+enum IconDraftAction {
+    #[default]
+    Keep,
+    SetUploaded(Vec<u8>),
+    SetAuto {
+        png: Vec<u8>,
+        source: String,
+    },
+    Reset,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -476,6 +503,12 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             editor_keys_storage: String::new(),
             editor_profile_draft: None,
             editor_profile_dialog: None,
+            editor_profile_icon_action: IconDraftAction::Keep,
+            editor_profile_icon_preview: None,
+            editor_profile_icon_source: None,
+            editor_profile_icon_error: String::new(),
+            icon_extraction_attempted: HashSet::new(),
+            pending_icon_extractions: HashSet::new(),
             editor_description_draft: None,
             editor_profile_dirty: false,
             editor_shortcut_dirty: false,
@@ -1188,6 +1221,7 @@ fn open_catalog_editor() {
         runtime.editor_keys_storage.clear();
         runtime.editor_profile_draft = None;
         runtime.editor_profile_dialog = None;
+        clear_editor_profile_icon_state(runtime);
         runtime.editor_description_draft = None;
         runtime.editor_profile_dirty = false;
         runtime.editor_shortcut_dirty = false;
@@ -1224,6 +1258,7 @@ fn close_catalog_editor() {
         runtime.catalog_editor_visible = false;
         runtime.key_capture = None;
         runtime.editor_profile_dialog = None;
+        clear_editor_profile_icon_state(runtime);
         runtime.editor_delete_profile = false;
         runtime.editor_delete_shortcut = false;
         runtime.editor_profile_draft = None;
@@ -1243,6 +1278,366 @@ fn editor_modal_open(runtime: &Runtime) -> bool {
     runtime.editor_profile_dialog.is_some()
         || runtime.editor_delete_profile
         || runtime.editor_delete_shortcut
+}
+
+fn clear_editor_profile_icon_state(runtime: &mut Runtime) {
+    runtime.editor_profile_icon_action = IconDraftAction::Keep;
+    runtime.editor_profile_icon_preview = None;
+    runtime.editor_profile_icon_source = None;
+    runtime.editor_profile_icon_error.clear();
+}
+
+fn profile_initial(name: &str) -> String {
+    name.trim()
+        .chars()
+        .next()
+        .map(|character| character.to_uppercase().collect::<String>())
+        .unwrap_or_else(|| "?".into())
+}
+
+fn read_icon_file(path: &Path) -> Result<Vec<u8>, IconError> {
+    let length = std::fs::metadata(path)
+        .map_err(|_| IconError::Invalid)?
+        .len();
+    if length > icons::MAX_ICON_FILE_BYTES as u64 {
+        return Err(IconError::TooLarge);
+    }
+    std::fs::read(path).map_err(|_| IconError::Invalid)
+}
+
+fn icon_source_fingerprint(path: &Path) -> String {
+    let metadata = std::fs::metadata(path).ok();
+    let length = metadata.as_ref().map(|meta| meta.len()).unwrap_or(0);
+    let modified = metadata
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!("{}|{length}|{modified}", path.to_string_lossy())
+}
+
+fn choose_editor_profile_icon() {
+    if with_runtime(|runtime| runtime.editor_profile_dialog.is_none()) {
+        return;
+    }
+    let Some(path) = pick_file_dialog(
+        "Carica icona",
+        "Icone PNG o ICO\0*.png;*.ico\0Tutti i file\0*.*\0\0",
+    ) else {
+        return;
+    };
+    let normalized = read_icon_file(&path).and_then(|bytes| icons::normalize_icon_file(&bytes));
+    with_runtime(|runtime| {
+        if runtime.editor_profile_dialog.is_none() {
+            return;
+        }
+        match normalized {
+            Ok(png) => {
+                runtime.editor_profile_icon_action = IconDraftAction::SetUploaded(png.clone());
+                runtime.editor_profile_icon_preview = Some(png);
+                runtime.editor_profile_icon_source = Some(IconSource::Uploaded);
+                runtime.editor_profile_icon_error.clear();
+                runtime.editor_profile_dirty = true;
+            }
+            Err(error) => runtime.editor_profile_icon_error = error.message().into(),
+        }
+    });
+}
+
+fn choose_editor_profile_exe_icon() {
+    if with_runtime(|runtime| runtime.editor_profile_dialog.is_none()) {
+        return;
+    }
+    let Some(path) = pick_file_dialog(
+        "Scegli eseguibile",
+        "Eseguibili Windows\0*.exe\0Tutti i file\0*.*\0\0",
+    ) else {
+        return;
+    };
+    let extracted = extract_executable_icon(&path)
+        .ok_or(IconError::Invalid)
+        .and_then(|(rgba, width, height)| icons::normalize_rgba(rgba, width, height));
+    let source = icon_source_fingerprint(&path);
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    with_runtime(|runtime| {
+        if runtime.editor_profile_dialog.is_none() {
+            return;
+        }
+        match extracted {
+            Ok(png) => {
+                if let Some((app_name, _)) = runtime.editor_profile_draft.as_mut()
+                    && app_name.trim().is_empty()
+                {
+                    *app_name = file_name;
+                    runtime.editor_profile_app_error.clear();
+                }
+                runtime.editor_profile_icon_action = IconDraftAction::SetAuto {
+                    png: png.clone(),
+                    source,
+                };
+                runtime.editor_profile_icon_preview = Some(png);
+                runtime.editor_profile_icon_source = Some(IconSource::Extracted);
+                runtime.editor_profile_icon_error.clear();
+                runtime.editor_profile_dirty = true;
+            }
+            Err(_) => {
+                runtime.editor_profile_icon_error =
+                    "Impossibile estrarre un'icona dall'eseguibile selezionato.".into();
+            }
+        }
+    });
+}
+
+fn reset_editor_profile_icon() {
+    with_runtime(|runtime| {
+        if runtime.editor_profile_dialog.is_none() {
+            return;
+        }
+        let auto_png = match runtime.editor_profile_dialog {
+            Some(ProfileDialogMode::Edit(id)) => runtime.history.auto_icon_png(id).ok().flatten(),
+            _ => None,
+        };
+        runtime.editor_profile_icon_preview = auto_png;
+        runtime.editor_profile_icon_source = runtime
+            .editor_profile_icon_preview
+            .as_ref()
+            .map(|_| IconSource::Extracted);
+        runtime.editor_profile_icon_action = if matches!(
+            runtime.editor_profile_dialog,
+            Some(ProfileDialogMode::Edit(_))
+        ) {
+            IconDraftAction::Reset
+        } else {
+            IconDraftAction::Keep
+        };
+        runtime.editor_profile_icon_error.clear();
+        runtime.editor_profile_dirty = true;
+    });
+}
+
+#[cfg(debug_assertions)]
+fn debug_inject_editor_profile_icon(extracted: bool) {
+    let mut rgba = Vec::with_capacity(64 * 64 * 4);
+    for y in 0..64 {
+        for x in 0..64 {
+            rgba.extend_from_slice(&[
+                (x * 4) as u8,
+                (y * 4) as u8,
+                220,
+                if x > 8 && x < 56 && y > 8 && y < 56 {
+                    255
+                } else {
+                    0
+                },
+            ]);
+        }
+    }
+    let Ok(png) = icons::normalize_rgba(rgba, 64, 64) else {
+        return;
+    };
+    with_runtime(|runtime| {
+        if runtime.editor_profile_dialog.is_none() {
+            return;
+        }
+        if extracted {
+            runtime.editor_profile_icon_action = IconDraftAction::SetAuto {
+                png: png.clone(),
+                source: "debug-extracted-icon".into(),
+            };
+            runtime.editor_profile_icon_source = Some(IconSource::Extracted);
+        } else {
+            runtime.editor_profile_icon_action = IconDraftAction::SetUploaded(png.clone());
+            runtime.editor_profile_icon_source = Some(IconSource::Uploaded);
+        }
+        runtime.editor_profile_icon_preview = Some(png);
+        runtime.editor_profile_icon_error.clear();
+        runtime.editor_profile_dirty = true;
+    });
+}
+
+fn pick_file_dialog(title: &str, filter: &str) -> Option<PathBuf> {
+    let owner = ui::catalog_editor_hwnd()
+        .map(|hwnd| HWND(hwnd as *mut _))
+        .unwrap_or_default();
+    let filter: Vec<u16> = filter.encode_utf16().collect();
+    let title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut file = vec![0u16; 32_768];
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: windows::core::PCWSTR(filter.as_ptr()),
+        nFilterIndex: 1,
+        lpstrFile: windows::core::PWSTR(file.as_mut_ptr()),
+        nMaxFile: file.len() as u32,
+        lpstrTitle: windows::core::PCWSTR(title.as_ptr()),
+        Flags: OFN_EXPLORER
+            | OFN_FILEMUSTEXIST
+            | OFN_PATHMUSTEXIST
+            | OFN_HIDEREADONLY
+            | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    if !unsafe { GetOpenFileNameW(&mut dialog) }.as_bool() {
+        return None;
+    }
+    let length = file
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(file.len());
+    Some(PathBuf::from(String::from_utf16_lossy(&file[..length])))
+}
+
+fn extract_executable_icon(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut large = HICON::default();
+    let count = unsafe {
+        ExtractIconExW(
+            windows::core::PCWSTR(wide.as_ptr()),
+            0,
+            Some(&mut large),
+            None,
+            1,
+        )
+    };
+    if count == 0 || large.0.is_null() {
+        return None;
+    }
+    let result = icon_to_rgba(large);
+    let _ = unsafe { DestroyIcon(large) };
+    result
+}
+
+fn icon_to_rgba(icon: HICON) -> Option<(Vec<u8>, u32, u32)> {
+    let mut info = ICONINFO::default();
+    unsafe { GetIconInfo(icon, &mut info) }.ok()?;
+    let result = if info.hbmColor.0.is_null() {
+        None
+    } else {
+        bitmap_to_rgba(
+            info.hbmColor,
+            (!info.hbmMask.0.is_null()).then_some(info.hbmMask),
+        )
+    };
+    if !info.hbmColor.0.is_null() {
+        let _ = unsafe { DeleteObject(HGDIOBJ(info.hbmColor.0)) };
+    }
+    if !info.hbmMask.0.is_null() {
+        let _ = unsafe { DeleteObject(HGDIOBJ(info.hbmMask.0)) };
+    }
+    result
+}
+
+fn bitmap_to_rgba(
+    bitmap: windows::Win32::Graphics::Gdi::HBITMAP,
+    mask: Option<windows::Win32::Graphics::Gdi::HBITMAP>,
+) -> Option<(Vec<u8>, u32, u32)> {
+    let mut info = BITMAP::default();
+    if unsafe {
+        GetObjectW(
+            HGDIOBJ(bitmap.0),
+            std::mem::size_of::<BITMAP>() as i32,
+            Some(&mut info as *mut _ as *mut c_void),
+        )
+    } == 0
+    {
+        return None;
+    }
+    let (width, height) = (info.bmWidth, info.bmHeight);
+    if width <= 0 || height <= 0 || width > 1024 || height > 1024 {
+        return None;
+    }
+    let (width_u, height_u) = (width as u32, height as u32);
+    let hdc = unsafe { GetDC(None) };
+    if hdc.0.is_null() {
+        return None;
+    }
+    let mut bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut rgba = vec![0u8; width as usize * height as usize * 4];
+    let lines = unsafe {
+        GetDIBits(
+            hdc,
+            bitmap,
+            0,
+            height_u,
+            Some(rgba.as_mut_ptr() as *mut c_void),
+            &mut bmi,
+            DIB_RGB_COLORS,
+        )
+    };
+    let _ = unsafe { ReleaseDC(None, hdc) };
+    if lines == 0 {
+        return None;
+    }
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    if !rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0) {
+        let mut applied_mask = false;
+        if let Some(mask) = mask {
+            let hdc = unsafe { GetDC(None) };
+            if !hdc.0.is_null() {
+                let mut mask_bmi = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: width,
+                        biHeight: -height,
+                        biPlanes: 1,
+                        biBitCount: 1,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let stride = (width as usize).div_ceil(32) * 4;
+                let mut mask_bits = vec![0u8; stride * height as usize];
+                let lines = unsafe {
+                    GetDIBits(
+                        hdc,
+                        mask,
+                        0,
+                        height_u,
+                        Some(mask_bits.as_mut_ptr() as *mut c_void),
+                        &mut mask_bmi,
+                        DIB_RGB_COLORS,
+                    )
+                };
+                let _ = unsafe { ReleaseDC(None, hdc) };
+                if lines > 0 {
+                    for y in 0..height as usize {
+                        for x in 0..width as usize {
+                            let bit = (mask_bits[y * stride + x / 8] >> (7 - (x % 8))) & 1;
+                            rgba[(y * width as usize + x) * 4 + 3] = if bit == 0 { 255 } else { 0 };
+                        }
+                    }
+                    applied_mask = true;
+                }
+            }
+        }
+        if !applied_mask {
+            for pixel in rgba.as_chunks_mut::<4>().0 {
+                pixel[3] = 255;
+            }
+        }
+    }
+    Some((rgba, width_u, height_u))
 }
 
 fn handle_catalog_editor_action(action: i32, index: i32, first: &str, second: &str) {
@@ -1288,6 +1683,9 @@ fn handle_catalog_editor_action(action: i32, index: i32, first: &str, second: &s
         29 => editor_enter(),
         30 => editor_escape(),
         31 => editor_f2(),
+        32 => choose_editor_profile_icon(),
+        33 => choose_editor_profile_exe_icon(),
+        34 => reset_editor_profile_icon(),
         _ => {}
     }
     refresh_catalog_editor();
@@ -1478,6 +1876,7 @@ fn open_new_editor_profile() {
         runtime.editor_profile_dirty = false;
         runtime.editor_profile_name_error.clear();
         runtime.editor_profile_app_error.clear();
+        clear_editor_profile_icon_state(runtime);
     });
 }
 
@@ -1506,6 +1905,11 @@ fn open_edit_editor_profile() {
         runtime.editor_profile_dirty = false;
         runtime.editor_profile_name_error.clear();
         runtime.editor_profile_app_error.clear();
+        clear_editor_profile_icon_state(runtime);
+        if let Ok(Some(icon)) = runtime.history.effective_icon(id) {
+            runtime.editor_profile_icon_preview = Some(icon.png);
+            runtime.editor_profile_icon_source = Some(icon.source);
+        }
     });
 }
 
@@ -1590,17 +1994,25 @@ fn save_editor_profile(app_name: &str, display_name: &str) {
         }
         let app_name = app_name.trim();
         let display_name = display_name.trim();
+        let icon_action = runtime.editor_profile_icon_action.clone();
         match mode {
             ProfileDialogMode::New => match runtime
                 .history
                 .create_catalog_profile(app_name, display_name)
             {
                 Ok(id) => {
+                    if apply_profile_icon_action(&runtime.history, id, &icon_action).is_err() {
+                        let _ = runtime.history.remove_catalog_profile(id);
+                        runtime.editor_profile_icon_error =
+                            "Impossibile salvare l'icona del profilo.".into();
+                        return;
+                    }
                     runtime.editor_profile_dialog = None;
                     runtime.editor_profile_draft = None;
                     runtime.editor_profile_dirty = false;
                     runtime.editor_profile_name_error.clear();
                     runtime.editor_profile_app_error.clear();
+                    clear_editor_profile_icon_state(runtime);
                     runtime.editor_profile_id = Some(id);
                     runtime.editor_profile_filter.clear();
                     runtime.editor_filter.clear();
@@ -1632,11 +2044,17 @@ fn save_editor_profile(app_name: &str, display_name: &str) {
                     .update_catalog_profile(id, app_name, display_name)
                 {
                     Ok(true) => {
+                        if apply_profile_icon_action(&runtime.history, id, &icon_action).is_err() {
+                            runtime.editor_profile_icon_error =
+                                "Impossibile salvare l'icona del profilo.".into();
+                            return;
+                        }
                         runtime.editor_profile_dialog = None;
                         runtime.editor_profile_draft = None;
                         runtime.editor_profile_dirty = false;
                         runtime.editor_profile_name_error.clear();
                         runtime.editor_profile_app_error.clear();
+                        clear_editor_profile_icon_state(runtime);
                         set_editor_status(runtime, "Profilo salvato", EDITOR_STATUS_OK);
                     }
                     Ok(false) => {
@@ -1645,6 +2063,7 @@ fn save_editor_profile(app_name: &str, display_name: &str) {
                         runtime.editor_profile_dirty = false;
                         runtime.editor_profile_name_error.clear();
                         runtime.editor_profile_app_error.clear();
+                        clear_editor_profile_icon_state(runtime);
                         set_editor_status(
                             runtime,
                             "Il profilo non esiste più",
@@ -1662,6 +2081,133 @@ fn save_editor_profile(app_name: &str, display_name: &str) {
     });
 }
 
+fn apply_profile_icon_action(
+    history: &History,
+    profile_id: i64,
+    action: &IconDraftAction,
+) -> rusqlite::Result<()> {
+    match action {
+        IconDraftAction::Keep => Ok(()),
+        IconDraftAction::SetUploaded(png) => {
+            history.store_uploaded_icon(profile_id, png)?;
+            Ok(())
+        }
+        IconDraftAction::SetAuto { png, source } => {
+            history.store_auto_icon(profile_id, png, source)?;
+            Ok(())
+        }
+        IconDraftAction::Reset => {
+            history.reset_uploaded_icon(profile_id)?;
+            Ok(())
+        }
+    }
+}
+
+fn schedule_auto_icon_extraction(profile_id: i64, path: PathBuf) {
+    if !path.is_file() {
+        return;
+    }
+    let fingerprint = icon_source_fingerprint(&path);
+    let should_run = with_runtime(|runtime| {
+        if runtime.pending_icon_extractions.contains(&profile_id)
+            || runtime
+                .icon_extraction_attempted
+                .contains(&(profile_id, fingerprint.clone()))
+            || runtime
+                .history
+                .auto_icon_source(profile_id)
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some(fingerprint.as_str())
+        {
+            return false;
+        }
+        runtime
+            .icon_extraction_attempted
+            .insert((profile_id, fingerprint.clone()));
+        runtime.pending_icon_extractions.insert(profile_id);
+        true
+    });
+    if !should_run {
+        return;
+    }
+    let thread_fingerprint = fingerprint.clone();
+    let spawned = std::thread::Builder::new()
+        .name("shortcutbuddy-app-icon".into())
+        .spawn(move || {
+            let extracted = extract_executable_icon(&path)
+                .ok_or(IconError::Invalid)
+                .and_then(|(rgba, width, height)| icons::normalize_rgba(rgba, width, height));
+            on_ui_thread(move || {
+                finish_auto_icon_extraction(profile_id, extracted, thread_fingerprint);
+            });
+        });
+    if spawned.is_err() {
+        with_runtime(|runtime| {
+            runtime.pending_icon_extractions.remove(&profile_id);
+            runtime
+                .icon_extraction_attempted
+                .remove(&(profile_id, fingerprint));
+        });
+    }
+}
+
+fn finish_auto_icon_extraction(
+    profile_id: i64,
+    extracted: Result<Vec<u8>, IconError>,
+    source: String,
+) {
+    with_runtime(|runtime| {
+        runtime.pending_icon_extractions.remove(&profile_id);
+    });
+    let Ok(png) = extracted else {
+        return;
+    };
+    let queued = with_runtime(|runtime| {
+        runtime.writer.as_ref().is_some_and(|writer| {
+            writer.enqueue(move |history| {
+                match history.store_auto_icon(profile_id, &png, &source) {
+                    Ok(Some(revision)) => {
+                        queue_writer_completion(move || on_auto_icon_stored(profile_id, revision));
+                    }
+                    Ok(None) => {}
+                    Err(error) => eprintln!("[catalog] could not store app icon: {error}"),
+                }
+            })
+        })
+    });
+    if queued {
+        schedule_writer_drain();
+    }
+}
+
+fn on_auto_icon_stored(profile_id: i64, revision: i64) {
+    let overlay_profiles = with_runtime(|runtime| {
+        runtime
+            .session
+            .is_visible()
+            .then(|| runtime.active_catalog.as_ref().map(|catalog| catalog.id))
+    });
+    if overlay_profiles == Some(Some(profile_id)) {
+        let icon = with_runtime(|runtime| {
+            ui::profile_icon_image(profile_id, revision, || {
+                runtime
+                    .history
+                    .effective_icon(profile_id)
+                    .ok()
+                    .flatten()
+                    .map(|icon| icon.png)
+            })
+        });
+        ui::set_overlay_icon(icon);
+    }
+    let editor_visible = with_runtime(|runtime| runtime.catalog_editor_visible);
+    if editor_visible {
+        refresh_catalog_editor();
+    }
+}
+
 fn cancel_editor_profile_dialog() {
     with_runtime(|runtime| {
         if runtime.editor_profile_dialog.is_some() {
@@ -1670,6 +2216,7 @@ fn cancel_editor_profile_dialog() {
             runtime.editor_profile_dirty = false;
             runtime.editor_profile_name_error.clear();
             runtime.editor_profile_app_error.clear();
+            clear_editor_profile_icon_state(runtime);
         }
     });
 }
@@ -1744,6 +2291,8 @@ fn confirm_delete_editor_profile() {
                 runtime.editor_profile_dirty = false;
                 runtime.editor_profile_name_error.clear();
                 runtime.editor_profile_app_error.clear();
+                clear_editor_profile_icon_state(runtime);
+                ui::forget_profile_icon(profile_id);
                 runtime.editor_profile_id = next_id;
                 runtime.editor_shortcut_id = None;
                 runtime.editor_new_shortcut = false;
@@ -2459,6 +3008,7 @@ fn editor_escape() {
             runtime.editor_profile_dirty = false;
             runtime.editor_profile_name_error.clear();
             runtime.editor_profile_app_error.clear();
+            clear_editor_profile_icon_state(runtime);
             return;
         }
         if runtime.editor_new_shortcut || runtime.editor_shortcut_id.is_some() {
@@ -2617,13 +3167,17 @@ fn refresh_catalog_editor() {
                     profile.app_name,
                     catalog_count(profile.shortcuts.len(), "scorciatoia", "scorciatoie")
                 ),
-                initial: profile
-                    .name
-                    .trim()
-                    .chars()
-                    .next()
-                    .map(|character| character.to_uppercase().collect::<String>())
-                    .unwrap_or_else(|| "?".into()),
+                initial: profile_initial(&profile.name),
+                icon: profile.icon_revision.and_then(|revision| {
+                    ui::profile_icon_image(profile.id, revision, || {
+                        runtime
+                            .history
+                            .effective_icon(profile.id)
+                            .ok()
+                            .flatten()
+                            .map(|icon| icon.png)
+                    })
+                }),
                 custom: profile.user_defined,
                 selected: Some(profile.id) == runtime.editor_profile_id,
             })
@@ -2631,6 +3185,21 @@ fn refresh_catalog_editor() {
         let selected_profile = runtime
             .editor_profile_id
             .and_then(|id| profiles.iter().find(|profile| profile.id == id));
+        let selected_profile_icon = selected_profile.and_then(|profile| {
+            profile.icon_revision.and_then(|revision| {
+                ui::profile_icon_image(profile.id, revision, || {
+                    runtime
+                        .history
+                        .effective_icon(profile.id)
+                        .ok()
+                        .flatten()
+                        .map(|icon| icon.png)
+                })
+            })
+        });
+        let selected_profile_initial = selected_profile
+            .map(|profile| profile_initial(&profile.name))
+            .unwrap_or_default();
 
         let mut editor_open = selected_profile
             .is_some_and(|_| runtime.editor_new_shortcut || runtime.editor_shortcut_id.is_some());
@@ -2779,6 +3348,8 @@ fn refresh_catalog_editor() {
             profile_exe: selected_profile
                 .map(|profile| profile.app_name.clone())
                 .unwrap_or_default(),
+            profile_icon: selected_profile_icon,
+            profile_initial: selected_profile_initial,
             profile_kind: if selected_profile.is_some_and(|profile| profile.user_defined) {
                 "Personale".into()
             } else {
@@ -2874,6 +3445,44 @@ fn refresh_catalog_editor() {
                 .unwrap_or_default(),
             profile_name_error: runtime.editor_profile_name_error.clone(),
             profile_app_error: runtime.editor_profile_app_error.clone(),
+            profile_icon_draft: runtime
+                .editor_profile_icon_preview
+                .as_deref()
+                .and_then(ui::draft_icon_image),
+            profile_icon_initial: profile_initial(
+                runtime
+                    .editor_profile_draft
+                    .as_ref()
+                    .map(|draft| draft.1.as_str())
+                    .unwrap_or(""),
+            ),
+            profile_icon_status: if runtime.editor_profile_icon_preview.is_none() {
+                "Nessuna icona · verrà mostrato il fallback".into()
+            } else if runtime.editor_profile_icon_source == Some(IconSource::Uploaded) {
+                "Icona caricata (PNG/ICO)".into()
+            } else {
+                "Icona estratta dall'eseguibile".into()
+            },
+            profile_icon_error: runtime.editor_profile_icon_error.clone(),
+            profile_icon_reset_enabled: {
+                let auto_png = match runtime.editor_profile_dialog {
+                    Some(ProfileDialogMode::Edit(id)) => {
+                        runtime.history.auto_icon_png(id).ok().flatten()
+                    }
+                    _ => None,
+                };
+                match (
+                    runtime.editor_profile_icon_preview.as_ref(),
+                    auto_png.as_ref(),
+                ) {
+                    (None, None) => false,
+                    (Some(preview), Some(auto)) => {
+                        preview != auto
+                            || runtime.editor_profile_icon_source != Some(IconSource::Extracted)
+                    }
+                    _ => true,
+                }
+            },
             delete_profile_open: runtime.editor_delete_profile,
             delete_profile_name: selected_profile
                 .map(|profile| profile.name.clone())
@@ -5811,10 +6420,12 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
             profile,
         } => {
             let selected_profile = shortcuts::profile(profile);
-            let catalog = app_window_executable(destination)
-                .and_then(|path| path.rsplit(['\\', '/']).next().map(str::to_owned))
+            let executable_path = app_window_executable(destination);
+            let catalog = executable_path
+                .as_deref()
+                .and_then(|path| path.rsplit(['\\', '/']).next())
                 .and_then(|executable| {
-                    with_runtime(|runtime| runtime.history.catalog_profile(&executable))
+                    with_runtime(|runtime| runtime.history.catalog_profile(executable))
                         .map_err(|error| {
                             eprintln!("[catalog] could not load app profile: {error}");
                             error
@@ -5822,6 +6433,24 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
                         .ok()
                         .flatten()
                 });
+            let overlay_icon = catalog.as_ref().and_then(|catalog| {
+                catalog.icon_revision.and_then(|revision| {
+                    with_runtime(|runtime| {
+                        ui::profile_icon_image(catalog.id, revision, || {
+                            runtime
+                                .history
+                                .effective_icon(catalog.id)
+                                .ok()
+                                .flatten()
+                                .map(|icon| icon.png)
+                        })
+                    })
+                })
+            });
+            let auto_icon_request = catalog
+                .as_ref()
+                .zip(executable_path.as_ref())
+                .map(|(catalog, path)| (catalog.id, PathBuf::from(path)));
             let indices = catalog
                 .as_ref()
                 .map(|catalog| matching_catalog_indices(catalog, ""))
@@ -5848,6 +6477,7 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
             }
             ui::set_search("", false);
             ui::set_current(0);
+            ui::set_overlay_icon(overlay_icon);
             ui::set_status(&if is_catalog {
                 catalog_action_status(&profile_name)
             } else {
@@ -5857,6 +6487,9 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
                 )
             });
             show_overlay(hwnd, destination);
+            if let Some((profile_id, path)) = auto_icon_request {
+                schedule_auto_icon_extraction(profile_id, path);
+            }
             eprintln!(
                 "[session] preview ready; destination HWND={:#x}",
                 destination.0
@@ -6579,6 +7212,7 @@ mod tests {
             app_name: "test.exe".into(),
             name: "Test".into(),
             user_defined: false,
+            icon_revision: None,
             shortcuts: (0..7)
                 .map(|id| CatalogShortcut {
                     id,
@@ -6605,6 +7239,21 @@ mod tests {
             5
         );
         assert_eq!(visible_catalog_favorite_count(&catalog, &[7]), 0);
+    }
+
+    #[test]
+    fn extracts_and_normalizes_an_icon_from_a_windows_executable() {
+        let path = Path::new(r"C:\Windows\System32\notepad.exe");
+        if !path.is_file() {
+            return;
+        }
+        let (rgba, width, height) =
+            extract_executable_icon(path).expect("notepad should expose an icon");
+        assert!(width > 0 && height > 0);
+        assert_eq!(rgba.len(), width as usize * height as usize * 4);
+        let png = icons::normalize_rgba(rgba, width, height).unwrap();
+        let (_, normalized_width, normalized_height) = icons::decode_icon_png(&png).unwrap();
+        assert!(normalized_width <= 128 && normalized_height <= 128);
     }
 
     #[test]
@@ -6678,6 +7327,7 @@ mod tests {
             app_name: "chrome.exe".into(),
             name: "Google Chrome".into(),
             user_defined: false,
+            icon_revision: None,
             shortcuts: vec![CatalogShortcut {
                 id: 1,
                 keys_storage: r#"["Ctrl","T"]"#.into(),
@@ -6703,6 +7353,7 @@ mod tests {
             app_name: "chrome.exe".into(),
             name: "Google Chrome".into(),
             user_defined: false,
+            icon_revision: None,
             shortcuts: vec![
                 CatalogShortcut {
                     id: 22,
@@ -6954,6 +7605,7 @@ mod tests {
             app_name: "chrome.exe".into(),
             name: "Google Chrome".into(),
             user_defined: false,
+            icon_revision: None,
             shortcuts: Vec::new(),
         }];
         assert_eq!(
@@ -6984,6 +7636,7 @@ mod tests {
             app_name: "chrome.exe".into(),
             name: "Google Chrome".into(),
             user_defined: false,
+            icon_revision: None,
             shortcuts: vec![
                 CatalogShortcut {
                     id: 1,
