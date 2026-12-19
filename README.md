@@ -81,6 +81,10 @@ quick action. JSON keeps key order, string tokens and number text exactly;
 XML/HTML preserves text nodes, CDATA and `pre`/`textarea`/`script`/`style`
 blocks and only indents structural tags.
 
+The clipboard and snippet lists render only a window of rows around the current
+selection, so long histories stay responsive; the section header shows the total
+number of matching rows.
+
 Press **Tab** in the history window to switch between Clipboard and Snippet.
 Snippets are stored in the same local encrypted database, but do not expire
 and are not affected by clipboard capture being off. Search matches the title,

@@ -776,6 +776,9 @@ slint::slint! {
         in property<[string]> pinned-entries;
         in property<[string]> pinned-types;
         in property<[HistoryEntryView]> entries;
+        in property<int> entry-count;
+        in property<int> entry-offset;
+        in property<int> pinned-offset;
         in property<int> pinned-current;
         in property<int> entry-current;
         in property<string> preview-title;
@@ -1120,7 +1123,7 @@ slint::slint! {
                     spacing: 5px;
                     SectionLabel {
                         label: root.snippet-mode ? "SNIPPET" : "RECENTI";
-                        count: "· " + root.entries.length + (root.entries.length == 1 ? " elemento" : " elementi");
+                        count: "· " + root.entry-count + (root.entry-count == 1 ? " elemento" : " elementi");
                     }
                     ScrollView {
                         width: 100%;
@@ -1147,13 +1150,13 @@ slint::slint! {
                             for entry[idx] in entries: Rectangle {
                                 width: 100%;
                                 height: root.snippet-mode ? 72px : 48px;
-                                background: root.pinned-entries.length + idx == root.current
+                                background: idx == root.entry-current
                                     ? @linear-gradient(90deg, #7188fa22 0%, #7188fa0b 100%)
                                     : #ffffff04;
                                 border-width: 1px;
-                                border-color: root.pinned-entries.length + idx == root.current ? #94a6ff45 : #ffffff00;
+                                border-color: idx == root.entry-current ? #94a6ff45 : #ffffff00;
                                 border-radius: 10px;
-                                opacity: root.pinned-entries.length + idx == root.current ? 1 : 0.92;
+                                opacity: idx == root.entry-current ? 1 : 0.92;
                                 animate background, border-color, opacity { duration: Motion.fast; easing: ease-out; }
                                 HorizontalLayout {
                                     x: 0px;
@@ -1177,9 +1180,9 @@ slint::slint! {
                                         spacing: 2px;
                                         Text {
                                             text: entry.label;
-                                            color: root.pinned-entries.length + idx == root.current ? #f0f2f8 : #c5cada;
+                                            color: idx == root.entry-current ? #f0f2f8 : #c5cada;
                                             font-size: 12px;
-                                            font-weight: root.pinned-entries.length + idx == root.current ? 650 : 550;
+                                            font-weight: idx == root.entry-current ? 650 : 550;
                                             overflow: elide;
                                         }
                                         Text {
@@ -1222,12 +1225,12 @@ slint::slint! {
                                     spacing: 4px;
                                     ManagerIconButton {
                                         icon: "✎";
-                                        clicked => { root.action(3, idx, "", "", ""); }
+                                        clicked => { root.action(3, root.entry-offset + idx, "", "", ""); }
                                     }
                                     ManagerIconButton {
                                         icon: "✕";
                                         danger: true;
-                                        clicked => { root.action(4, idx, "", "", ""); }
+                                        clicked => { root.action(4, root.entry-offset + idx, "", "", ""); }
                                     }
                                 }
                             }
@@ -3022,7 +3025,11 @@ pub(crate) struct CatalogEditorView {
 pub(crate) struct HistoryView<'a> {
     pub(crate) pinned_entries: &'a [(String, String)],
     pub(crate) entries: &'a [HistoryRow],
-    pub(crate) pinned_count: usize,
+    pub(crate) entry_count: usize,
+    pub(crate) entry_offset: usize,
+    pub(crate) pinned_offset: usize,
+    pub(crate) pinned_current: i32,
+    pub(crate) entry_current: i32,
     pub(crate) query: &'a str,
     pub(crate) current: usize,
     pub(crate) preview_title: &'a str,
@@ -3050,7 +3057,8 @@ pub(crate) struct HistoryRow {
 
 pub(crate) struct HistorySelectionView<'a> {
     pub(crate) current: usize,
-    pub(crate) pinned_count: usize,
+    pub(crate) pinned_current: i32,
+    pub(crate) entry_current: i32,
     pub(crate) preview_title: &'a str,
     pub(crate) preview_content: &'a str,
     pub(crate) preview_kind: &'a str,
@@ -3369,6 +3377,9 @@ pub(crate) fn set_history(view: HistoryView<'_>) {
                     })
                     .collect::<Vec<_>>(),
             ))));
+            component.set_entry_count(view.entry_count as i32);
+            component.set_entry_offset(view.entry_offset as i32);
+            component.set_pinned_offset(view.pinned_offset as i32);
             component.set_query(view.query.into());
             component.set_search_open(view.search_open);
             component.set_snippet_mode(view.snippet_mode);
@@ -3378,7 +3389,8 @@ pub(crate) fn set_history(view: HistoryView<'_>) {
                 component,
                 &HistorySelectionView {
                     current: view.current,
-                    pinned_count: view.pinned_count,
+                    pinned_current: view.pinned_current,
+                    entry_current: view.entry_current,
                     preview_title: view.preview_title,
                     preview_content: view.preview_content,
                     preview_kind: view.preview_kind,
@@ -3405,16 +3417,8 @@ pub(crate) fn update_history_selection(view: HistorySelectionView<'_>) {
 }
 
 fn apply_history_selection(component: &ClipboardHistory, view: &HistorySelectionView<'_>) {
-    component.set_pinned_current(if view.current < view.pinned_count {
-        view.current as i32
-    } else {
-        -1
-    });
-    component.set_entry_current(if view.current >= view.pinned_count {
-        (view.current - view.pinned_count) as i32
-    } else {
-        -1
-    });
+    component.set_pinned_current(view.pinned_current);
+    component.set_entry_current(view.entry_current);
     component.set_current(view.current as i32);
     component.set_preview_title(view.preview_title.into());
     component.set_preview_content(view.preview_content.into());
@@ -3874,6 +3878,9 @@ pub(crate) fn debug_snapshot_history() -> serde_json::Value {
             "pinned_entries": model_strings(&component.get_pinned_entries()),
             "pinned_types": model_strings(&component.get_pinned_types()),
             "entries": rows,
+            "entry_count": component.get_entry_count(),
+            "entry_offset": component.get_entry_offset(),
+            "pinned_offset": component.get_pinned_offset(),
             "pinned_current": component.get_pinned_current(),
             "entry_current": component.get_entry_current(),
             "current": component.get_current(),

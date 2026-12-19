@@ -74,6 +74,20 @@ mod debug;
 const PREVIEW_DELAY_MS: u32 = 300;
 const TO_UNICODE_NO_STATE_CHANGE: u32 = 4;
 const CF_UNICODETEXT: u32 = 13;
+const HISTORY_WINDOW_ROWS: usize = 40;
+const PINNED_WINDOW_ROWS: usize = 12;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct HistoryWindowState {
+    visible: bool,
+    snippet_mode: bool,
+    result_count: usize,
+    pinned_count: usize,
+    pinned_start: usize,
+    pinned_len: usize,
+    entries_start: usize,
+    entries_len: usize,
+}
 
 struct Runtime {
     session: Session,
@@ -100,6 +114,7 @@ struct Runtime {
     history_query: String,
     history_selected: usize,
     history_matches: Vec<usize>,
+    history_window: HistoryWindowState,
     snippet_mode: bool,
     snippet_query: String,
     snippet_selected: usize,
@@ -350,6 +365,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             history_query: String::new(),
             history_selected: 0,
             history_matches: Vec::new(),
+            history_window: HistoryWindowState::default(),
             snippet_mode: false,
             snippet_query: String::new(),
             snippet_selected: 0,
@@ -3918,9 +3934,127 @@ fn history_selection_parts(runtime: &mut Runtime) -> HistorySelectionParts {
     }
 }
 
+fn next_window_start(
+    previous_start: usize,
+    selected: Option<usize>,
+    total: usize,
+    size: usize,
+) -> usize {
+    if total <= size {
+        return 0;
+    }
+    let max_start = total - size;
+    let Some(selected) = selected.filter(|&index| index < total) else {
+        return 0;
+    };
+    let previous_start = previous_start.min(max_start);
+    if (previous_start..previous_start + size).contains(&selected) {
+        previous_start
+    } else {
+        selected.saturating_sub(size / 2).min(max_start)
+    }
+}
+
+fn plan_history_window(
+    previous: HistoryWindowState,
+    visible: bool,
+    snippet_mode: bool,
+    selected: usize,
+    result_count: usize,
+    pinned_count: usize,
+) -> HistoryWindowState {
+    if !visible || result_count == 0 {
+        return HistoryWindowState::default();
+    }
+    let pinned_count = if snippet_mode {
+        0
+    } else {
+        pinned_count.min(result_count)
+    };
+    let recent_count = result_count - pinned_count;
+    let same_mode = previous.visible && previous.snippet_mode == snippet_mode;
+    let (previous_pinned, previous_entries) = if same_mode {
+        (previous.pinned_start, previous.entries_start)
+    } else {
+        (0, 0)
+    };
+    let pinned_selected = (!snippet_mode && selected < pinned_count).then_some(selected);
+    let entries_selected = if snippet_mode {
+        (selected < result_count).then_some(selected)
+    } else if selected >= pinned_count && selected - pinned_count < recent_count {
+        Some(selected - pinned_count)
+    } else {
+        None
+    };
+    HistoryWindowState {
+        visible: true,
+        snippet_mode,
+        result_count,
+        pinned_count,
+        pinned_start: next_window_start(
+            previous_pinned,
+            pinned_selected,
+            pinned_count,
+            PINNED_WINDOW_ROWS,
+        ),
+        pinned_len: pinned_count.min(PINNED_WINDOW_ROWS),
+        entries_start: next_window_start(
+            previous_entries,
+            entries_selected,
+            recent_count,
+            HISTORY_WINDOW_ROWS,
+        ),
+        entries_len: recent_count.min(HISTORY_WINDOW_ROWS),
+    }
+}
+
+fn runtime_history_window(
+    runtime: &Runtime,
+    selection: &HistorySelectionParts,
+) -> HistoryWindowState {
+    let result_count = if runtime.snippet_mode {
+        runtime.snippet_matches.len()
+    } else {
+        runtime.history_matches.len()
+    };
+    plan_history_window(
+        runtime.history_window,
+        runtime.history_visible,
+        runtime.snippet_mode,
+        selection.selected,
+        result_count,
+        selection.pinned_count,
+    )
+}
+
+fn history_local_currents(window: &HistoryWindowState, selected: usize) -> (i32, i32) {
+    let pinned_current = if window.visible
+        && !window.snippet_mode
+        && selected >= window.pinned_start
+        && selected < window.pinned_start + window.pinned_len
+        && selected < window.pinned_count
+    {
+        (selected - window.pinned_start) as i32
+    } else {
+        -1
+    };
+    let entries_base = window.pinned_count + window.entries_start;
+    let entry_current = if window.visible
+        && selected >= entries_base
+        && selected < entries_base + window.entries_len
+    {
+        (selected - entries_base) as i32
+    } else {
+        -1
+    };
+    (pinned_current, entry_current)
+}
+
 fn update_history_selection() {
     let (
+        needs_rebuild,
         selection,
+        window,
         search_focused,
         quick_status,
         quick_status_error,
@@ -3928,8 +4062,11 @@ fn update_history_selection() {
         quick_menu_selected,
     ) = with_runtime(|runtime| {
         let selection = history_selection_parts(runtime);
+        let window = runtime_history_window(runtime, &selection);
         (
+            window != runtime.history_window,
             selection,
+            window,
             runtime.history_search_focused,
             runtime.quick_status.clone(),
             runtime.quick_status_error,
@@ -3937,9 +4074,15 @@ fn update_history_selection() {
             runtime.quick_menu_selected,
         )
     });
+    if needs_rebuild {
+        update_history_view();
+        return;
+    }
+    let (pinned_current, entry_current) = history_local_currents(&window, selection.selected);
     ui::update_history_selection(ui::HistorySelectionView {
         current: selection.selected,
-        pinned_count: selection.pinned_count,
+        pinned_current,
+        entry_current,
         preview_title: &selection.preview_title,
         preview_content: &selection.preview_content,
         preview_kind: selection.preview_kind,
@@ -3960,8 +4103,12 @@ fn update_history_view() {
         selected,
         search_open,
         search_focused,
-        pinned_count,
-        pinned,
+        entry_count,
+        entry_offset,
+        pinned_offset,
+        pinned_current,
+        entry_current,
+        pinned_entries,
         entries,
         snippet_mode,
         delete_confirmation,
@@ -3981,11 +4128,24 @@ fn update_history_view() {
         let selection = history_selection_parts(runtime);
         let visible = runtime.history_visible;
         let snippet_mode = runtime.snippet_mode;
-        let (pinned, entries) = if !visible {
-            (Vec::new(), Vec::new())
+        let window = runtime_history_window(runtime, &selection);
+        runtime.history_window = window;
+        let (pinned_current, entry_current) = history_local_currents(&window, selection.selected);
+        let pinned = if visible && !snippet_mode && window.pinned_len > 0 {
+            let start = window.pinned_start;
+            runtime.history_matches[start..start + window.pinned_len]
+                .iter()
+                .filter_map(|&index| runtime.cache.entry(index))
+                .map(|entry| (history_preview(&entry.text), entry.kind.label().to_owned()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let entries = if !visible || window.entries_len == 0 {
+            Vec::new()
         } else if snippet_mode {
-            let entries = runtime
-                .snippet_matches
+            let start = window.entries_start;
+            runtime.snippet_matches[start..start + window.entries_len]
                 .iter()
                 .filter_map(|&index| runtime.cache.snippet(index))
                 .map(|snippet| ui::HistoryRow {
@@ -3993,16 +4153,10 @@ fn update_history_view() {
                     detail: history_preview(&snippet.content),
                     tags: snippet.tags.clone(),
                 })
-                .collect();
-            (Vec::new(), entries)
+                .collect()
         } else {
-            let pinned_count = selection.pinned_count;
-            let pinned = runtime.history_matches[..pinned_count]
-                .iter()
-                .filter_map(|&index| runtime.cache.entry(index))
-                .map(|entry| (history_preview(&entry.text), entry.kind.label().to_owned()))
-                .collect();
-            let entries = runtime.history_matches[pinned_count..]
+            let start = window.pinned_count + window.entries_start;
+            runtime.history_matches[start..start + window.entries_len]
                 .iter()
                 .filter_map(|&index| runtime.cache.entry(index))
                 .map(|entry| ui::HistoryRow {
@@ -4010,8 +4164,7 @@ fn update_history_view() {
                     detail: entry.kind.label().to_owned(),
                     tags: Vec::new(),
                 })
-                .collect();
-            (pinned, entries)
+                .collect()
         };
         (
             if snippet_mode {
@@ -4022,7 +4175,11 @@ fn update_history_view() {
             selection.selected,
             runtime.history_search_open,
             runtime.history_search_focused,
-            selection.pinned_count,
+            window.result_count.saturating_sub(window.pinned_count),
+            window.entries_start,
+            window.pinned_start,
+            pinned_current,
+            entry_current,
             pinned,
             entries,
             snippet_mode,
@@ -4045,9 +4202,13 @@ fn update_history_view() {
         )
     });
     ui::set_history(ui::HistoryView {
-        pinned_entries: &pinned,
+        pinned_entries: &pinned_entries,
         entries: &entries,
-        pinned_count,
+        entry_count,
+        entry_offset,
+        pinned_offset,
+        pinned_current,
+        entry_current,
         query: &query,
         current: selected,
         preview_title: &preview_title,
@@ -6497,5 +6658,81 @@ mod tests {
             r#"["Ctrl","K"]"#,
             None
         ));
+    }
+
+    #[test]
+    fn history_window_moves_only_at_page_edges_and_clamps_the_last_page() {
+        let initial = plan_history_window(HistoryWindowState::default(), true, false, 0, 100, 0);
+        assert_eq!(
+            (
+                initial.result_count,
+                initial.entries_start,
+                initial.entries_len
+            ),
+            (100, 0, HISTORY_WINDOW_ROWS)
+        );
+
+        let still_inside = plan_history_window(initial, true, false, 39, 100, 0);
+        assert_eq!(
+            still_inside, initial,
+            "selection inside the window reuses rows"
+        );
+
+        let forward = plan_history_window(initial, true, false, 40, 100, 0);
+        assert_eq!(forward.entries_start, 20);
+        assert_eq!(
+            plan_history_window(forward, true, false, 59, 100, 0),
+            forward
+        );
+
+        let backward = plan_history_window(forward, true, false, 19, 100, 0);
+        assert_eq!(backward.entries_start, 0);
+
+        let last = plan_history_window(initial, true, false, 99, 100, 0);
+        assert_eq!(last.entries_start, 60);
+    }
+
+    #[test]
+    fn history_window_handles_short_lists_pinning_and_snippet_mode() {
+        let short = plan_history_window(HistoryWindowState::default(), true, false, 4, 5, 0);
+        assert_eq!((short.entries_start, short.entries_len), (0, 5));
+        assert_eq!(
+            plan_history_window(short, false, false, 0, 5, 0),
+            HistoryWindowState::default()
+        );
+
+        let pinned = plan_history_window(HistoryWindowState::default(), true, false, 0, 100, 50);
+        assert_eq!(
+            (
+                pinned.pinned_start,
+                pinned.pinned_len,
+                pinned.entries_start,
+                pinned.entries_len
+            ),
+            (0, PINNED_WINDOW_ROWS, 0, HISTORY_WINDOW_ROWS)
+        );
+        let deep_pin = plan_history_window(pinned, true, false, 49, 100, 50);
+        assert_eq!(deep_pin.pinned_start, 38);
+        assert_eq!(history_local_currents(&deep_pin, 49), (11, -1));
+
+        let first_recent = plan_history_window(deep_pin, true, false, 50, 100, 50);
+        assert_eq!(
+            (first_recent.pinned_start, first_recent.entries_start),
+            (0, 0),
+            "returning to the first recent row resets both windows"
+        );
+        assert_eq!(history_local_currents(&first_recent, 50), (-1, 0));
+
+        let snippets = plan_history_window(HistoryWindowState::default(), true, true, 5, 30, 10);
+        assert_eq!(
+            (
+                snippets.pinned_count,
+                snippets.pinned_len,
+                snippets.entries_start,
+                snippets.entries_len
+            ),
+            (0, 0, 0, 30)
+        );
+        assert_eq!(history_local_currents(&snippets, 5), (-1, 5));
     }
 }

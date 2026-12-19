@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Render only a window of 40 snippet or recent clipboard rows around the
+  selection and at most 12 pinned rows, shifting in pages only when the
+  selection leaves the current window. The section header shows the total
+  matching row count, snippet edit/delete buttons map to the global row after
+  the window offset, and navigation inside a window updates only selection and
+  preview.
 - Keep an in-memory snapshot of decrypted clipboard history and snippets for
   the lifetime of the process: load it once on the first manager open, update
   it in place after captures, pins, deletions and snippet saves, precompute
