@@ -3420,45 +3420,54 @@ slint::slint! {
                     wrap: word-wrap;
                 }
             }
-            Rectangle {
-                width: 220px;
-                height: 34px;
-                background: rgb(11, 14, 21);
-                border-width: 1px;
-                border-color: root.recording ? #8296ffaa : (root.feedback-error && root.feedback != "" ? #f43f5e88 : #34394a);
-                border-radius: 8px;
+            VerticalLayout {
+                width: 310px;
+                alignment: center;
                 HorizontalLayout {
-                    padding-left: 6px;
-                    padding-right: 6px;
-                    spacing: 5px;
-                    alignment: center;
-                    if root.recording && root.capture-tokens.length == 0: Text {
-                        text: "Premi i tasti…";
-                        color: #60687c;
-                        font-size: 10px;
-                    }
-                    if root.recording: HorizontalLayout {
-                        spacing: 5px;
-                        alignment: center;
-                        for key in root.capture-tokens: ShortcutKeycap {
-                            label: key;
-                            selected: true;
+                    width: 100%;
+                    spacing: 12px;
+                    alignment: end;
+                    Rectangle {
+                        width: 220px;
+                        height: 34px;
+                        background: rgb(11, 14, 21);
+                        border-width: 1px;
+                        border-color: root.recording ? #8296ffaa : (root.feedback-error && root.feedback != "" ? #f43f5e88 : #34394a);
+                        border-radius: 8px;
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            spacing: 5px;
+                            alignment: center;
+                            if root.recording && root.capture-tokens.length == 0: Text {
+                                text: "Premi i tasti…";
+                                color: #60687c;
+                                font-size: 10px;
+                            }
+                            if root.recording: HorizontalLayout {
+                                spacing: 5px;
+                                alignment: center;
+                                for key in root.capture-tokens: ShortcutKeycap {
+                                    label: key;
+                                    selected: true;
+                                }
+                            }
+                            if !root.recording: HorizontalLayout {
+                                spacing: 5px;
+                                alignment: center;
+                                for key in root.keys: ShortcutKeycap {
+                                    label: key;
+                                    selected: false;
+                                }
+                            }
                         }
                     }
-                    if !root.recording: HorizontalLayout {
-                        spacing: 5px;
-                        alignment: center;
-                        for key in root.keys: ShortcutKeycap {
-                            label: key;
-                            selected: false;
-                        }
+                    ManagerButton {
+                        width: 78px;
+                        label: root.recording ? "Annulla" : "Modifica";
+                        clicked => { root.record(); }
                     }
                 }
-            }
-            ManagerButton {
-                width: 78px;
-                label: root.recording ? "Annulla" : "Modifica";
-                clicked => { root.record(); }
             }
         }
     }
@@ -3469,9 +3478,9 @@ slint::slint! {
         no-frame: true;
         always-on-top: true;
         preferred-width: 960px;
-        preferred-height: 740px;
+        preferred-height: 680px;
         min-width: 900px;
-        min-height: 720px;
+        min-height: 480px;
         background: #11141d;
 
         in property<int> tab;
@@ -3509,6 +3518,11 @@ slint::slint! {
         in property<string> data-dir;
 
         callback action(int, int, string, string);
+
+        property<length> pane-height: root.tab == 0 ? 390px
+            : root.tab == 1 ? 540px
+            : root.tab == 2 ? 425px
+            : 315px;
 
         changed recording => {
             if (root.recording >= 0) {
@@ -3628,7 +3642,7 @@ slint::slint! {
                 WindowHeader {
                     x: 20px;
                     y: 19px;
-                    width: parent.width - 40px;
+                    width: parent.width - 76px;
                     height: 38px;
                     icon: "⚙";
                     title: "Impostazioni";
@@ -3708,14 +3722,26 @@ slint::slint! {
                         clicked => { root.action(0, 3, "", ""); }
                     }
                 }
-                VerticalLayout {
+                settings-scroll := ScrollView {
                     x: 238px;
-                    y: 18px;
-                    width: parent.width - 238px - 24px;
-                    height: parent.height - 36px;
-                    spacing: 10px;
-                    alignment: start;
-                    if root.error-text != "": Rectangle {
+                    y: 16px;
+                    width: parent.width - 238px - 14px;
+                    height: parent.height - 32px;
+                    content-width: self.visible-width;
+                    content-height: max(
+                        self.visible-height,
+                        root.pane-height + (root.error-text != "" ? 52px : 0px)
+                    );
+                    VerticalLayout {
+                        width: 100%;
+                        height: max(
+                            settings-scroll.visible-height,
+                            root.pane-height + (root.error-text != "" ? 52px : 0px)
+                        );
+                        padding-right: 8px;
+                        spacing: 10px;
+                        alignment: start;
+                        if root.error-text != "": Rectangle {
                         height: 42px;
                         width: 100%;
                         background: rgba(244, 63, 94, 0.078);
@@ -3984,18 +4010,23 @@ slint::slint! {
                                                 wrap: word-wrap;
                                             }
                                         }
-                                        HorizontalLayout {
-                                            spacing: 9px;
+                                        VerticalLayout {
+                                            width: 150px;
                                             alignment: center;
-                                            Text {
-                                                text: root.capture-state;
-                                                color: root.capture-enabled ? #84d9b2 : #dce2ff;
-                                                font-size: 11px;
-                                                font-weight: 600;
-                                            }
-                                            SettingsSwitch {
-                                                checked: root.capture-enabled;
-                                                toggled => { root.action(3, 0, "", ""); }
+                                            HorizontalLayout {
+                                                width: 100%;
+                                                spacing: 9px;
+                                                alignment: end;
+                                                Text {
+                                                    text: root.capture-state;
+                                                    color: root.capture-enabled ? #84d9b2 : #dce2ff;
+                                                    font-size: 11px;
+                                                    font-weight: 600;
+                                                }
+                                                SettingsSwitch {
+                                                    checked: root.capture-enabled;
+                                                    toggled => { root.action(3, 0, "", ""); }
+                                                }
                                             }
                                         }
                                     }
@@ -4024,10 +4055,13 @@ slint::slint! {
                                                 wrap: word-wrap;
                                             }
                                         }
-                                        SettingsStepper {
-                                            text: root.retention-text;
-                                            decrement => { root.action(4, -1, "", ""); }
-                                            increment => { root.action(4, 1, "", ""); }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SettingsStepper {
+                                                text: root.retention-text;
+                                                decrement => { root.action(4, -1, "", ""); }
+                                                increment => { root.action(4, 1, "", ""); }
+                                            }
                                         }
                                     }
                                 }
@@ -4055,10 +4089,13 @@ slint::slint! {
                                                 wrap: word-wrap;
                                             }
                                         }
-                                        SettingsStepper {
-                                            text: root.max-entries-text;
-                                            decrement => { root.action(5, -1, "", ""); }
-                                            increment => { root.action(5, 1, "", ""); }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SettingsStepper {
+                                                text: root.max-entries-text;
+                                                decrement => { root.action(5, -1, "", ""); }
+                                                increment => { root.action(5, 1, "", ""); }
+                                            }
                                         }
                                     }
                                 }
@@ -4086,10 +4123,13 @@ slint::slint! {
                                                 wrap: word-wrap;
                                             }
                                         }
-                                        SettingsStepper {
-                                            text: root.max-history-text;
-                                            decrement => { root.action(6, -1, "", ""); }
-                                            increment => { root.action(6, 1, "", ""); }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SettingsStepper {
+                                                text: root.max-history-text;
+                                                decrement => { root.action(6, -1, "", ""); }
+                                                increment => { root.action(6, 1, "", ""); }
+                                            }
                                         }
                                     }
                                 }
@@ -4379,6 +4419,7 @@ slint::slint! {
                             }
                         }
                     }
+                }
                 }
             }
             WindowFooter {
