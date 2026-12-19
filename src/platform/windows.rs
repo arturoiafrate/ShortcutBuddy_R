@@ -942,7 +942,7 @@ fn open_catalog_editor() {
         runtime.editor_delete_shortcut = false;
         runtime.editor_capture_hint.clear();
         runtime.editor_capture_warn = false;
-        runtime.editor_status = "Pronto · F2 aggiunge o rimuove dai preferiti".into();
+        runtime.editor_status.clear();
         runtime.editor_status_tone = EDITOR_STATUS_NORMAL;
         runtime.editor_active_pane = EditorPane::Shortcuts;
         runtime.key_capture = None;
@@ -1108,17 +1108,8 @@ fn select_editor_profile_in_runtime(runtime: &mut Runtime, id: i64) {
     runtime.editor_delete_shortcut = false;
     stop_editor_capture(runtime);
     runtime.editor_active_pane = EditorPane::Profiles;
-    if let Some(profile) = runtime.history.catalog_profile_by_id(id).ok().flatten() {
-        set_editor_status(
-            runtime,
-            format!(
-                "{} · {}",
-                profile.name,
-                catalog_count(profile.shortcuts.len(), "scorciatoia", "scorciatoie")
-            ),
-            EDITOR_STATUS_NORMAL,
-        );
-    }
+    runtime.editor_status.clear();
+    runtime.editor_status_tone = EDITOR_STATUS_NORMAL;
 }
 
 fn select_editor_shortcut(index: i32) {
@@ -1173,16 +1164,8 @@ fn select_editor_shortcut_in_runtime(runtime: &mut Runtime, shortcut: &CatalogSh
     runtime.editor_keys_error.clear();
     runtime.editor_delete_shortcut = false;
     stop_editor_capture(runtime);
-    let keys = editor_display_keys(&shortcut.keys_storage);
-    set_editor_status(
-        runtime,
-        if keys.is_empty() {
-            shortcut.description.clone()
-        } else {
-            format!("{} · {keys}", shortcut.description)
-        },
-        EDITOR_STATUS_NORMAL,
-    );
+    runtime.editor_status.clear();
+    runtime.editor_status_tone = EDITOR_STATUS_NORMAL;
 }
 
 fn set_editor_filter(filter: &str) {
@@ -1436,7 +1419,10 @@ fn cancel_editor_profile_dialog() {
 
 fn request_delete_editor_profile() {
     with_runtime(|runtime| {
-        if editor_modal_open(runtime) {
+        if runtime.editor_delete_profile
+            || runtime.editor_delete_shortcut
+            || matches!(runtime.editor_profile_dialog, Some(ProfileDialogMode::New))
+        {
             return;
         }
         let Some(id) = runtime.editor_profile_id else {
@@ -1496,6 +1482,11 @@ fn confirm_delete_editor_profile() {
         match runtime.history.remove_catalog_profile(profile_id) {
             Ok(true) => {
                 runtime.editor_delete_profile = false;
+                runtime.editor_profile_dialog = None;
+                runtime.editor_profile_draft = None;
+                runtime.editor_profile_dirty = false;
+                runtime.editor_profile_name_error.clear();
+                runtime.editor_profile_app_error.clear();
                 runtime.editor_profile_id = next_id;
                 runtime.editor_shortcut_id = None;
                 runtime.editor_new_shortcut = false;
@@ -1597,7 +1588,8 @@ fn close_editor_shortcut_panel() {
         runtime.editor_keys_error.clear();
         runtime.editor_delete_shortcut = false;
         stop_editor_capture(runtime);
-        set_editor_status(runtime, "Pronto", EDITOR_STATUS_NORMAL);
+        runtime.editor_status.clear();
+        runtime.editor_status_tone = EDITOR_STATUS_NORMAL;
     });
 }
 
@@ -2196,20 +2188,20 @@ fn editor_enter() {
 
 fn editor_escape() {
     with_runtime(|runtime| {
-        if runtime.editor_profile_dialog.is_some() {
-            runtime.editor_profile_dialog = None;
-            runtime.editor_profile_draft = None;
-            runtime.editor_profile_dirty = false;
-            runtime.editor_profile_name_error.clear();
-            runtime.editor_profile_app_error.clear();
-            return;
-        }
         if runtime.editor_delete_profile {
             runtime.editor_delete_profile = false;
             return;
         }
         if runtime.editor_delete_shortcut {
             runtime.editor_delete_shortcut = false;
+            return;
+        }
+        if runtime.editor_profile_dialog.is_some() {
+            runtime.editor_profile_dialog = None;
+            runtime.editor_profile_draft = None;
+            runtime.editor_profile_dirty = false;
+            runtime.editor_profile_name_error.clear();
+            runtime.editor_profile_app_error.clear();
             return;
         }
         if runtime.editor_new_shortcut || runtime.editor_shortcut_id.is_some() {
@@ -2230,7 +2222,8 @@ fn editor_escape() {
             runtime.editor_keys_error.clear();
             runtime.editor_delete_shortcut = false;
             stop_editor_capture(runtime);
-            set_editor_status(runtime, "Pronto", EDITOR_STATUS_NORMAL);
+            runtime.editor_status.clear();
+            runtime.editor_status_tone = EDITOR_STATUS_NORMAL;
             return;
         }
         if !runtime.editor_filter.is_empty() {
@@ -2313,10 +2306,6 @@ fn editor_matching_shortcuts(profile: &CatalogProfile, query: &str) -> Vec<usize
 
 fn editor_key_tokens(keys_storage: &str) -> Vec<String> {
     serde_json::from_str(keys_storage).unwrap_or_default()
-}
-
-fn editor_display_keys(keys_storage: &str) -> String {
-    editor_key_tokens(keys_storage).join("+")
 }
 
 fn refresh_catalog_editor() {

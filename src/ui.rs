@@ -1539,7 +1539,7 @@ slint::slint! {
         preferred-height: 760px;
         min-width: 900px;
         min-height: 600px;
-        background: #11141df5;
+        background: #11141d;
 
         in-out property<string> app-name;
         in-out property<string> display-name;
@@ -1760,6 +1760,12 @@ slint::slint! {
             Rectangle {
                 height: 72px;
                 width: 100%;
+                WindowMoveArea {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width - 48px;
+                    height: 100%;
+                }
                 WindowHeader {
                     x: 20px;
                     y: 19px;
@@ -1768,12 +1774,20 @@ slint::slint! {
                     icon: "▤";
                     title: "Catalogo";
                     subtitle: root.subtitle;
-                    pill: "Promemoria in pausa";
-                    pill-accent: false;
+                    pill: "";
+                }
+                ManagerIconButton {
+                    x: parent.width - 38px;
+                    y: 16px;
+                    width: 28px;
+                    height: 28px;
+                    icon: "×";
+                    danger: true;
+                    clicked => { root.action(11, 0, "", ""); }
                 }
             }
             body := Rectangle {
-                height: root.height - 132px;
+                height: root.height - 132px + (root.status == "" ? 28px : 0px);
                 width: 100%;
                 background: transparent;
                 clip: true;
@@ -1818,7 +1832,7 @@ slint::slint! {
                     }
                     ScrollView {
                         width: 100%;
-                        height: max(40px, root.height - 282px);
+                        height: max(40px, root.height - 282px + (root.status == "" ? 28px : 0px));
                         content-width: self.visible-width;
                         content-height: max(self.visible-height, root.profiles.length * 48px);
                         VerticalLayout {
@@ -1910,12 +1924,6 @@ slint::slint! {
                                 icon: "✎";
                                 clicked => { root.action(26, 0, "", ""); }
                             }
-                            CatalogIconButton {
-                                icon: "×";
-                                danger: true;
-                                enabled: root.profile-deletable;
-                                clicked => { root.action(4, 0, "", ""); }
-                            }
                         }
                         HorizontalLayout {
                             width: 100%;
@@ -1930,7 +1938,7 @@ slint::slint! {
                                     height: 36px;
                                     text <=> root.filter;
                                     placeholder: "Cerca scorciatoie…";
-                                    hint: "/";
+                                    hint: "";
                                     edited(value) => { root.action(2, 0, value, ""); }
                                 }
                             }
@@ -1948,7 +1956,7 @@ slint::slint! {
                         }
                         if root.has-shortcuts: ScrollView {
                             width: 100%;
-                            height: max(80px, root.height - 254px);
+                            height: max(80px, root.height - 254px + (root.status == "" ? 28px : 0px));
                             content-width: self.visible-width;
                             content-height: root.shortcuts.length * 51px;
                             content-y: min(0px, self.height - (root.current-shortcut + 1) * 51px);
@@ -1966,7 +1974,7 @@ slint::slint! {
                             }
                         }
                         if !root.has-shortcuts: EmptyState {
-                            height: max(80px, root.height - 254px);
+                            height: max(80px, root.height - 254px + (root.status == "" ? 28px : 0px));
                             title: root.empty-title;
                             hint: root.empty-hint;
                         }
@@ -1983,7 +1991,7 @@ slint::slint! {
                     width: 296px;
                     height: body.height - 22px;
                     opacity: root.has-editor ? 1 : 0;
-                    background: #1b2030f5;
+                    background: #1b2030;
                     border-width: 1px;
                     border-color: #8799dc55;
                     border-radius: 12px;
@@ -2247,7 +2255,7 @@ slint::slint! {
                         }
                     }
                 }
-            Rectangle {
+            if root.status != "": Rectangle {
                 width: 100%;
                 height: 28px;
                 background: #ffffff02;
@@ -2366,8 +2374,15 @@ slint::slint! {
                         Rectangle { vertical-stretch: 1; }
                         HorizontalLayout {
                             width: 100%;
-                            alignment: end;
+                            alignment: stretch;
                             spacing: 8px;
+                            if root.profile-deletable && root.profile-dialog-title == "Modifica profilo": ManagerButton {
+                                width: 136px;
+                                label: "Elimina profilo";
+                                danger: true;
+                                clicked => { root.action(4, 0, "", ""); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
                             ManagerButton {
                                 width: 84px;
                                 label: "Annulla";
