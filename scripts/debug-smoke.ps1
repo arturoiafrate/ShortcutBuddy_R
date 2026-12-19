@@ -1047,6 +1047,12 @@ function Test-SettingsMode {
         Send-Key $app 'Alt' 'up' | Out-Null
         Send-Key $app 'Ctrl' 'up' | Out-Null
         Assert-True ((Get-State $app).runtime.monitor -eq 'paused') 'new pause chord pauses the monitor'
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Send-Key $app 'Alt' 'down' | Out-Null
+        Tap-Key $app 'P'
+        Send-Key $app 'Alt' 'up' | Out-Null
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        Assert-True ((Get-State $app).runtime.monitor -eq 'running') 'same chord resumes the monitor when pressed again'
         Invoke-Action $app 'resume-monitor' | Out-Null
 
         Invoke-Action $app 'pause-monitor' | Out-Null

@@ -20,18 +20,19 @@ without using an arrow key or opening search closes the overlay.
 
 Press Space in the visible overlay to show search; type to filter the current
 app profile's shortcuts. Esc closes search and clears the filter; press Esc
-again to cancel the overlay. Ctrl+Shift+F12 pauses the shortcut
-reminder monitor without closing the app. Clipboard controls remain independent.
-Use the tray menu to resume, pause, or exit. US keyboard-layout and mixed-DPI
+again to cancel the overlay. Ctrl+Shift+F12 toggles pause and resume of the
+shortcut reminder monitor without closing the app. Clipboard controls remain
+independent. The tray menu has only **Modifica catalogo**, **Abilita/Disabilita
+cattura**, **Impostazioni…** and **Esci**. US keyboard-layout and mixed-DPI
 behavior still require verification on a Windows desktop.
 In a catalog overlay, F2 toggles the selected shortcut's favorite and updates
 the favorites row. F3 starts a default-key restore; press Enter to confirm or
 Esc to cancel.
 
-Clipboard capture is off on first launch. Press **Ctrl+Shift+F11** or use the
-tray menu to enable or disable it; that choice persists across restarts. The
-tray menu can also pause and resume capture temporarily. ShortcutBuddy stores
-text history locally in `%LOCALAPPDATA%\ShortcutBuddy\history.sqlite`, with
+Clipboard capture is off on first launch. Press **Ctrl+Shift+F11**, use the
+tray menu or toggle it in Settings to enable or disable it; that choice
+persists across restarts. ShortcutBuddy stores text history locally in
+`%LOCALAPPDATA%\ShortcutBuddy\history.sqlite`, with
 default limits of 1 MiB per entry, 500 entries, 10 MiB total and 30 days of
 retention. The entry size is fixed; the entry count (50–2000), total size
 (1–50 MiB) and retention (1–365 days for unpinned entries) can be changed in
@@ -55,9 +56,9 @@ the encrypted data unrecoverable, and startup stops with an error instead of
 overwriting the database. Copies or backups made before the upgrade may still
 contain plaintext.
 
-Open history from the tray or with **Ctrl+Shift+V**. This global shortcut is
-reserved by ShortcutBuddy instead of being passed through as “paste as plain
-text.” In the history window, use the arrows to select, **F2** to edit the
+Open history with **Ctrl+Shift+V**. This global shortcut is reserved by
+ShortcutBuddy instead of being passed through as “paste as plain text.” In the
+history window, use the arrows to select, **F2** to edit the
 selected entry's text in a modal editor, **F3** to pin or unpin it, Enter to
 paste into the app that opened the history, Delete to remove an entry, and Esc
 to close. In the editor, **Ctrl+S** or **Salva modifiche** saves and **Esc** or

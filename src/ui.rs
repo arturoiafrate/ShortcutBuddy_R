@@ -4241,8 +4241,8 @@ slint::slint! {
                                 padding: 0px;
                                 spacing: 0px;
                                 SettingsHotkeyRow {
-                                    title: "Pausa promemoria";
-                                    description: "Sospende il promemoria delle scorciatoie. Per riprenderlo usa il menu dell’icona.";
+                                    title: "Pausa/riprendi promemoria";
+                                    description: "Sospende o riattiva il promemoria delle scorciatoie.";
                                     keys: root.pause-keys;
                                     recording: root.recording == 0;
                                     capture-tokens: root.capture-tokens;

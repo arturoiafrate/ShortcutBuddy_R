@@ -72,17 +72,16 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, EnableMenuItem,
-    GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetIconInfo, GetWindowLongPtrW,
-    GetWindowThreadProcessId, HC_ACTION, HHOOK, HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
-    ICONINFO, IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT, LoadIconW, MF_BYCOMMAND, MF_ENABLED,
-    MF_GRAYED, MF_STRING, OBJID_WINDOW, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_SHOWNOACTIVATE,
-    SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW, TPM_RETURNCMD,
-    TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_NULL,
-    WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_APPWINDOW,
+    DestroyMenu, DestroyWindow, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE,
+    GetCursorPos, GetForegroundWindow, GetIconInfo, GetWindowLongPtrW, GetWindowThreadProcessId,
+    HC_ACTION, HHOOK, HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICONINFO, IDI_APPLICATION,
+    IsWindow, KBDLLHOOKSTRUCT, LoadIconW, MF_STRING, OBJID_WINDOW, SPI_GETCLIENTAREAANIMATION,
+    SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW,
+    TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP,
+    WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_APPWINDOW,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
@@ -414,15 +413,10 @@ pub(crate) fn animations_enabled() -> bool {
 }
 
 const TRAY_CALLBACK: u32 = WM_APP + 1;
-const MENU_PAUSE: usize = 1;
-const MENU_RESUME: usize = 2;
-const MENU_EXIT: usize = 3;
-const MENU_HISTORY: usize = 4;
-const MENU_TOGGLE_CAPTURE: usize = 5;
-const MENU_CAPTURE_PAUSE: usize = 6;
-const MENU_CAPTURE_RESUME: usize = 7;
-const MENU_CATALOG_EDITOR: usize = 8;
-const MENU_SETTINGS: usize = 9;
+const MENU_CATALOG_EDITOR: usize = 1;
+const MENU_TOGGLE_CAPTURE: usize = 2;
+const MENU_SETTINGS: usize = 3;
+const MENU_EXIT: usize = 4;
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     let debug_config = debug::Config::from_args()?;
@@ -1139,51 +1133,33 @@ fn show_tray_menu(hwnd: HWND) {
     let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
         return;
     };
-    let (active, capture_enabled, capture_paused, history_label, capture_label) =
-        with_runtime(|runtime| {
-            (
-                runtime.monitor == MonitorState::Running,
-                runtime.capture_enabled,
-                runtime.capture_paused,
-                format!(
-                    "Apri cronologia · {}\0",
-                    hotkey_label(runtime.settings.hotkey(HotkeyAction::History))
-                ),
-                format!(
-                    "{} cattura · {}\0",
-                    if runtime.capture_enabled {
-                        "Disabilita"
-                    } else {
-                        "Abilita"
-                    },
-                    hotkey_label(runtime.settings.hotkey(HotkeyAction::Capture))
-                ),
-            )
-        });
-    let history: Vec<u16> = history_label.encode_utf16().collect();
+    let capture_label = with_runtime(|runtime| {
+        format!(
+            "{} cattura · {}\0",
+            if runtime.capture_enabled {
+                "Disabilita"
+            } else {
+                "Abilita"
+            },
+            hotkey_label(runtime.settings.hotkey(HotkeyAction::Capture))
+        )
+    });
     let catalog_editor: Vec<u16> = "Modifica catalogo\0".encode_utf16().collect();
-    let settings_label: Vec<u16> = "Impostazioni…\0".encode_utf16().collect();
     let capture: Vec<u16> = capture_label.encode_utf16().collect();
-    let capture_pause: Vec<u16> = if capture_paused {
-        "Riprendi acquisizione\0".encode_utf16().collect()
-    } else {
-        "Pausa acquisizione\0".encode_utf16().collect()
-    };
-    let pause: Vec<u16> = "Pausa\0".encode_utf16().collect();
-    let resume: Vec<u16> = "Riprendi\0".encode_utf16().collect();
+    let settings_label: Vec<u16> = "Impostazioni…\0".encode_utf16().collect();
     let exit: Vec<u16> = "Esci\0".encode_utf16().collect();
     unsafe {
         let _ = AppendMenuW(
             menu,
             MF_STRING,
-            MENU_HISTORY,
-            windows::core::PCWSTR(history.as_ptr()),
+            MENU_CATALOG_EDITOR,
+            windows::core::PCWSTR(catalog_editor.as_ptr()),
         );
         let _ = AppendMenuW(
             menu,
             MF_STRING,
-            MENU_CATALOG_EDITOR,
-            windows::core::PCWSTR(catalog_editor.as_ptr()),
+            MENU_TOGGLE_CAPTURE,
+            windows::core::PCWSTR(capture.as_ptr()),
         );
         let _ = AppendMenuW(
             menu,
@@ -1194,47 +1170,12 @@ fn show_tray_menu(hwnd: HWND) {
         let _ = AppendMenuW(
             menu,
             MF_STRING,
-            MENU_TOGGLE_CAPTURE,
-            windows::core::PCWSTR(capture.as_ptr()),
-        );
-        if capture_enabled {
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING,
-                if capture_paused {
-                    MENU_CAPTURE_RESUME
-                } else {
-                    MENU_CAPTURE_PAUSE
-                },
-                windows::core::PCWSTR(capture_pause.as_ptr()),
-            );
-        }
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING,
-            MENU_PAUSE,
-            windows::core::PCWSTR(pause.as_ptr()),
-        );
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING,
-            MENU_RESUME,
-            windows::core::PCWSTR(resume.as_ptr()),
-        );
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING,
             MENU_EXIT,
             windows::core::PCWSTR(exit.as_ptr()),
         );
-        let disabled = if active { MENU_RESUME } else { MENU_PAUSE };
-        let _ = EnableMenuItem(menu, disabled as u32, MF_BYCOMMAND | MF_GRAYED);
-        let enabled = if active { MENU_PAUSE } else { MENU_RESUME };
-        let _ = EnableMenuItem(menu, enabled as u32, MF_BYCOMMAND | MF_ENABLED);
     }
     let mut point = POINT::default();
     if unsafe { GetCursorPos(&mut point) }.is_ok() {
-        capture_history_destination(app_foreground());
         let _ = unsafe { SetForegroundWindow(hwnd) };
         let selected =
             unsafe { TrackPopupMenu(menu, TPM_RETURNCMD, point.x, point.y, None, hwnd, None) };
@@ -1247,16 +1188,11 @@ fn show_tray_menu(hwnd: HWND) {
             )
         };
         match selected.0 as usize {
-            MENU_HISTORY => open_history(),
             MENU_CATALOG_EDITOR => open_catalog_editor(),
-            MENU_SETTINGS => open_settings(),
             MENU_TOGGLE_CAPTURE => {
                 toggle_capture();
             }
-            MENU_CAPTURE_PAUSE => pause_capture(),
-            MENU_CAPTURE_RESUME => resume_capture(),
-            MENU_PAUSE => pause_monitor(),
-            MENU_RESUME => resume_monitor(),
+            MENU_SETTINGS => open_settings(),
             MENU_EXIT => exit_application(),
             _ => {}
         }
@@ -1467,7 +1403,7 @@ fn limit_preference_key(kind: LimitKind) -> &'static str {
 
 fn settings_hotkey_action_name(action: HotkeyAction) -> &'static str {
     match action {
-        HotkeyAction::Pause => "Pausa promemoria",
+        HotkeyAction::Pause => "Pausa/riprendi promemoria",
         HotkeyAction::History => "Apri gestore appunti",
         HotkeyAction::Capture => "Attiva/disattiva cattura appunti",
     }
@@ -4292,6 +4228,14 @@ fn pause_monitor() {
     update_tray();
 }
 
+fn toggle_monitor_pause() {
+    match with_runtime(|runtime| runtime.monitor) {
+        MonitorState::Running => pause_monitor(),
+        MonitorState::Paused => resume_monitor(),
+        MonitorState::Exited => {}
+    }
+}
+
 fn resume_monitor() {
     if with_runtime(|runtime| runtime.settings_visible) {
         return;
@@ -4382,7 +4326,7 @@ fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> boo
     if let Some((_, pause)) = global_hotkey_step(HotkeyAction::Pause, vk, down)
         && pause
     {
-        on_ui_thread(pause_monitor);
+        on_ui_thread(toggle_monitor_pause);
     }
 
     if !down
@@ -4550,6 +4494,7 @@ fn toggle_capture() -> bool {
     saved
 }
 
+#[cfg(debug_assertions)]
 fn pause_capture() {
     let changed = with_runtime(|runtime| {
         if runtime.capture_enabled && !runtime.capture_paused {
@@ -4564,6 +4509,7 @@ fn pause_capture() {
     }
 }
 
+#[cfg(debug_assertions)]
 fn resume_capture() {
     let changed = with_runtime(|runtime| {
         if runtime.capture_enabled && runtime.capture_paused {

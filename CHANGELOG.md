@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Simplify the tray menu to **Modifica catalogo**, **Abilita/Disabilita
+  cattura**, **Impostazioni…** and **Esci**. The history, temporary capture
+  pause/resume and monitor pause/resume entries are removed; Ctrl+Shift+F12 now
+  toggles pause and resume of the shortcut reminder.
 - Add a Settings window reachable from the tray menu with four sections:
   Promemoria (Ctrl hold delay 200–1000 ms, overlay scale 75–125%), Appunti
   (capture switch synced with the tray and Ctrl+Shift+F11, retention 1–365
