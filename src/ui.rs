@@ -6316,6 +6316,7 @@ pub(crate) fn debug_snapshot_settings() -> serde_json::Value {
     })
 }
 
+#[cfg(debug_assertions)]
 pub(crate) fn debug_snapshot_catalog_editor() -> serde_json::Value {
     CATALOG_EDITOR.with(|slot| {
         let borrowed = slot.borrow();

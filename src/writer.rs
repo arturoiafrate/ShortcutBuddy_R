@@ -5,8 +5,10 @@ use std::{
         mpsc::{self, SyncSender, TrySendError},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
 };
+
+#[cfg(any(debug_assertions, test))]
+use std::time::{Duration, Instant};
 
 use crate::storage::History;
 
@@ -72,6 +74,7 @@ impl Writer {
         self.pending.load(Ordering::SeqCst)
     }
 
+    #[cfg(any(debug_assertions, test))]
     pub(crate) fn flush(&self) -> bool {
         let (sender, receiver) = mpsc::sync_channel(1);
         if !self.enqueue(move |_| {
