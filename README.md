@@ -33,7 +33,9 @@ tray menu to enable or disable it; that choice persists across restarts. The
 tray menu can also pause and resume capture temporarily. ShortcutBuddy stores
 text history locally in `%LOCALAPPDATA%\ShortcutBuddy\history.sqlite`, with
 limits of 1 MiB per entry, 500 entries and 10 MiB total. History entries expire
-30 days after their last copy; copying the same text again refreshes its age.
+30 days after their last copy; copying the same text again refreshes its age and
+moves it to the top. Text that differs only in line endings or trailing
+whitespace counts as the same entry and keeps the latest version.
 The database is local and unencrypted. ShortcutBuddy captures text only.
 
 Open history from the tray or with **Ctrl+Shift+V**. This global shortcut is

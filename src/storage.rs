@@ -7,7 +7,8 @@ use std::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::clipboard::{
-    ContentKind, MAX_ENTRIES, MAX_HISTORY_BYTES, detect_kind, expiration_cutoff, should_capture,
+    ContentKind, MAX_ENTRIES, MAX_HISTORY_BYTES, dedup_key, detect_kind, expiration_cutoff,
+    should_capture,
 };
 use crate::snippets::{Draft, Tag};
 
@@ -165,6 +166,7 @@ impl History {
         ))?;
         seed_default_catalog(&connection)?;
         Self::prune_expired_at(&connection, now)?;
+        Self::merge_duplicate_history(&connection)?;
         Ok(Self { connection })
     }
 
@@ -453,33 +455,41 @@ impl History {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let pinned = transaction
-            .query_row(
-                "SELECT is_pinned FROM clipboard_history WHERE text = ?1",
-                [text],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()?
-            .unwrap_or_default()
-            != 0;
-        let pinned_count: i64 = transaction.query_row(
-            "SELECT COUNT(*) FROM clipboard_history
-             WHERE is_pinned = 1 AND text != ?1",
-            [text],
-            |row| row.get(0),
-        )?;
-        let pinned_bytes: i64 = transaction.query_row(
-            "SELECT COALESCE(SUM(byte_len), 0) FROM clipboard_history
-             WHERE is_pinned = 1 AND text != ?1",
-            [text],
-            |row| row.get(0),
-        )?;
+        let key = dedup_key(text);
+        let existing = {
+            let mut statement =
+                transaction.prepare("SELECT id, text, is_pinned FROM clipboard_history")?;
+            statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)? != 0,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut matching_ids = Vec::new();
+        let mut pinned = false;
+        let mut pinned_count = 0i64;
+        let mut pinned_bytes = 0i64;
+        for (id, existing_text, existing_pinned) in existing {
+            if dedup_key(&existing_text) == key {
+                matching_ids.push(id);
+                pinned |= existing_pinned;
+            } else if existing_pinned {
+                pinned_count += 1;
+                pinned_bytes += existing_text.len() as i64;
+            }
+        }
         if pinned_count + 1 > MAX_ENTRIES as i64
             || pinned_bytes + text.len() as i64 > MAX_HISTORY_BYTES as i64
         {
             return Ok(false);
         }
-        transaction.execute("DELETE FROM clipboard_history WHERE text = ?1", [text])?;
+        for id in matching_ids {
+            transaction.execute("DELETE FROM clipboard_history WHERE id = ?1", [id])?;
+        }
         transaction.execute(
             "INSERT INTO clipboard_history (text, byte_len, captured_at, is_pinned, content_kind)
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -613,6 +623,50 @@ impl History {
             [expiration_cutoff(now)],
         )?;
         Ok(())
+    }
+
+    fn merge_duplicate_history(connection: &Connection) -> rusqlite::Result<()> {
+        let mut seen: HashMap<String, (i64, bool)> = HashMap::new();
+        let mut deletes = Vec::new();
+        let mut pin_ids = Vec::new();
+        {
+            let mut statement = connection
+                .prepare("SELECT id, text, is_pinned FROM clipboard_history ORDER BY id DESC")?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)? != 0,
+                ))
+            })?;
+            for row in rows {
+                let (id, text, pinned) = row?;
+                let key = dedup_key(&text);
+                if let Some((kept_id, kept_pinned)) = seen.get_mut(&key) {
+                    if pinned && !*kept_pinned {
+                        *kept_pinned = true;
+                        pin_ids.push(*kept_id);
+                    }
+                    deletes.push(id);
+                } else {
+                    seen.insert(key, (id, pinned));
+                }
+            }
+        }
+        if deletes.is_empty() {
+            return Ok(());
+        }
+        let transaction = connection.unchecked_transaction()?;
+        for id in pin_ids {
+            transaction.execute(
+                "UPDATE clipboard_history SET is_pinned = 1 WHERE id = ?1",
+                [id],
+            )?;
+        }
+        for id in deletes {
+            transaction.execute("DELETE FROM clipboard_history WHERE id = ?1", [id])?;
+        }
+        transaction.commit()
     }
 
     pub(crate) fn remove(&self, id: i64) -> rusqlite::Result<bool> {
@@ -1022,6 +1076,59 @@ mod tests {
             ["first", "second"]
         );
         assert_eq!(entries.len(), 2);
+    }
+
+    #[test]
+    fn visually_duplicate_capture_keeps_latest_text_at_top_and_preserves_pin() {
+        const NOW: i64 = 2_000_000_000;
+        let db = TempDb::new();
+        let mut history = History::open(&db.0).unwrap();
+        history.save_text_at("repeat", NOW).unwrap();
+        let id = history.entries_at(NOW).unwrap()[0].id;
+        assert_eq!(history.toggle_pin_at(id, NOW).unwrap(), Some(true));
+        history.save_text_at("other", NOW + 1).unwrap();
+        history.save_text_at("repeat\r\n", NOW + 2).unwrap();
+
+        let entries = history.entries_at(NOW + 3).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].text, "repeat\r\n");
+        assert!(entries[0].pinned);
+        assert_eq!(entries[1].text, "other");
+
+        history.save_text_at("repeat", NOW + 4).unwrap();
+        let entries = history.entries_at(NOW + 5).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].text, "repeat");
+        assert!(entries[0].pinned);
+    }
+
+    #[test]
+    fn opening_history_merges_existing_visual_duplicates_keeping_latest_and_pin() {
+        let db = TempDb::new();
+        let now = unix_time_seconds().unwrap();
+        let history = History::open(&db.0).unwrap();
+        history
+            .connection
+            .execute(
+                "INSERT INTO clipboard_history (text, byte_len, captured_at, is_pinned)
+                 VALUES ('merge\r\n', 7, ?1, 1),
+                        ('merge', 5, ?1, 0),
+                        ('other ', 6, ?1, 0),
+                        ('other', 5, ?1, 0)",
+                [now],
+            )
+            .unwrap();
+        drop(history);
+
+        let history = History::open(&db.0).unwrap();
+        let entries = history.entries().unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (entry.text.as_str(), entry.pinned))
+                .collect::<Vec<_>>(),
+            [("merge", true), ("other", false)]
+        );
     }
 
     #[test]

@@ -254,6 +254,7 @@ function Test-SimulatedMode {
         Assert-True ($s.runtime.capture_enabled -eq $true) 'Ctrl+Shift+F11 enables clipboard capture'
         Invoke-Command $app 'clipboard-set' @{ text = 'alpha clipboard' } | Out-Null
         Invoke-Command $app 'clipboard-set' @{ text = 'beta clipboard' } | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ text = "beta clipboard`r`n" } | Out-Null
         Invoke-Command $app 'clipboard-set' @{ text = 'beta clipboard' } | Out-Null
 
         Send-Key $app 'Ctrl' 'down' | Out-Null

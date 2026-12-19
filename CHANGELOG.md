@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Deduplicate clipboard history entries that differ only in line endings or
+  trailing whitespace, keeping the latest text at the top and preserving pins;
+  merge existing duplicate rows when opening the database.
 - Recognize clipboard and snippet text kinds (JSON, XML/HTML, code, link,
   email, plain text) at capture and save time, store the kind in schema
   version 8 with a backfill for existing rows, label list rows, show a type

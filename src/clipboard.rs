@@ -252,6 +252,13 @@ pub(crate) fn should_capture(enabled: bool, paused: bool, text: &str) -> bool {
     enabled && !paused && !text.is_empty() && text.len() <= MAX_ENTRY_BYTES
 }
 
+pub(crate) fn dedup_key(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .trim_end()
+        .to_owned()
+}
+
 pub(crate) fn matches_query(text: &str, query: &str) -> bool {
     query.is_empty() || text.to_lowercase().contains(&query.to_lowercase())
 }
@@ -272,6 +279,16 @@ mod tests {
             false,
             &"x".repeat(MAX_ENTRY_BYTES + 1)
         ));
+    }
+
+    #[test]
+    fn dedup_key_normalizes_line_endings_and_trailing_whitespace_only() {
+        assert_eq!(dedup_key("x\r\n"), dedup_key("x"));
+        assert_eq!(dedup_key("a\r\nb\u{00a0}\r"), dedup_key("a\nb"));
+        assert_eq!(dedup_key("a\rb"), dedup_key("a\nb"));
+        assert_ne!(dedup_key(" x"), dedup_key("x"));
+        assert_ne!(dedup_key("a b"), dedup_key("a  b"));
+        assert_ne!(dedup_key("Ab"), dedup_key("ab"));
     }
 
     #[test]
