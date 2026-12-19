@@ -2,6 +2,247 @@ pub(crate) const MAX_ENTRY_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_ENTRIES: usize = 500;
 pub(crate) const MAX_HISTORY_BYTES: usize = 10 * 1024 * 1024;
 pub(crate) const HISTORY_RETENTION_SECONDS: i64 = 30 * 24 * 60 * 60;
+const JSON_SHAPE_LIMIT: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ContentKind {
+    Json,
+    Xml,
+    Code,
+    Link,
+    Email,
+    PlainText,
+}
+
+impl ContentKind {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Json => "JSON",
+            Self::Xml => "XML/HTML",
+            Self::Code => "Codice",
+            Self::Link => "Link",
+            Self::Email => "Email",
+            Self::PlainText => "Testo",
+        }
+    }
+
+    pub(crate) fn is_monospace(self) -> bool {
+        matches!(self, Self::Json | Self::Xml | Self::Code)
+    }
+
+    pub(crate) fn storage_key(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Xml => "xml",
+            Self::Code => "code",
+            Self::Link => "link",
+            Self::Email => "email",
+            Self::PlainText => "text",
+        }
+    }
+
+    pub(crate) fn from_storage_key(value: &str) -> Option<Self> {
+        match value {
+            "json" => Some(Self::Json),
+            "xml" => Some(Self::Xml),
+            "code" => Some(Self::Code),
+            "link" => Some(Self::Link),
+            "email" => Some(Self::Email),
+            "text" => Some(Self::PlainText),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn detect_kind(text: &str) -> ContentKind {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        ContentKind::PlainText
+    } else if is_link(trimmed) {
+        ContentKind::Link
+    } else if looks_like_json(trimmed) {
+        ContentKind::Json
+    } else if looks_like_xml(trimmed) {
+        ContentKind::Xml
+    } else if is_email(trimmed) {
+        ContentKind::Email
+    } else if looks_like_code(trimmed) {
+        ContentKind::Code
+    } else {
+        ContentKind::PlainText
+    }
+}
+
+fn starts_with_ignore_ascii_case(text: &str, prefix: &str) -> bool {
+    text.len() >= prefix.len()
+        && text.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
+fn is_link(text: &str) -> bool {
+    (starts_with_ignore_ascii_case(text, "https://")
+        || starts_with_ignore_ascii_case(text, "http://"))
+        && !text.chars().any(char::is_whitespace)
+}
+
+fn looks_like_json(text: &str) -> bool {
+    let bracketed = (text.starts_with('{') && text.ends_with('}'))
+        || (text.starts_with('[') && text.ends_with(']'));
+    if !bracketed {
+        return false;
+    }
+    // shortcut: over 64 KiB only the shape is checked, upgrade if exact validation matters.
+    text.len() > JSON_SHAPE_LIMIT || serde_json::from_str::<serde_json::Value>(text).is_ok()
+}
+
+fn looks_like_xml(text: &str) -> bool {
+    if !text.starts_with('<') || !text.ends_with('>') {
+        return false;
+    }
+    let Some(end) = text.find('>') else {
+        return false;
+    };
+    let tag = &text[1..end];
+    let bytes = tag.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    if matches!(first, b'!' | b'?') {
+        return true;
+    }
+    if first == b'/' {
+        let rest = &tag[1..];
+        let Some(name_len) = xml_tag_name_len(rest.as_bytes()) else {
+            return false;
+        };
+        return rest[name_len..].chars().all(char::is_whitespace);
+    }
+    let Some(name_len) = xml_tag_name_len(bytes) else {
+        return false;
+    };
+    let rest = &tag[name_len..];
+    rest.is_empty() || rest == "/" || (rest.starts_with(char::is_whitespace) && !rest.contains('<'))
+}
+
+fn xml_tag_name_len(bytes: &[u8]) -> Option<usize> {
+    if !bytes.first().is_some_and(u8::is_ascii_alphabetic) {
+        return None;
+    }
+    let mut len = 1;
+    while len < bytes.len()
+        && (bytes[len].is_ascii_alphanumeric() || matches!(bytes[len], b'_' | b':' | b'.' | b'-'))
+    {
+        len += 1;
+    }
+    Some(len)
+}
+
+fn is_email(text: &str) -> bool {
+    if text.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let mut parts = text.split('@');
+    let (Some(local), Some(domain), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    if local.is_empty() || domain.is_empty() {
+        return false;
+    }
+    let Some((host, tld)) = domain.rsplit_once('.') else {
+        return false;
+    };
+    !host.is_empty() && !tld.is_empty()
+}
+
+const CODE_PREFIXES: &[&str] = &[
+    "fn ",
+    "pub fn ",
+    "pub struct ",
+    "struct ",
+    "enum ",
+    "impl ",
+    "use ",
+    "mod ",
+    "let ",
+    "const ",
+    "static ",
+    "def ",
+    "class ",
+    "function ",
+    "import ",
+    "var ",
+    "package ",
+    "#include",
+    "#define",
+    "using ",
+    "namespace ",
+    "<?php",
+    "//",
+    "/*",
+    "-- ",
+];
+
+fn looks_like_code(text: &str) -> bool {
+    if let Some(first) = text.lines().map(str::trim).find(|line| !line.is_empty())
+        && CODE_PREFIXES.iter().any(|prefix| first.starts_with(prefix))
+    {
+        return true;
+    }
+    if looks_like_sql(text) {
+        return true;
+    }
+    let mut brace_lines = 0usize;
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        if line.ends_with(';')
+            && line
+                .chars()
+                .any(|character| matches!(character, '(' | ')' | '=' | '{' | '}'))
+        {
+            return true;
+        }
+        if line.ends_with('{') || line.ends_with('}') {
+            brace_lines += 1;
+        }
+    }
+    if brace_lines >= 2
+        && text
+            .chars()
+            .any(|character| matches!(character, ';' | '(' | ')'))
+    {
+        return true;
+    }
+    const OPERATORS: &[&str] = &["=>", "->", "::", ":=", "==", "!=", "&&", "||"];
+    OPERATORS.iter().any(|operator| text.contains(operator))
+        && text
+            .chars()
+            .any(|character| matches!(character, '{' | '}' | ';' | '(' | ')'))
+}
+
+fn looks_like_sql(text: &str) -> bool {
+    let Some(first_word) = text.split_whitespace().next() else {
+        return false;
+    };
+    if !matches!(
+        first_word.to_ascii_lowercase().as_str(),
+        "select" | "insert" | "update" | "delete" | "create"
+    ) {
+        return false;
+    }
+    let flat = text
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let leader = if let Some(rest) = flat.strip_prefix("select ") {
+        rest.contains(" from ")
+    } else if let Some(rest) = flat.strip_prefix("update ") {
+        rest.contains(" set ")
+    } else {
+        flat.starts_with("insert into ")
+            || flat.starts_with("delete from ")
+            || flat.starts_with("create table ")
+    };
+    leader && (flat.contains(';') || flat.contains(" where ") || flat.contains(" values "))
+}
 
 pub(crate) fn expiration_cutoff(now: i64) -> i64 {
     now.saturating_sub(HISTORY_RETENTION_SECONDS)
@@ -54,5 +295,115 @@ mod tests {
         let now = 2_000_000_000;
         assert_eq!(expiration_cutoff(now), now - HISTORY_RETENTION_SECONDS);
         assert_eq!(expiration_cutoff(i64::MIN), i64::MIN);
+    }
+
+    #[test]
+    fn labels_and_monospace_flags_match_the_preview_contract() {
+        assert_eq!(ContentKind::Json.label(), "JSON");
+        assert_eq!(ContentKind::Xml.label(), "XML/HTML");
+        assert_eq!(ContentKind::Code.label(), "Codice");
+        assert_eq!(ContentKind::Link.label(), "Link");
+        assert_eq!(ContentKind::Email.label(), "Email");
+        assert_eq!(ContentKind::PlainText.label(), "Testo");
+        assert!(ContentKind::Json.is_monospace());
+        assert!(ContentKind::Xml.is_monospace());
+        assert!(ContentKind::Code.is_monospace());
+        assert!(!ContentKind::Link.is_monospace());
+        assert!(!ContentKind::Email.is_monospace());
+        assert!(!ContentKind::PlainText.is_monospace());
+        for kind in [
+            ContentKind::Json,
+            ContentKind::Xml,
+            ContentKind::Code,
+            ContentKind::Link,
+            ContentKind::Email,
+            ContentKind::PlainText,
+        ] {
+            assert_eq!(
+                ContentKind::from_storage_key(kind.storage_key()),
+                Some(kind)
+            );
+        }
+        assert_eq!(ContentKind::from_storage_key("unknown"), None);
+    }
+
+    #[test]
+    fn detects_valid_json_objects_and_arrays_only() {
+        assert_eq!(detect_kind("{\n  \"capture\": true\n}"), ContentKind::Json);
+        assert_eq!(detect_kind("[1, 2, 3]"), ContentKind::Json);
+        assert_eq!(
+            detect_kind("{\"email\": \"person@example.com\"}"),
+            ContentKind::Json
+        );
+        assert_eq!(detect_kind("{nope}"), ContentKind::PlainText);
+        assert_eq!(detect_kind("\"hello\""), ContentKind::PlainText);
+        assert_eq!(detect_kind("123"), ContentKind::PlainText);
+        let oversized = format!("{{{}}}", " ".repeat(JSON_SHAPE_LIMIT));
+        assert_eq!(detect_kind(&oversized), ContentKind::Json);
+    }
+
+    #[test]
+    fn detects_xml_html_and_rejects_comparisons() {
+        assert_eq!(
+            detect_kind("<profile name=\"Blocco note\">\n  <shortcut/>\n</profile>"),
+            ContentKind::Xml
+        );
+        assert_eq!(
+            detect_kind("<!DOCTYPE html><html></html>"),
+            ContentKind::Xml
+        );
+        assert_eq!(detect_kind("<?xml version=\"1.0\"?>"), ContentKind::Xml);
+        assert_eq!(detect_kind("</root>"), ContentKind::Xml);
+        assert_eq!(detect_kind("< 3 >"), ContentKind::PlainText);
+        assert_eq!(detect_kind("<a <b>>"), ContentKind::PlainText);
+        assert_eq!(detect_kind("<root"), ContentKind::PlainText);
+        assert_eq!(detect_kind("</root foo>"), ContentKind::PlainText);
+    }
+
+    #[test]
+    fn detects_links_and_single_address_emails() {
+        assert_eq!(detect_kind("https://example.com"), ContentKind::Link);
+        assert_eq!(detect_kind("HTTPS://EXAMPLE.COM"), ContentKind::Link);
+        assert_eq!(
+            detect_kind("https://example.com with space"),
+            ContentKind::PlainText
+        );
+        assert_eq!(detect_kind("person@example.com"), ContentKind::Email);
+        assert_eq!(
+            detect_kind("contact person@example.com"),
+            ContentKind::PlainText
+        );
+        assert_eq!(detect_kind("person@example"), ContentKind::PlainText);
+        assert_eq!(detect_kind("@example.com"), ContentKind::PlainText);
+    }
+
+    #[test]
+    fn detects_code_without_misclassifying_commands_or_prose() {
+        assert_eq!(
+            detect_kind("fn main() {\n    println!(\"hi\");\n}"),
+            ContentKind::Code
+        );
+        assert_eq!(
+            detect_kind("const add = (a, b) => a + b;"),
+            ContentKind::Code
+        );
+        assert_eq!(
+            detect_kind("SELECT id, text\nFROM clipboard_entries\nWHERE pinned = 1;"),
+            ContentKind::Code
+        );
+        assert_eq!(
+            detect_kind("int main() {\n    return 0;\n}"),
+            ContentKind::Code
+        );
+        assert_eq!(detect_kind("cargo test --locked"), ContentKind::PlainText);
+        assert_eq!(
+            detect_kind("Via Roma 12, 20121 Milano"),
+            ContentKind::PlainText
+        );
+        assert_eq!(
+            detect_kind("ShortcutBuddy è un promemoria di scorciatoie."),
+            ContentKind::PlainText
+        );
+        assert_eq!(detect_kind(" \n\t "), ContentKind::PlainText);
     }
 }

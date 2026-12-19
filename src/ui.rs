@@ -780,6 +780,8 @@ slint::slint! {
         in property<int> entry-current;
         in property<string> preview-title;
         in property<string> preview-content;
+        in property<string> preview-kind;
+        in property<bool> preview-monospace;
         in property<bool> snippet-editor-open;
         in property<bool> snippet-editor-new;
         in-out property<string> snippet-title;
@@ -792,6 +794,24 @@ slint::slint! {
 
         property<float> search-reveal: root.snippet-mode || root.search-open ? 1 : 0;
         property<float> preview-progress: root.preview-content == "" ? 0 : 1;
+        property<color> preview-kind-accent: root.preview-kind == "JSON" ? #fcd34d
+            : root.preview-kind == "XML/HTML" ? #fda4af
+            : root.preview-kind == "Codice" ? #84d9b2
+            : root.preview-kind == "Link" ? #c7cff5
+            : root.preview-kind == "Email" ? #7dd3fc
+            : #b7bfd6;
+        property<color> preview-kind-border: root.preview-kind == "JSON" ? #f59e0b55
+            : root.preview-kind == "XML/HTML" ? #f43f5e55
+            : root.preview-kind == "Codice" ? #84d9b233
+            : root.preview-kind == "Link" ? rgba(158, 175, 255, 0.271)
+            : root.preview-kind == "Email" ? rgba(14, 165, 233, 0.333)
+            : #34394a;
+        property<color> preview-kind-background: root.preview-kind == "JSON" ? #f59e0b1a
+            : root.preview-kind == "XML/HTML" ? #f43f5e1a
+            : root.preview-kind == "Codice" ? #84d9b210
+            : root.preview-kind == "Link" ? #778afa1a
+            : root.preview-kind == "Email" ? rgba(14, 165, 233, 0.102)
+            : #ffffff08;
         property<float> snippet-editor-progress: root.snippet-editor-open ? 1 : 0;
         property<float> delete-progress: root.delete-confirmation ? 1 : 0;
         property<float> empty-progress: pinned-entries.length + entries.length == 0 ? 1 : 0;
@@ -1201,27 +1221,55 @@ slint::slint! {
                 drop-shadow-color: #00000080;
                 drop-shadow-blur: 24px;
                 drop-shadow-offset-y: 10px;
-                Text {
+                HorizontalLayout {
                     x: 14px;
                     y: 14px;
                     width: parent.width - 28px;
-                    text: root.preview-title;
-                    color: #dce2ff;
-                    font-size: 12px;
-                    font-weight: 650;
-                    overflow: elide;
+                    height: 20px;
+                    spacing: 7px;
+                    alignment: start;
+                    Text {
+                        text: root.preview-title;
+                        color: #dce2ff;
+                        font-size: 12px;
+                        font-weight: 650;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        visible: root.preview-kind != "";
+                        width: kind-badge-layout.preferred-width + 12px;
+                        height: 18px;
+                        background: root.preview-kind-background;
+                        border-width: 1px;
+                        border-color: root.preview-kind-border;
+                        border-radius: 5px;
+                        kind-badge-layout := HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            Text {
+                                text: root.preview-kind;
+                                color: root.preview-kind-accent;
+                                font-size: 9px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
                 }
                 ScrollView {
                     x: 14px;
-                    y: 39px;
+                    y: 43px;
                     width: parent.width - 28px;
-                    height: parent.height - 53px;
+                    height: parent.height - 57px;
                     Text {
                         y: 0px;
                         width: 100%;
                         text: root.preview-content;
                         color: #e2e5ef;
-                        font-size: 11px;
+                        font-family: root.preview-monospace ? "Consolas" : "Segoe UI";
+                        font-size: root.preview-monospace ? 10.5px : 11px;
                         wrap: word-wrap;
                         horizontal-alignment: left;
                         vertical-alignment: top;
@@ -2779,6 +2827,8 @@ pub(crate) struct HistoryView<'a> {
     pub(crate) current: usize,
     pub(crate) preview_title: &'a str,
     pub(crate) preview_content: &'a str,
+    pub(crate) preview_kind: &'a str,
+    pub(crate) preview_monospace: bool,
     pub(crate) search_open: bool,
     pub(crate) search_focused: bool,
     pub(crate) snippet_mode: bool,
@@ -3109,6 +3159,8 @@ pub(crate) fn set_history(view: HistoryView<'_>) {
             component.set_current(view.current as i32);
             component.set_preview_title(view.preview_title.into());
             component.set_preview_content(view.preview_content.into());
+            component.set_preview_kind(view.preview_kind.into());
+            component.set_preview_monospace(view.preview_monospace);
             component.set_search_open(view.search_open);
             component.set_search_focused(view.search_focused);
             component.set_snippet_mode(view.snippet_mode);
@@ -3564,6 +3616,8 @@ pub(crate) fn debug_snapshot_history() -> serde_json::Value {
             "query": component.get_query().to_string(),
             "preview_title": component.get_preview_title().to_string(),
             "preview_content": component.get_preview_content().to_string(),
+            "preview_kind": component.get_preview_kind().to_string(),
+            "preview_monospace": component.get_preview_monospace(),
             "search_open": component.get_search_open(),
             "search_focused": component.get_search_focused(),
             "snippet_mode": component.get_snippet_mode(),

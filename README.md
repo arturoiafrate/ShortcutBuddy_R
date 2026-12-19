@@ -47,7 +47,10 @@ ShortcutBuddy cannot safely restore that app's focus, the text stays in the
 clipboard for a manual paste.
 Press **Ctrl+Space** or **Arrow Up** from the first result to focus the search
 bar. Both views show the selected item's full text in a preview panel that
-slides in on the right.
+slides in on the right. The preview uses the content kind saved with each
+entry and snippet: JSON, XML/HTML and code appear in a monospace font with a
+type badge, while links, emails and plain text keep the interface font; the
+stored text is never reformatted.
 
 Press **Tab** in the history window to switch between Clipboard and Snippet.
 Snippets are stored in the same local, unencrypted database, but do not expire

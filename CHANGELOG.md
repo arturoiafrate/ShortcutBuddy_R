@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Recognize clipboard and snippet text kinds (JSON, XML/HTML, code, link,
+  email, plain text) at capture and save time, store the kind in schema
+  version 8 with a backfill for existing rows, label list rows, show a type
+  badge in the preview, render structured and code previews in Consolas while
+  keeping the stored text unchanged, and use a generic preview title in
+  clipboard mode.
+- Add clipboard content-type recognition to the HTML prototype: JSON, XML/HTML
+  and code use a monospace preview and type badge, while links, emails and
+  plain text keep the UI font; the same recognition applies to snippets.
 - Add consistent low-motion interface transitions based on Motion's tween and
   stagger model: overlay entry and search reveal, synchronized clipboard search
   and preview resizing, slide-in snippet and catalog editors, animated dialogs,

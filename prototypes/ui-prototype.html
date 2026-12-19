@@ -199,7 +199,7 @@
       display: flex;
       width: 250px;
       flex-direction: column;
-      gap: 10px;
+      gap: 9px;
       padding: 14px;
       overflow: hidden;
       border: 1px solid #8799dc55;
@@ -207,13 +207,45 @@
       color: var(--text);
       background: #1b2030f5;
       box-shadow: 0 12px 34px #0005;
+      --kind-accent: #b7bfd6;
+      --kind-border: #34394a;
+      --kind-bg: #ffffff08;
       opacity: 0;
       pointer-events: none;
       transform: translateX(18px);
       transition: opacity .18s ease, transform .18s ease;
     }
     .manager-preview.open { opacity: 1; pointer-events: auto; transform: translateX(0); }
-    .manager-preview h3 { margin: 0; color: #dce2ff; font-size: 12px; font-weight: 650; }
+    .manager-preview[data-kind="json"] { --kind-accent: #fcd34d; --kind-border: #f59e0b55; --kind-bg: #f59e0b1a; }
+    .manager-preview[data-kind="xml"] { --kind-accent: #fda4af; --kind-border: #f43f5e55; --kind-bg: #f43f5e1a; }
+    .manager-preview[data-kind="code"] { --kind-accent: #84d9b2; --kind-border: #84d9b233; --kind-bg: #84d9b210; }
+    .manager-preview[data-kind="link"] { --kind-accent: #c7cff5; --kind-border: #9eafff45; --kind-bg: #778afa1a; }
+    .manager-preview[data-kind="email"] { --kind-accent: #7dd3fc; --kind-border: #0ea5e955; --kind-bg: #0ea5e91a; }
+    .preview-head { display: flex; min-width: 0; align-items: center; gap: 7px; }
+    .preview-head h3 {
+      min-width: 0;
+      margin: 0;
+      overflow: hidden;
+      color: #dce2ff;
+      font-size: 12px;
+      font-weight: 650;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .preview-kind {
+      flex: 0 0 auto;
+      padding: 2px 6px;
+      border: 1px solid var(--kind-border);
+      border-radius: 5px;
+      color: var(--kind-accent);
+      background: var(--kind-bg);
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: .03em;
+      line-height: 1.35;
+      white-space: nowrap;
+    }
+    .preview-kind:empty { display: none; }
     .manager-preview p {
       min-height: 0;
       margin: 0;
@@ -223,6 +255,14 @@
       line-height: 1.55;
       white-space: pre-wrap;
       overflow-wrap: anywhere;
+    }
+    .manager-preview[data-kind="json"] p,
+    .manager-preview[data-kind="xml"] p,
+    .manager-preview[data-kind="code"] p {
+      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+      font-size: 10.5px;
+      line-height: 1.6;
+      tab-size: 2;
     }
 
     .shortcut-window {
@@ -957,29 +997,60 @@
                   <button class="delete-confirm" type="button" id="confirm-delete">Elimina</button>
                 </div>
               </dialog>
-              <div class="list-label" id="clipboard-label">RECENTI <span id="clip-count">· 5 elementi</span></div>
-              <div class="list-label" id="snippet-label" hidden>SNIPPET <span id="snippet-count">· 3 elementi</span></div>
+              <div class="list-label" id="clipboard-label">RECENTI <span id="clip-count">· 7 elementi</span></div>
+              <div class="list-label" id="snippet-label" hidden>SNIPPET <span id="snippet-count">· 5 elementi</span></div>
               <div class="items" id="clipboard-list">
-                <div class="item" tabindex="0" data-search="pinned appunti progetto shortcutbuddy descrizione breve" data-preview-title="Appunti progetto ShortcutBuddy" data-preview-content="ShortcutBuddy è un promemoria di scorciatoie da tastiera e un gestore locale di clipboard e snippet.">
-                  <button class="item-action pinned" title="Sblocca elemento" aria-label="Sblocca elemento">★</button><div class="item-copy"><div class="item-name">Appunti progetto ShortcutBuddy</div><div class="item-meta">Fissato · testo</div></div><span class="item-meta">ora</span>
+                <div class="item" tabindex="0" data-age="ora" data-search="pinned appunti progetto shortcutbuddy descrizione breve" data-preview-title="Anteprima" data-preview-content="ShortcutBuddy è un promemoria di scorciatoie da tastiera e un gestore locale di clipboard e snippet.">
+                  <button class="item-action pinned" title="Sblocca elemento" aria-label="Sblocca elemento">★</button><div class="item-copy"><div class="item-name">Appunti progetto ShortcutBuddy</div><div class="item-meta">Fissato · Testo</div></div><span class="item-meta">ora</span>
                 </div>
-                <div class="item selected" tabindex="0" data-search="url documentazione slint docs slint ui" data-preview-title="Link · testo" data-preview-content="https://docs.slint.dev/latest/docs/slint/">
-                  <button class="item-action" title="Fissa elemento" aria-label="Fissa elemento">☆</button><div class="item-copy"><div class="item-name">https://docs.slint.dev/latest/docs/slint/</div><div class="item-meta">Link · 2 min fa</div></div>
+                <div class="item selected" tabindex="0" data-age="2 min fa" data-search="json configurazione hotkey history limit retention capture" data-preview-title="Anteprima" data-preview-content='{
+  "hotkey": "Ctrl+Shift+V",
+  "historyLimit": 500,
+  "retentionDays": 30,
+  "capture": true
+}'>
+                  <button class="item-action" title="Fissa elemento" aria-label="Fissa elemento">☆</button><div class="item-copy"><div class="item-name">{ "hotkey": "Ctrl+Shift+V", … }</div><div class="item-meta">JSON</div></div><span class="item-meta">2 min fa</span>
                 </div>
-                <div class="item" tabindex="0" data-search="email esempio nome cognome example.com" data-preview-title="Testo" data-preview-content="nome.cognome@example.com">
-                  <button class="item-action" title="Fissa elemento" aria-label="Fissa elemento">☆</button><div class="item-copy"><div class="item-name">nome.cognome@example.com</div><div class="item-meta">Testo · 8 min fa</div></div>
+                <div class="item" tabindex="0" data-age="3 min fa" data-search="xml profilo blocco note notepad scorciatoia salva" data-preview-title="Anteprima" data-preview-content='<profile name="Blocco note" exe="notepad.exe">
+  <shortcut keys="Ctrl+S">Salva</shortcut>
+</profile>'>
+                  <button class="item-action" title="Fissa elemento" aria-label="Fissa elemento">☆</button><div class="item-copy"><div class="item-name">&lt;profile name="Blocco note"…&gt;</div><div class="item-meta">XML/HTML</div></div><span class="item-meta">3 min fa</span>
                 </div>
-                <div class="item" tabindex="0" data-search="comando cargo test locked powershell" data-preview-title="Testo" data-preview-content="cargo test --locked">
-                  <button class="item-action" title="Fissa elemento" aria-label="Fissa elemento">☆</button><div class="item-copy"><div class="item-name">cargo test --locked</div><div class="item-meta">Testo · 14 min fa</div></div>
+                <div class="item" tabindex="0" data-age="5 min fa" data-search="codice rust detect kind function" data-preview-title="Anteprima" data-preview-content='fn detect_kind(text: &amp;str) -> Kind {
+    if text.trim().is_empty() {
+        return Kind::Text;
+    }
+    Kind::Json
+}'>
+                  <button class="item-action" title="Fissa elemento" aria-label="Fissa elemento">☆</button><div class="item-copy"><div class="item-name">fn detect_kind(text: &amp;str) → Kind</div><div class="item-meta">Codice</div></div><span class="item-meta">5 min fa</span>
                 </div>
-                <div class="item" tabindex="0" data-search="indirizzo via roma 12 milano" data-preview-title="Testo" data-preview-content="Via Roma 12, 20121 Milano">
-                  <button class="item-action" title="Fissa elemento" aria-label="Fissa elemento">☆</button><div class="item-copy"><div class="item-name">Via Roma 12, 20121 Milano</div><div class="item-meta">Testo · 31 min fa</div></div>
+                <div class="item" tabindex="0" data-age="8 min fa" data-search="url documentazione slint docs slint ui" data-preview-title="Anteprima" data-preview-content="https://docs.slint.dev/latest/docs/slint/">
+                  <button class="item-action" title="Fissa elemento" aria-label="Fissa elemento">☆</button><div class="item-copy"><div class="item-name">https://docs.slint.dev/latest/docs/slint/</div><div class="item-meta">Link</div></div><span class="item-meta">8 min fa</span>
+                </div>
+                <div class="item" tabindex="0" data-age="12 min fa" data-search="email esempio nome cognome example.com" data-preview-title="Anteprima" data-preview-content="nome.cognome@example.com">
+                  <button class="item-action" title="Fissa elemento" aria-label="Fissa elemento">☆</button><div class="item-copy"><div class="item-name">nome.cognome@example.com</div><div class="item-meta">Email</div></div><span class="item-meta">12 min fa</span>
+                </div>
+                <div class="item" tabindex="0" data-age="14 min fa" data-search="comando cargo test locked powershell" data-preview-title="Anteprima" data-preview-content="cargo test --locked">
+                  <button class="item-action" title="Fissa elemento" aria-label="Fissa elemento">☆</button><div class="item-copy"><div class="item-name">cargo test --locked</div><div class="item-meta">Testo</div></div><span class="item-meta">14 min fa</span>
                 </div>
                 <div class="empty" id="clipboard-empty"><strong>Nessun elemento trovato</strong>Prova con un’altra ricerca.</div>
               </div>
               <div class="items snippet-list" id="snippet-list" hidden aria-label="Snippet">
                 <div class="item selected" tabindex="0" data-search="firma email cordiali saluti firma" data-preview-title="Firma email" data-preview-content="Cordiali saluti,\nMarco">
                   <div class="item-copy"><div class="item-name">Firma email</div><div class="item-meta">Cordiali saluti, Marco</div><div class="snippet-tags"><span class="snippet-tag">email</span><span class="snippet-tag">lavoro</span></div></div>
+                </div>
+                <div class="item" tabindex="0" data-search="payload webhook json evento clipboard ripristinato" data-preview-title="Payload webhook" data-preview-content='{
+  "event": "clipboard.restored",
+  "entryId": 42,
+  "pinned": false
+}'>
+                  <div class="item-copy"><div class="item-name">Payload webhook</div><div class="item-meta">{ "event": "clipboard.restored", … }</div><div class="snippet-tags"><span class="snippet-tag">json</span><span class="snippet-tag">api</span></div></div>
+                </div>
+                <div class="item" tabindex="0" data-search="query recenti sql select clipboard entries pinned" data-preview-title="Query recenti" data-preview-content='SELECT id, text
+FROM clipboard_entries
+WHERE pinned = 1
+ORDER BY created_at DESC;'>
+                  <div class="item-copy"><div class="item-name">Query recenti</div><div class="item-meta">SELECT id, text FROM clipboard_entries…</div><div class="snippet-tags"><span class="snippet-tag">sql</span><span class="snippet-tag">debug</span></div></div>
                 </div>
                 <div class="item" tabindex="0" data-search="indirizzo ufficio via roma milano" data-preview-title="Indirizzo ufficio" data-preview-content="Via Roma 12, 20121 Milano">
                   <div class="item-copy"><div class="item-name">Indirizzo ufficio</div><div class="item-meta">Via Roma 12, 20121 Milano</div><div class="snippet-tags"><span class="snippet-tag">indirizzo</span></div></div>
@@ -989,15 +1060,18 @@
                 </div>
                 <div class="empty" id="snippet-empty"><strong>Nessuno snippet trovato</strong>Prova con un’altra ricerca.</div>
               </div>
-              <aside class="manager-preview" id="manager-preview" aria-live="polite">
-                <h3 id="manager-preview-title"></h3>
+              <aside class="manager-preview" id="manager-preview" data-kind="text" aria-live="polite">
+                <div class="preview-head">
+                  <h3 id="manager-preview-title"></h3>
+                  <span class="preview-kind" id="manager-preview-kind"></span>
+                </div>
                 <p id="manager-preview-content"></p>
               </aside>
               <footer class="window-foot" id="manager-footer"><span><b>↑ ↓</b> naviga</span><span><b>F2</b> fissa</span><span><b>Invio</b> ripristina</span><span><b>Del</b> elimina</span><span><b>Esc</b> chiude</span></footer>
             </section>
             <div class="toast" id="toast" role="status" aria-live="polite"></div>
           </div>
-          <p class="prototype-note">Interazione demo: <b>Tab</b> alterna Clipboard e Snippet. In Snippet puoi cercare titolo, testo o tag, aggiungere voci e simulare l’incolla con Invio; nessun dato viene inviato alla clipboard.</p>
+          <p class="prototype-note">Interazione demo: <b>Tab</b> alterna Clipboard e Snippet. Il tipo viene riconosciuto dal testo selezionato: JSON, XML/HTML e codice usano font monospace e un badge dedicato. In Snippet puoi cercare titolo, testo o tag, aggiungere voci e simulare l’incolla con Invio; nessun dato viene inviato alla clipboard.</p>
         </section>
 
         <section class="page" id="catalog">
@@ -1147,15 +1221,80 @@
       updatePreview();
     }
 
+    const kindLabels = { json: "JSON", xml: "XML/HTML", code: "Codice", link: "Link", email: "Email", text: "Testo" };
+    const codePrefixes = [
+      "fn ", "pub fn ", "pub struct ", "struct ", "enum ", "impl ", "use ", "mod ",
+      "let ", "const ", "static ", "def ", "class ", "function ", "import ", "var ",
+      "package ", "#include", "#define", "using ", "namespace ", "<?php", "//", "/*", "-- "
+    ];
+    const sqlLeaders = [/^select .+ from /, /^insert into /, /^update .+ set /, /^delete from /, /^create table /];
+
+    function looksLikeJson(text) {
+      const bracketed = (text.startsWith("{") && text.endsWith("}")) || (text.startsWith("[") && text.endsWith("]"));
+      if (!bracketed) return false;
+      // shortcut: over 64 KiB check only the shape; validate the whole entry once ported to Rust too.
+      if (text.length > 64 * 1024) return true;
+      try {
+        JSON.parse(text);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function looksLikeXml(text) {
+      if (!text.startsWith("<") || !text.endsWith(">")) return false;
+      return /^<(?:[!?][^>]*|[A-Za-z][\w:.-]*(?:\s[^<>]*)?\/?|\/[A-Za-z][\w:.-]*\s*)>/.test(text);
+    }
+
+    function looksLikeCode(text) {
+      const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      if (codePrefixes.some(prefix => (lines[0] || "").startsWith(prefix))) return true;
+      const flat = text.replace(/\s+/g, " ").trim().toLowerCase();
+      if (sqlLeaders.some(pattern => pattern.test(flat))
+        && (flat.includes(";") || flat.includes(" where ") || flat.includes(" values "))) return true;
+      if (lines.some(line => line.endsWith(";") && /[()={}]/.test(line))) return true;
+      const braceLines = lines.filter(line => line.endsWith("{") || line.endsWith("}")).length;
+      if (braceLines >= 2 && /[;()]/.test(text)) return true;
+      return ["=>", "->", "::", ":=", "==", "!=", "&&", "||"].some(operator => text.includes(operator))
+        && /[{};()]/.test(text);
+    }
+
+    function detectKind(text) {
+      const trimmed = text.trim();
+      if (!trimmed) return "text";
+      if (/^https?:\/\/\S+$/i.test(trimmed)) return "link";
+      if (looksLikeJson(trimmed)) return "json";
+      if (looksLikeXml(trimmed)) return "xml";
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return "email";
+      if (looksLikeCode(trimmed)) return "code";
+      return "text";
+    }
+
+    function rowPreviewContent(row) {
+      return (row?.dataset.previewContent || "").replaceAll("\\n", "\n");
+    }
+
+    function refreshClipboardRow(row) {
+      const kind = detectKind(rowPreviewContent(row));
+      row.dataset.kind = kind;
+      const label = kindLabels[kind];
+      const pinned = row.querySelector(".item-action")?.classList.contains("pinned");
+      row.querySelector(".item-copy .item-meta").textContent = pinned ? `Fissato · ${label}` : label;
+    }
+
     function updatePreview() {
       const list = document.querySelector(managerMode === "snippets" ? "#snippet-list" : "#clipboard-list");
       const row = list.querySelector(".item.selected:not([hidden])");
+      const content = rowPreviewContent(row);
+      const kind = row ? detectKind(content) : "text";
       const preview = document.querySelector("#manager-preview");
       document.querySelector("#manager-window").classList.toggle("has-preview", Boolean(row));
       preview.classList.toggle("open", Boolean(row));
+      preview.dataset.kind = kind;
       document.querySelector("#manager-preview-title").textContent = row?.dataset.previewTitle || "";
-      document.querySelector("#manager-preview-content").textContent =
-        (row?.dataset.previewContent || "").replaceAll("\\n", "\n");
+      document.querySelector("#manager-preview-kind").textContent = row ? kindLabels[kind] : "";
+      document.querySelector("#manager-preview-content").textContent = content;
     }
 
     function moveShortcutSelection(page, key) {
@@ -1182,6 +1321,7 @@
     setupSearch("shortcut-search", "shortcut-list", "shortcut-empty");
     setupSearch("clipboard-search", "clipboard-list", "clipboard-empty", "clip-count");
     setupSearch("snippet-search", "snippet-list", "snippet-empty", "snippet-count");
+    document.querySelectorAll("#clipboard-list .item").forEach(refreshClipboardRow);
     updatePreview();
 
     const tagColors = new Map();
@@ -1298,7 +1438,9 @@
           pin.textContent = pinned ? "★" : "☆";
           pin.title = pinned ? "Sblocca elemento" : "Fissa elemento";
           pin.setAttribute("aria-label", pin.title);
-          row.querySelector(".item-meta").textContent = pinned ? "Fissato · testo" : "Testo · ora";
+          const age = row.querySelector(".item-copy + .item-meta");
+          if (age) age.textContent = "ora";
+          refreshClipboardRow(row);
           showToast(pinned ? "Elemento fissato" : "Elemento rimosso dai fissati");
           return;
         }

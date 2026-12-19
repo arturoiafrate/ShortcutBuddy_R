@@ -6,14 +6,17 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
-use crate::clipboard::{MAX_ENTRIES, MAX_HISTORY_BYTES, expiration_cutoff, should_capture};
+use crate::clipboard::{
+    ContentKind, MAX_ENTRIES, MAX_HISTORY_BYTES, detect_kind, expiration_cutoff, should_capture,
+};
 use crate::snippets::{Draft, Tag};
 
 const TIMESTAMP_SCHEMA_VERSION: i64 = 4;
 const PINNED_SCHEMA_VERSION: i64 = 5;
 const SNIPPET_SCHEMA_VERSION: i64 = 6;
 const SNIPPET_CREATED_AT_SCHEMA_VERSION: i64 = 7;
-const SCHEMA_VERSION: i64 = SNIPPET_CREATED_AT_SCHEMA_VERSION;
+const CONTENT_KIND_SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = CONTENT_KIND_SCHEMA_VERSION;
 
 pub(crate) struct History {
     connection: Connection,
@@ -23,6 +26,7 @@ pub(crate) struct History {
 pub(crate) struct Entry {
     pub(crate) id: i64,
     pub(crate) text: String,
+    pub(crate) kind: ContentKind,
     pub(crate) pinned: bool,
 }
 
@@ -31,6 +35,7 @@ pub(crate) struct Snippet {
     pub(crate) id: i64,
     pub(crate) title: String,
     pub(crate) content: String,
+    pub(crate) kind: ContentKind,
     pub(crate) created_at: i64,
     pub(crate) updated_at: i64,
     pub(crate) tags: Vec<Tag>,
@@ -146,6 +151,13 @@ impl History {
                 "ALTER TABLE snippets ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
                  UPDATE snippets SET created_at = updated_at WHERE created_at = 0;",
             )?;
+        }
+        if schema_version < CONTENT_KIND_SCHEMA_VERSION {
+            connection.execute_batch(
+                "ALTER TABLE clipboard_history ADD COLUMN content_kind TEXT NOT NULL DEFAULT 'text';
+                 ALTER TABLE snippets ADD COLUMN content_kind TEXT NOT NULL DEFAULT 'text';",
+            )?;
+            backfill_content_kinds(&connection)?;
         }
         connection.execute_batch(&format!(
             "PRAGMA user_version = {SCHEMA_VERSION};
@@ -435,6 +447,7 @@ impl History {
         if !should_capture(true, false, text) {
             return Ok(false);
         }
+        let kind = detect_kind(text);
 
         Self::prune_expired_at(&self.connection, now)?;
         let transaction = self
@@ -468,9 +481,9 @@ impl History {
         }
         transaction.execute("DELETE FROM clipboard_history WHERE text = ?1", [text])?;
         transaction.execute(
-            "INSERT INTO clipboard_history (text, byte_len, captured_at, is_pinned)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![text, text.len() as i64, now, pinned],
+            "INSERT INTO clipboard_history (text, byte_len, captured_at, is_pinned, content_kind)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![text, text.len() as i64, now, pinned, kind.storage_key()],
         )?;
 
         loop {
@@ -531,7 +544,7 @@ impl History {
     fn entries_at(&self, now: i64) -> rusqlite::Result<Vec<Entry>> {
         Self::prune_expired_at(&self.connection, now)?;
         let mut statement = self.connection.prepare(
-            "SELECT id, text, is_pinned FROM clipboard_history
+            "SELECT id, text, is_pinned, content_kind FROM clipboard_history
                  ORDER BY is_pinned DESC, id DESC",
         )?;
         statement
@@ -539,6 +552,7 @@ impl History {
                 Ok(Entry {
                     id: row.get(0)?,
                     text: row.get(1)?,
+                    kind: stored_content_kind(row, 3)?,
                     pinned: row.get::<_, i64>(2)? != 0,
                 })
             })?
@@ -553,12 +567,13 @@ impl History {
         Self::prune_expired_at(&self.connection, now)?;
         self.connection
             .query_row(
-                "SELECT id, text, is_pinned FROM clipboard_history WHERE id = ?1",
+                "SELECT id, text, is_pinned, content_kind FROM clipboard_history WHERE id = ?1",
                 [id],
                 |row| {
                     Ok(Entry {
                         id: row.get(0)?,
                         text: row.get(1)?,
+                        kind: stored_content_kind(row, 3)?,
                         pinned: row.get::<_, i64>(2)? != 0,
                     })
                 },
@@ -610,7 +625,7 @@ impl History {
     pub(crate) fn snippets(&self) -> rusqlite::Result<Vec<Snippet>> {
         let mut statement = self.connection.prepare(
             "SELECT s.id, s.title, s.content, s.created_at, s.updated_at,
-                    t.tag, t.normalized_tag
+                    s.content_kind, t.tag, t.normalized_tag
              FROM snippets s
              LEFT JOIN snippet_tags t ON t.snippet_id = s.id
              ORDER BY s.updated_at DESC, s.id DESC, t.normalized_tag",
@@ -622,18 +637,20 @@ impl History {
                 row.get::<_, String>(2)?,
                 row.get::<_, i64>(3)?,
                 row.get::<_, i64>(4)?,
-                row.get::<_, Option<String>>(5)?,
+                stored_content_kind(row, 5)?,
                 row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
             ))
         })?;
         let mut snippets: Vec<Snippet> = Vec::new();
         for row in rows {
-            let (id, title, content, created_at, updated_at, tag_name, normalized_tag) = row?;
+            let (id, title, content, created_at, updated_at, kind, tag_name, normalized_tag) = row?;
             if snippets.last().is_none_or(|snippet| snippet.id != id) {
                 snippets.push(Snippet {
                     id,
                     title,
                     content,
+                    kind,
                     created_at,
                     updated_at,
                     tags: Vec::new(),
@@ -666,13 +683,16 @@ impl History {
         draft: &Draft,
         now: i64,
     ) -> rusqlite::Result<Option<i64>> {
+        let kind = detect_kind(&draft.content);
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let snippet_id = if let Some(id) = id {
             if transaction.execute(
-                "UPDATE snippets SET title = ?1, content = ?2, updated_at = ?3 WHERE id = ?4",
-                params![draft.title, draft.content, now, id],
+                "UPDATE snippets
+                 SET title = ?1, content = ?2, content_kind = ?3, updated_at = ?4
+                 WHERE id = ?5",
+                params![draft.title, draft.content, kind.storage_key(), now, id],
             )? == 0
             {
                 return Ok(None);
@@ -681,9 +701,9 @@ impl History {
             id
         } else {
             transaction.execute(
-                "INSERT INTO snippets (title, content, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?3)",
-                params![draft.title, draft.content, now],
+                "INSERT INTO snippets (title, content, content_kind, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?4)",
+                params![draft.title, draft.content, kind.storage_key(), now],
             )?;
             transaction.last_insert_rowid()
         };
@@ -704,6 +724,32 @@ impl History {
             .execute("DELETE FROM snippets WHERE id = ?1", [id])?
             != 0)
     }
+}
+
+fn stored_content_kind(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<ContentKind> {
+    let key: String = row.get(index)?;
+    Ok(ContentKind::from_storage_key(&key).unwrap_or(ContentKind::PlainText))
+}
+
+fn backfill_content_kinds(connection: &Connection) -> rusqlite::Result<()> {
+    for (table, column) in [("clipboard_history", "text"), ("snippets", "content")] {
+        let rows = {
+            let mut statement = connection.prepare(&format!("SELECT id, {column} FROM {table}"))?;
+            statement
+                .query_map([], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        for (id, text) in rows {
+            let kind = detect_kind(&text);
+            connection.execute(
+                &format!("UPDATE {table} SET content_kind = ?1 WHERE id = ?2"),
+                params![kind.storage_key(), id],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn unix_time_seconds() -> rusqlite::Result<i64> {
@@ -926,6 +972,37 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].text, "Über Café");
+    }
+
+    #[test]
+    fn clipboard_entries_persist_detected_content_kind() {
+        let db = TempDb::new();
+        let mut history = History::open(&db.0).unwrap();
+        history.save_text("plain text").unwrap();
+        history.save_text("{\"capture\": true}").unwrap();
+        history.save_text("fn main() {}").unwrap();
+
+        let entries = history.entries().unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (entry.text.as_str(), entry.kind))
+                .collect::<Vec<_>>(),
+            [
+                ("fn main() {}", ContentKind::Code),
+                ("{\"capture\": true}", ContentKind::Json),
+                ("plain text", ContentKind::PlainText),
+            ]
+        );
+        let stored: String = history
+            .connection
+            .query_row(
+                "SELECT content_kind FROM clipboard_history WHERE text = ?1",
+                ["{\"capture\": true}"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, "json");
     }
 
     #[test]
@@ -1641,7 +1718,8 @@ mod tests {
         let second = crate::snippets::draft("Second", "Second content", "#home").unwrap();
         let first_id = history.save_snippet_at(None, &first, 10).unwrap().unwrap();
         let second_id = history.save_snippet_at(None, &second, 20).unwrap().unwrap();
-        let edited = crate::snippets::draft("Updated", "Changed content", "#Work, #work").unwrap();
+        let edited =
+            crate::snippets::draft("Updated", "{\"changed\": true}", "#Work, #work").unwrap();
         history
             .save_snippet_at(Some(first_id), &edited, 30)
             .unwrap()
@@ -1650,11 +1728,13 @@ mod tests {
         let snippets = history.snippets().unwrap();
         assert_eq!(snippets[0].id, first_id);
         assert_eq!(snippets[0].title, "Updated");
+        assert_eq!(snippets[0].kind, ContentKind::Json);
         assert_eq!(snippets[0].tags.len(), 1);
         assert_eq!(snippets[0].tags[0].normalized, "work");
         assert_eq!(snippets[0].created_at, 10);
         assert_eq!(snippets[0].updated_at, 30);
         assert_eq!(snippets[1].id, second_id);
+        assert_eq!(snippets[1].kind, ContentKind::PlainText);
 
         let matches = snippets
             .iter()
@@ -1770,6 +1850,64 @@ mod tests {
     }
 
     #[test]
+    fn schema_v7_migration_backfills_content_kinds_for_clipboard_and_snippets() {
+        let db = TempDb::new();
+        Connection::open(&db.0)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE clipboard_history (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     text TEXT NOT NULL UNIQUE,
+                     byte_len INTEGER NOT NULL CHECK (byte_len > 0),
+                     captured_at INTEGER NOT NULL DEFAULT 0,
+                     is_pinned INTEGER NOT NULL DEFAULT 0
+                 );
+                 INSERT INTO clipboard_history (text, byte_len, captured_at, is_pinned)
+                 VALUES ('plain text', 10, 2000000000, 0);
+                 INSERT INTO clipboard_history (text, byte_len, captured_at, is_pinned)
+                 VALUES ('{\"ok\": true}', 12, 2000000000, 0);
+                 CREATE TABLE snippets (
+                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                     title TEXT NOT NULL, content TEXT NOT NULL,
+                     created_at INTEGER NOT NULL DEFAULT 0,
+                     updated_at INTEGER NOT NULL
+                 );
+                 CREATE TABLE snippet_tags (
+                     snippet_id INTEGER NOT NULL REFERENCES snippets(id) ON DELETE CASCADE,
+                     tag TEXT NOT NULL, normalized_tag TEXT NOT NULL,
+                     PRIMARY KEY (snippet_id, normalized_tag)
+                 );
+                 INSERT INTO snippets (title, content, created_at, updated_at)
+                 VALUES ('Code snippet', 'fn main() {}', 10, 10);
+                 INSERT INTO snippets (title, content, created_at, updated_at)
+                 VALUES ('JSON snippet', '{\"a\": 1}', 20, 20);
+                 PRAGMA user_version = 7;",
+            )
+            .unwrap();
+
+        let history = History::open(&db.0).unwrap();
+        let entries = history.entries().unwrap();
+        assert_eq!(entries[0].text, "{\"ok\": true}");
+        assert_eq!(entries[0].kind, ContentKind::Json);
+        assert_eq!(entries[1].text, "plain text");
+        assert_eq!(entries[1].kind, ContentKind::PlainText);
+        let snippets = history.snippets().unwrap();
+        assert_eq!(snippets[0].title, "JSON snippet");
+        assert_eq!(snippets[0].kind, ContentKind::Json);
+        assert_eq!(snippets[1].title, "Code snippet");
+        assert_eq!(snippets[1].kind, ContentKind::Code);
+        let stored: String = history
+            .connection
+            .query_row(
+                "SELECT content_kind FROM snippets WHERE title = 'Code snippet'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, "code");
+    }
+
+    #[test]
     fn failed_snippet_edit_keeps_the_existing_text_and_tags() {
         let db = TempDb::new();
         let mut history = History::open(&db.0).unwrap();
@@ -1786,11 +1924,12 @@ mod tests {
             )
             .unwrap();
 
-        let changed = crate::snippets::draft("Changed", "Do not lose this", "#new").unwrap();
+        let changed = crate::snippets::draft("Changed", "{\"lost\": true}", "#new").unwrap();
         assert!(history.save_snippet_at(Some(id), &changed, 20).is_err());
         let snippet = history.snippets().unwrap().remove(0);
         assert_eq!(snippet.title, "Original");
         assert_eq!(snippet.content, "Keep this");
+        assert_eq!(snippet.kind, ContentKind::PlainText);
         assert_eq!(snippet.tags[0].normalized, "safe");
     }
 

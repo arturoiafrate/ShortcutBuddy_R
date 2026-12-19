@@ -267,6 +267,8 @@ function Test-SimulatedMode {
         Assert-True ($s.history.entries[0].label -eq 'beta clipboard') 'newest clipboard entry is listed first'
         Assert-True ($s.history.entries[1].label -eq 'alpha clipboard') 'older clipboard entry follows'
         Assert-True ($s.history.preview_content -eq 'beta clipboard') 'selected clipboard entry is previewed'
+        Assert-True ($s.history.preview_kind -eq 'Testo' -and $s.history.preview_monospace -eq $false) 'plain text preview uses the UI font'
+        Assert-True ($s.history.preview_title -eq 'Anteprima') 'clipboard preview shows the generic preview title'
         Assert-True ($s.history.search_open -eq $false) 'manager search starts closed'
 
         Tap-Key $app 'Down'
@@ -404,6 +406,8 @@ function Test-SimulatedMode {
         Assert-True ($s.history.entries[0].detail -eq 'Hello team') 'snippet preview shows the content'
         Assert-True ((($s.history.entries[0].tags | Sort-Object) -join ',') -eq '#email,#work') 'snippet tags are rendered'
         Assert-True ($s.history.preview_content -eq 'Hello team') 'saved snippet is selected and previewed'
+        Assert-True ($s.history.preview_kind -eq 'Testo' -and $s.history.preview_monospace -eq $false) 'plain snippet preview uses the UI font'
+        Assert-True ($s.history.preview_title -eq 'Email reply') 'snippet preview keeps the snippet title'
 
         # edit via F2, modify content and title, save
         Tap-Key $app 'F2'
@@ -446,6 +450,16 @@ function Test-SimulatedMode {
         Assert-True ($s.history.snippet_mode -eq $false) 'Tab returns to clipboard mode'
         Tap-Key $app 'Esc'
         Assert-True ((Get-State $app).runtime.history_visible -eq $false) 'Esc closes the snippet manager'
+
+        # --- Clipboard content recognition ---
+        Invoke-Command $app 'clipboard-set' @{ text = '{"captured": true}' } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.entries[0].label -eq '{"captured": true}' -and $s.history.entries[0].detail -eq 'JSON') 'JSON clipboard entries are labeled as JSON'
+        Assert-True ($s.history.preview_kind -eq 'JSON' -and $s.history.preview_monospace -eq $true) 'JSON preview uses the monospace kind'
+        Assert-True ($s.history.preview_title -eq 'Anteprima') 'clipboard preview keeps the generic title for JSON'
+        Tap-Key $app 'Esc'
+        Assert-True ((Get-State $app).runtime.history_visible -eq $false) 'content recognition check closes the manager'
 
         # --- Catalog editor ---
         Invoke-Action $app 'open-catalog-editor' | Out-Null
@@ -690,6 +704,8 @@ function Test-SimulatedMode {
         $labels = @($s.history.entries | ForEach-Object { $_.label })
         Assert-True ($labels -contains 'alpha clipboard') 'clipboard history persists across restart'
         Assert-True ($labels -contains 'captured after resume') 'new captures persist across restart'
+        Assert-True ($s.history.entries[0].label -eq '{"captured": true}' -and $s.history.entries[0].detail -eq 'JSON') 'persisted clipboard entry keeps its JSON kind'
+        Assert-True ($s.history.preview_kind -eq 'JSON' -and $s.history.preview_monospace -eq $true) 'persisted clipboard preview keeps the stored kind'
         Tap-Key $app 'Tab'
         $s = Get-State $app
         Assert-True ($s.history.entries.Count -eq 1 -and $s.history.entries[0].label -eq 'Persisted snippet') 'snippet persists across restart'

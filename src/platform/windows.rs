@@ -3493,6 +3493,8 @@ fn update_history_view() {
         delete_title,
         preview_title,
         preview_content,
+        preview_kind,
+        preview_monospace,
     ) = with_runtime(|runtime| {
         if runtime.snippet_mode {
             let filtered = runtime
@@ -3519,6 +3521,11 @@ fn update_history_view() {
                 })
                 .collect();
             let selected = filtered.get(runtime.snippet_selected);
+            let preview_content = selected
+                .map(|snippet| snippet.content.clone())
+                .unwrap_or_default();
+            let (preview_kind, preview_monospace) =
+                preview_format(selected.map(|snippet| snippet.kind));
             (
                 runtime.snippet_query.clone(),
                 runtime.snippet_selected,
@@ -3533,9 +3540,9 @@ fn update_history_view() {
                 selected
                     .map(|snippet| snippet.title.clone())
                     .unwrap_or_default(),
-                selected
-                    .map(|snippet| snippet.content.clone())
-                    .unwrap_or_default(),
+                preview_content,
+                preview_kind,
+                preview_monospace,
             )
         } else {
             let filtered = runtime
@@ -3549,12 +3556,7 @@ fn update_history_view() {
             let pinned_count = filtered.iter().take_while(|entry| entry.pinned).count();
             let make_rows = |rows: &[&crate::storage::Entry]| {
                 rows.iter()
-                    .map(|entry| {
-                        (
-                            history_preview(&entry.text),
-                            clipboard_entry_type(&entry.text).to_owned(),
-                        )
-                    })
+                    .map(|entry| (history_preview(&entry.text), entry.kind.label().to_owned()))
                     .collect::<Vec<_>>()
             };
             let pinned = make_rows(&filtered[..pinned_count]);
@@ -3567,6 +3569,9 @@ fn update_history_view() {
                 })
                 .collect();
             let selected = filtered.get(runtime.history_selected);
+            let preview_content = selected.map(|entry| entry.text.clone()).unwrap_or_default();
+            let (preview_kind, preview_monospace) =
+                preview_format(selected.map(|entry| entry.kind));
             (
                 runtime.history_query.clone(),
                 runtime.history_selected,
@@ -3578,10 +3583,14 @@ fn update_history_view() {
                 false,
                 false,
                 String::new(),
-                selected
-                    .map(|entry| clipboard_entry_type(&entry.text).to_owned())
-                    .unwrap_or_default(),
-                selected.map(|entry| entry.text.clone()).unwrap_or_default(),
+                if selected.is_some() {
+                    "Anteprima".to_owned()
+                } else {
+                    String::new()
+                },
+                preview_content,
+                preview_kind,
+                preview_monospace,
             )
         }
     });
@@ -3593,6 +3602,8 @@ fn update_history_view() {
         current: selected,
         preview_title: &preview_title,
         preview_content: &preview_content,
+        preview_kind,
+        preview_monospace,
         search_open,
         search_focused,
         snippet_mode,
@@ -3647,17 +3658,8 @@ fn history_preview(text: &str) -> String {
     }
 }
 
-fn clipboard_entry_type(text: &str) -> &'static str {
-    // shortcut: infer only plain-text links/emails; extend when capture supports richer formats.
-    let trimmed = text.trim();
-    let lowercase = trimmed.to_ascii_lowercase();
-    if lowercase.starts_with("https://") || lowercase.starts_with("http://") {
-        "Link · testo"
-    } else if trimmed.contains('@') && trimmed.rsplit_once('.').is_some() {
-        "Indirizzo email · testo"
-    } else {
-        "Testo"
-    }
+fn preview_format(kind: Option<clipboard::ContentKind>) -> (&'static str, bool) {
+    kind.map_or(("", false), |kind| (kind.label(), kind.is_monospace()))
 }
 
 fn history_is_open() -> bool {
@@ -5692,11 +5694,13 @@ mod tests {
             crate::storage::Entry {
                 id: 1,
                 text: "pinned".into(),
+                kind: clipboard::ContentKind::PlainText,
                 pinned: true,
             },
             crate::storage::Entry {
                 id: 2,
                 text: "selected".into(),
+                kind: clipboard::ContentKind::PlainText,
                 pinned: false,
             },
         ];
@@ -5714,11 +5718,13 @@ mod tests {
             crate::storage::Entry {
                 id: 1,
                 text: "favorite".into(),
+                kind: clipboard::ContentKind::PlainText,
                 pinned: true,
             },
             crate::storage::Entry {
                 id: 2,
                 text: "recent".into(),
+                kind: clipboard::ContentKind::PlainText,
                 pinned: false,
             },
         ];
@@ -5773,14 +5779,24 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_entry_type_identifies_links_and_email_addresses() {
-        assert_eq!(clipboard_entry_type("https://example.com"), "Link · testo");
-        assert_eq!(clipboard_entry_type("HTTPS://EXAMPLE.COM"), "Link · testo");
+    fn preview_format_is_empty_without_selection_and_monospace_for_structured_text() {
+        assert_eq!(preview_format(None), ("", false));
         assert_eq!(
-            clipboard_entry_type("person@example.com"),
-            "Indirizzo email · testo"
+            preview_format(Some(clipboard::ContentKind::Json)),
+            ("JSON", true)
         );
-        assert_eq!(clipboard_entry_type("plain text"), "Testo");
+        assert_eq!(
+            preview_format(Some(clipboard::ContentKind::Xml)),
+            ("XML/HTML", true)
+        );
+        assert_eq!(
+            preview_format(Some(clipboard::ContentKind::Code)),
+            ("Codice", true)
+        );
+        assert_eq!(
+            preview_format(Some(clipboard::ContentKind::PlainText)),
+            ("Testo", false)
+        );
     }
 
     #[test]
