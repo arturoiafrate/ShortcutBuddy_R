@@ -475,14 +475,17 @@ slint::slint! {
             }
         }
 
-        VerticalLayout {
+        HorizontalLayout {
             y: 0px;
-            width: root.preview-content == "" ? root.width : root.width - 268px;
+            width: 100%;
             height: root.height - 32px;
-            alignment: start;
-            padding: 12px;
-            spacing: 0px;
-            animate width { duration: 180ms; easing: ease-out; }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                height: 100%;
+                alignment: start;
+                padding: 12px;
+                spacing: 0px;
             HorizontalLayout {
                 width: 100%;
                 height: 56px;
@@ -775,6 +778,61 @@ slint::slint! {
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
+            }
+            // preview-content is empty only when no row is selected; stored text is never empty.
+            Rectangle {
+                width: root.preview-content == "" ? 0px : 262px;
+                height: 100%;
+                clip: true;
+                Rectangle {
+                    x: root.preview-content == "" ? 262px : 0px;
+                    y: 112px;
+                    width: 250px;
+                    height: root.height - 156px;
+                    opacity: root.preview-content == "" ? 0 : 1;
+                    background: #1b2030f5;
+                    border-width: 1px;
+                    border-color: #8799dc55;
+                    border-radius: 12px;
+                    animate x, opacity { duration: 180ms; easing: ease-out; }
+                    Rectangle {
+                        x: 14px;
+                        y: 12px;
+                        width: parent.width - 28px;
+                        height: parent.height - 24px;
+                        Text {
+                            y: 0px;
+                            width: 100%;
+                            text: root.preview-title;
+                            color: #dce2ff;
+                            font-size: 12px;
+                            font-weight: 650;
+                            overflow: elide;
+                        }
+                        Rectangle {
+                            y: 25px;
+                            width: 100%;
+                            height: 1px;
+                            background: #8799dc35;
+                        }
+                        ScrollView {
+                            y: 36px;
+                            width: 100%;
+                            height: parent.height - 36px;
+                            Text {
+                                y: 0px;
+                                width: 100%;
+                                text: root.preview-content;
+                                color: #e2e5ef;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                                horizontal-alignment: left;
+                                vertical-alignment: top;
+                            }
+                        }
+                    }
+                }
+            }
         }
         Text {
             x: 12px;
@@ -789,51 +847,6 @@ slint::slint! {
             color: #858ca0;
             font-size: 10px;
             font-weight: 600;
-        }
-        // preview-content is empty only when no row is selected; stored text is never empty.
-        Rectangle {
-            x: root.preview-content == "" ? root.width : root.width - 256px;
-            y: 112px;
-            width: 250px;
-            height: root.height - 156px;
-            opacity: root.preview-content == "" ? 0 : 1;
-            background: #1b2030f5;
-            border-width: 1px;
-            border-color: #8799dc55;
-            border-radius: 12px;
-            animate x, opacity { duration: 180ms; easing: ease-out; }
-            VerticalLayout {
-                x: 14px;
-                y: 12px;
-                width: parent.width - 28px;
-                height: parent.height - 24px;
-                alignment: start;
-                spacing: 10px;
-                Text {
-                    text: root.preview-title;
-                    color: #dce2ff;
-                    font-size: 12px;
-                    font-weight: 650;
-                    overflow: elide;
-                }
-                Rectangle {
-                    height: 1px;
-                    background: #8799dc35;
-                }
-                ScrollView {
-                    vertical-stretch: 1;
-                    preview-text := Text {
-                        width: parent.width;
-                        text: root.preview-content;
-                        color: #e2e5ef;
-                        font-size: 11px;
-                        wrap: word-wrap;
-                        horizontal-alignment: left;
-                        vertical-alignment: top;
-                    }
-                    content-height: preview-text.height;
-                }
-            }
         }
         snippet-editor-overlay := Rectangle {
             visible: root.snippet-editor-open;
