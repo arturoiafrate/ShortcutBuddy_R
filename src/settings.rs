@@ -12,6 +12,8 @@ pub(crate) const HISTORY_HOTKEY_KEY: &str = "hotkey_open_manager";
 pub(crate) const CAPTURE_HOTKEY_KEY: &str = "hotkey_toggle_capture";
 pub(crate) const SHORTCUT_EXCLUSIONS_KEY: &str = "reminder_excluded_apps";
 pub(crate) const CLIPBOARD_EXCLUSIONS_KEY: &str = "clipboard_excluded_apps";
+pub(crate) const ANIMATIONS_KEY: &str = "ui_animations";
+pub(crate) const CAPTURE_IMAGES_KEY: &str = "clipboard_capture_images";
 
 pub(crate) const HOLD_DELAY_MIN_MS: u32 = 200;
 pub(crate) const HOLD_DELAY_MAX_MS: u32 = 1000;
@@ -79,6 +81,58 @@ impl HotkeyAction {
             Self::Capture => &["Ctrl", "Shift", "F11"],
         };
         tokens.iter().map(|token| (*token).to_owned()).collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum AnimationMode {
+    On,
+    Off,
+    #[default]
+    System,
+}
+
+impl AnimationMode {
+    pub(crate) fn from_index(index: i32) -> Option<Self> {
+        match index {
+            0 => Some(Self::On),
+            1 => Some(Self::Off),
+            2 => Some(Self::System),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn index(self) -> i32 {
+        match self {
+            Self::On => 0,
+            Self::Off => 1,
+            Self::System => 2,
+        }
+    }
+
+    fn from_stored(value: &str) -> Option<Self> {
+        match value {
+            "on" => Some(Self::On),
+            "off" => Some(Self::Off),
+            "system" => Some(Self::System),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::Off => "off",
+            Self::System => "system",
+        }
+    }
+
+    pub(crate) fn enabled(self, windows_enabled: bool) -> bool {
+        match self {
+            Self::On => true,
+            Self::Off => false,
+            Self::System => windows_enabled,
+        }
     }
 }
 
@@ -171,6 +225,8 @@ pub(crate) struct Settings {
     hotkeys: [Vec<String>; 3],
     shortcut_exclusions: ExcludedApps,
     clipboard_exclusions: ExcludedApps,
+    animations: AnimationMode,
+    capture_images: bool,
 }
 
 impl Default for Settings {
@@ -188,6 +244,8 @@ impl Default for Settings {
             ],
             shortcut_exclusions: ExcludedApps::default(),
             clipboard_exclusions: ExcludedApps::default(),
+            animations: AnimationMode::System,
+            capture_images: true,
         }
     }
 }
@@ -253,6 +311,14 @@ impl Settings {
             clipboard_exclusions: ExcludedApps::from_json(
                 values.get(CLIPBOARD_EXCLUSIONS_KEY).map(String::as_str),
             ),
+            animations: values
+                .get(ANIMATIONS_KEY)
+                .and_then(|value| AnimationMode::from_stored(value))
+                .unwrap_or_default(),
+            capture_images: values
+                .get(CAPTURE_IMAGES_KEY)
+                .and_then(|value| value.parse::<bool>().ok())
+                .unwrap_or(true),
         }
     }
 
@@ -387,6 +453,22 @@ impl Settings {
 
     pub(crate) fn clipboard_exclusions_mut(&mut self) -> &mut ExcludedApps {
         &mut self.clipboard_exclusions
+    }
+
+    pub(crate) fn animations(&self) -> AnimationMode {
+        self.animations
+    }
+
+    pub(crate) fn set_animations(&mut self, mode: AnimationMode) {
+        self.animations = mode;
+    }
+
+    pub(crate) fn capture_images(&self) -> bool {
+        self.capture_images
+    }
+
+    pub(crate) fn set_capture_images(&mut self, enabled: bool) {
+        self.capture_images = enabled;
     }
 }
 
@@ -534,6 +616,8 @@ mod tests {
         assert_eq!(settings.hold_delay_ms(), 300);
         assert_eq!(settings.overlay_scale_percent(), 100);
         assert_eq!(settings.clipboard_rules(), ClipboardRules::default());
+        assert_eq!(settings.animations(), AnimationMode::System);
+        assert!(settings.capture_images());
         assert_eq!(
             settings.hotkey(HotkeyAction::Pause),
             chord(&["Ctrl", "Shift", "F12"])
@@ -733,5 +817,52 @@ mod tests {
         assert!(apps.remove(0));
         assert!(!apps.remove(0));
         assert!(apps.names().is_empty());
+    }
+
+    #[test]
+    fn animations_load_store_and_resolve_explicit_and_windows_modes() {
+        assert_eq!(
+            Settings::load(&preferences(&[(ANIMATIONS_KEY, "off")])).animations(),
+            AnimationMode::Off
+        );
+        assert_eq!(
+            Settings::load(&preferences(&[(ANIMATIONS_KEY, "on")])).animations(),
+            AnimationMode::On
+        );
+        assert_eq!(
+            Settings::load(&preferences(&[(ANIMATIONS_KEY, "system")])).animations(),
+            AnimationMode::System
+        );
+        assert_eq!(
+            Settings::load(&preferences(&[(ANIMATIONS_KEY, "invalid")])).animations(),
+            AnimationMode::System
+        );
+        assert_eq!(AnimationMode::from_index(0), Some(AnimationMode::On));
+        assert_eq!(AnimationMode::from_index(1), Some(AnimationMode::Off));
+        assert_eq!(AnimationMode::from_index(2), Some(AnimationMode::System));
+        assert_eq!(AnimationMode::from_index(3), None);
+        assert_eq!(AnimationMode::On.index(), 0);
+        assert_eq!(AnimationMode::Off.index(), 1);
+        assert_eq!(AnimationMode::System.index(), 2);
+        assert_eq!(AnimationMode::On.as_str(), "on");
+        assert_eq!(AnimationMode::Off.as_str(), "off");
+        assert_eq!(AnimationMode::System.as_str(), "system");
+        assert!(AnimationMode::On.enabled(false));
+        assert!(!AnimationMode::Off.enabled(true));
+        assert!(AnimationMode::System.enabled(true));
+        assert!(!AnimationMode::System.enabled(false));
+    }
+
+    #[test]
+    fn image_capture_preference_defaults_on_and_parses_booleans() {
+        assert!(Settings::load(&preferences(&[])).capture_images());
+        assert!(!Settings::load(&preferences(&[(CAPTURE_IMAGES_KEY, "false")])).capture_images());
+        assert!(Settings::load(&preferences(&[(CAPTURE_IMAGES_KEY, "true")])).capture_images());
+        assert!(Settings::load(&preferences(&[(CAPTURE_IMAGES_KEY, "yes")])).capture_images());
+        let mut settings = Settings::default();
+        settings.set_capture_images(false);
+        settings.set_animations(AnimationMode::Off);
+        assert!(!settings.capture_images());
+        assert_eq!(settings.animations(), AnimationMode::Off);
     }
 }

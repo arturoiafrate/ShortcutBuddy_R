@@ -12,7 +12,7 @@ use crate::{
     history_cache::HistoryCache,
     icons::{self, IconError},
     images, quick_actions, settings,
-    settings::{HotkeyAction, Settings},
+    settings::{AnimationMode, HotkeyAction, Settings},
     snippets,
     storage::{
         CatalogProfile, CatalogShortcut, History, IconSource, SavedCapture, Snippet,
@@ -21,7 +21,7 @@ use crate::{
     writer::Writer,
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashSet,
     ffi::c_void,
     os::windows::ffi::OsStrExt,
@@ -35,8 +35,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
-    GetMonitorInfoW, GetObjectW, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-    ReleaseDC,
+    GetMonitorInfoW, GetObjectW, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    MonitorFromWindow, ReleaseDC,
 };
 use windows::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
@@ -72,17 +72,20 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE,
-    GetCursorPos, GetForegroundWindow, GetIconInfo, GetWindowLongPtrW, GetWindowThreadProcessId,
-    HC_ACTION, HHOOK, HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICONINFO, IDI_APPLICATION,
-    IsWindow, KBDLLHOOKSTRUCT, LoadIconW, MF_STRING, OBJID_WINDOW, SPI_GETCLIENTAREAANIMATION,
-    SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW,
-    TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP,
-    WM_NULL, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_APPWINDOW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    DestroyMenu, DestroyWindow, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, GA_ROOT,
+    GWL_EXSTYLE, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetIconInfo,
+    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HC_ACTION, HHOOK, HICON,
+    HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICONINFO, IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT,
+    LoadIconW, MF_STRING, MSLLHOOKSTRUCT, OBJID_WINDOW, PostMessageW, SPI_GETCLIENTAREAANIMATION,
+    SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
+    ShowWindow, SystemParametersInfoW, TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NULL,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW,
+    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WindowFromPoint,
 };
 
 #[cfg(debug_assertions)]
@@ -139,6 +142,7 @@ struct Runtime {
     settings_clipboard_exclusion_draft: String,
     settings_shortcut_exclusion_error: String,
     settings_clipboard_exclusion_error: String,
+    settings_picker: Option<SettingsExclusionKind>,
     own_clipboard_sequence: Option<u32>,
     history_visible: bool,
     history_activating: bool,
@@ -402,10 +406,14 @@ thread_local! {
     static WRITER_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
+    static PICKER_HOOK: RefCell<Option<HHOOK>> = const { RefCell::new(None) };
+    static PICKER_LEFT_DOWN: Cell<bool> = const { Cell::new(false) };
+    static PICKER_RIGHT_DOWN: Cell<bool> = const { Cell::new(false) };
+    static PICKER_CLICK_POINT: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
     static BOOT_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn animations_enabled() -> bool {
+fn system_animations_enabled() -> bool {
     let mut enabled = windows::core::BOOL(1);
     let ok = unsafe {
         SystemParametersInfoW(
@@ -418,7 +426,22 @@ pub(crate) fn animations_enabled() -> bool {
     ok.is_err() || enabled.as_bool()
 }
 
+pub(crate) fn animations_enabled() -> bool {
+    let preference = RUNTIME
+        .get()
+        .map(|runtime| {
+            runtime
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .settings
+                .animations()
+        })
+        .unwrap_or(AnimationMode::System);
+    preference.enabled(system_animations_enabled())
+}
+
 const TRAY_CALLBACK: u32 = WM_APP + 1;
+const PICKER_CALLBACK: u32 = WM_APP + 2;
 const MENU_CATALOG_EDITOR: usize = 1;
 const MENU_TOGGLE_CAPTURE: usize = 2;
 const MENU_SETTINGS: usize = 3;
@@ -518,6 +541,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             settings_clipboard_exclusion_draft: String::new(),
             settings_shortcut_exclusion_error: String::new(),
             settings_clipboard_exclusion_error: String::new(),
+            settings_picker: None,
             own_clipboard_sequence: None,
             history_visible: false,
             history_activating: false,
@@ -1042,6 +1066,19 @@ unsafe extern "system" fn tray_window_proc(
         show_tray_menu(hwnd);
         return LRESULT(0);
     }
+    if message == PICKER_CALLBACK {
+        if wparam.0 == 1 {
+            cancel_settings_picker_from_hook();
+        } else {
+            let packed = lparam.0 as usize as u32;
+            let point = POINT {
+                x: i32::from((packed & 0xffff) as u16 as i16),
+                y: i32::from(((packed >> 16) & 0xffff) as u16 as i16),
+            };
+            complete_settings_picker_from_hook(point);
+        }
+        return LRESULT(0);
+    }
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
@@ -1065,6 +1102,9 @@ fn handle_clipboard_update(listener: HWND) {
     }
     if let Some(text) = read_clipboard_text(Some(listener)) {
         capture_clipboard_text(text, false);
+        return;
+    }
+    if !with_runtime(|runtime| runtime.settings.capture_images()) {
         return;
     }
     if let Some(image) = read_clipboard_image(Some(listener)) {
@@ -1155,7 +1195,8 @@ fn capture_clipboard_raw_image(raw: RawClipboardImage, source_excluded: bool) {
         return;
     }
     let queued = with_runtime(|runtime| {
-        if !runtime.capture_enabled || runtime.capture_paused {
+        if !runtime.capture_enabled || runtime.capture_paused || !runtime.settings.capture_images()
+        {
             return None;
         }
         let writer = runtime.writer.as_ref()?;
@@ -1494,6 +1535,9 @@ fn open_settings() {
 }
 
 fn close_settings() {
+    if with_runtime(|runtime| runtime.settings_picker.take()).is_some() {
+        cleanup_settings_picker();
+    }
     ui::hide_settings();
     let resume = with_runtime(|runtime| {
         runtime.settings_visible = false;
@@ -1698,12 +1742,14 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
         hold_delay_text: format!("{} ms", runtime.settings.hold_delay_ms()),
         overlay_scale: runtime.settings.overlay_scale_percent(),
         overlay_scale_text: format!("{}%", runtime.settings.overlay_scale_percent()),
+        animations_mode: runtime.settings.animations().index(),
         capture_enabled: runtime.capture_enabled,
         capture_state: if runtime.capture_enabled {
             "Attiva".into()
         } else {
             "Disattivata".into()
         },
+        capture_images: runtime.settings.capture_images(),
         retention_days: runtime.settings.retention_days(),
         retention_text: format_settings_limit(
             LimitKind::RetentionDays,
@@ -1991,13 +2037,20 @@ fn handle_settings_capture_key(action_index: i32, token: &str, down: bool) {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SettingsExclusionKind {
     Shortcut,
     Clipboard,
 }
 
 impl SettingsExclusionKind {
+    fn picker_destination(self) -> &'static str {
+        match self {
+            Self::Shortcut => "Scorciatoie escluse",
+            Self::Clipboard => "Appunti esclusi",
+        }
+    }
+
     fn preference_key(self) -> &'static str {
         match self {
             Self::Shortcut => settings::SHORTCUT_EXCLUSIONS_KEY,
@@ -2124,6 +2177,202 @@ fn set_settings_exclusion_draft(kind: SettingsExclusionKind, value: &str) {
     });
 }
 
+fn cleanup_settings_picker() {
+    PICKER_HOOK.with(|slot| {
+        if let Some(hook) = slot.borrow_mut().take() {
+            unsafe {
+                let _ = UnhookWindowsHookEx(hook);
+            }
+        }
+    });
+    PICKER_LEFT_DOWN.set(false);
+    PICKER_RIGHT_DOWN.set(false);
+    ui::hide_picker_prompt();
+}
+
+fn place_picker_prompt() {
+    let Some(raw) = ui::picker_prompt_hwnd() else {
+        return;
+    };
+    let hwnd = HWND(raw as *mut _);
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let new_ex = (ex & !(WS_EX_APPWINDOW.0 as isize))
+            | (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOPMOST.0) as isize;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
+        let mut cursor = POINT::default();
+        let _ = GetCursorPos(&mut cursor);
+        let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let work = if !monitor.0.is_null() && GetMonitorInfoW(monitor, &mut info).as_bool() {
+            info.rcWork
+        } else {
+            RECT {
+                left: 0,
+                top: 0,
+                right: 1280,
+                bottom: 720,
+            }
+        };
+        let mut rect = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut rect);
+        let width = (rect.right - rect.left).max(1);
+        let height = (rect.bottom - rect.top).max(1);
+        let x = work.left + (work.right - work.left - width) / 2;
+        let y = work.top + 24;
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            x,
+            y,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+fn restore_settings_after_picker() {
+    if ui::is_headless() {
+        return;
+    }
+    if let Some(hwnd) = ui::settings_hwnd() {
+        unsafe {
+            let _ = ShowWindow(HWND(hwnd as *mut _), SW_RESTORE);
+        }
+    }
+    focus_settings_window();
+}
+
+fn start_settings_window_picker(kind: SettingsExclusionKind) {
+    if with_runtime(|runtime| runtime.settings_picker.is_some()) {
+        return;
+    }
+    with_runtime(|runtime| {
+        runtime.settings_picker = Some(kind);
+        runtime.settings_error.clear();
+        kind.error_mut(runtime).clear();
+    });
+    if ui::is_headless() {
+        return;
+    }
+    let Ok(hook) = (unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(picker_mouse_hook), None, 0) })
+    else {
+        with_runtime(|runtime| {
+            runtime.settings_picker = None;
+            runtime.settings_error = "Impossibile avviare la selezione della finestra.".into();
+        });
+        return;
+    };
+    PICKER_HOOK.with(|slot| *slot.borrow_mut() = Some(hook));
+    PICKER_LEFT_DOWN.set(false);
+    PICKER_RIGHT_DOWN.set(false);
+    if let Some(hwnd) = ui::settings_hwnd() {
+        unsafe {
+            let _ = ShowWindow(HWND(hwnd as *mut _), SW_MINIMIZE);
+        }
+    }
+    if !ui::show_picker_prompt(kind.picker_destination()) {
+        cleanup_settings_picker();
+        restore_settings_after_picker();
+        with_runtime(|runtime| {
+            runtime.settings_picker = None;
+            runtime.settings_error = "Impossibile mostrare l’avviso di selezione.".into();
+        });
+        return;
+    }
+    place_picker_prompt();
+}
+
+fn stop_settings_window_picker(cancel: bool, window: Option<WindowId>) -> bool {
+    let Some(kind) = with_runtime(|runtime| runtime.settings_picker.take()) else {
+        return false;
+    };
+    cleanup_settings_picker();
+    restore_settings_after_picker();
+    if !cancel {
+        let name = window.and_then(executable_basename_for_window);
+        if let Some(name) = name {
+            add_settings_exclusion(kind, &name);
+        } else {
+            with_runtime(|runtime| {
+                *kind.error_mut(runtime) =
+                    "Impossibile rilevare l’eseguibile della finestra selezionata.".into();
+            });
+        }
+    }
+    true
+}
+
+// shortcut: UWP windows resolve to ApplicationFrameHost.exe and elevated processes may refuse queries; manual and file-dialog entry remain.
+fn executable_basename_for_window(id: WindowId) -> Option<String> {
+    let path = app_window_executable(id)?;
+    let name = path.rsplit(['\\', '/']).next()?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+fn pickable_window_at_point(point: POINT) -> Option<WindowId> {
+    let hit = unsafe { WindowFromPoint(point) };
+    if hit.0.is_null() {
+        return None;
+    }
+    let root = unsafe { GetAncestor(hit, GA_ROOT) };
+    let target = if root.0.is_null() { hit } else { root };
+    if window_belongs_to_current_process(target) {
+        return None;
+    }
+    let mut class = [0u16; 128];
+    let length = unsafe { GetClassNameW(target, &mut class) } as usize;
+    let class = String::from_utf16_lossy(&class[..length.min(class.len())]);
+    if matches!(
+        class.as_str(),
+        "Progman"
+            | "WorkerW"
+            | "Shell_TrayWnd"
+            | "Shell_SecondaryTrayWnd"
+            | "Windows.UI.Core.CoreWindow"
+            | "XamlExplorerHostIslandWindow"
+            | "ForegroundStaging"
+    ) {
+        return None;
+    }
+    window_id(target)
+}
+
+fn post_picker_message(cancel: bool, point: (i32, i32)) {
+    let packed = ((point.0 as u32 & 0xffff) | ((point.1 as u32 & 0xffff) << 16)) as usize as isize;
+    TRAY.with(|tray| {
+        if let Some(tray) = tray.borrow().as_ref() {
+            let _ = unsafe {
+                PostMessageW(
+                    Some(tray.hwnd),
+                    PICKER_CALLBACK,
+                    WPARAM(usize::from(cancel)),
+                    LPARAM(packed),
+                )
+            };
+        }
+    });
+}
+
+fn complete_settings_picker_from_hook(point: POINT) {
+    let Some(target) = pickable_window_at_point(point) else {
+        return;
+    };
+    if stop_settings_window_picker(false, Some(target)) {
+        finish_settings_action();
+    }
+}
+
+fn cancel_settings_picker_from_hook() {
+    if stop_settings_window_picker(true, None) {
+        finish_settings_action();
+    }
+}
+
 fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
     match action {
         0 => {
@@ -2220,9 +2469,46 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         20 => remove_settings_exclusion(SettingsExclusionKind::Clipboard, index),
         21 => open_settings_link("https://github.com/arturoiafrate/ShortcutBuddy_R"),
         22 => open_settings_link("https://www.linkedin.com/in/arturoiafrate"),
+        23 => {
+            let Some(mode) = AnimationMode::from_index(index) else {
+                return;
+            };
+            let updated = with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                if candidate.animations() == mode {
+                    return false;
+                }
+                candidate.set_animations(mode);
+                save_settings_candidate(runtime, candidate, settings::ANIMATIONS_KEY, mode.as_str())
+            });
+            if updated {
+                ui::refresh_motion_preferences();
+            }
+        }
+        24 => {
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                candidate.set_capture_images(!candidate.capture_images());
+                let value = candidate.capture_images().to_string();
+                save_settings_candidate(runtime, candidate, settings::CAPTURE_IMAGES_KEY, &value);
+            });
+        }
+        25 => start_settings_window_picker(SettingsExclusionKind::Shortcut),
+        26 => start_settings_window_picker(SettingsExclusionKind::Clipboard),
+        27 => {
+            let Ok(target) = usize::try_from(index) else {
+                return;
+            };
+            stop_settings_window_picker(false, Some(WindowId(target as isize)));
+        }
+        28 => {
+            stop_settings_window_picker(true, None);
+        }
         _ => {}
     }
-    finish_settings_action();
+    if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
+        finish_settings_action();
+    }
 }
 
 fn open_settings_link(url: &str) {
@@ -4588,6 +4874,39 @@ fn exit_application() {
     let _ = slint::quit_event_loop();
 }
 
+unsafe extern "system" fn picker_mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        if code != HC_ACTION as i32 {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+        if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+        match wparam.0 as u32 {
+            WM_LBUTTONDOWN => {
+                let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
+                PICKER_CLICK_POINT.set((info.pt.x, info.pt.y));
+                PICKER_LEFT_DOWN.set(true);
+                return LRESULT(1);
+            }
+            WM_LBUTTONUP if PICKER_LEFT_DOWN.replace(false) => {
+                post_picker_message(false, PICKER_CLICK_POINT.get());
+                return LRESULT(1);
+            }
+            WM_RBUTTONDOWN => {
+                PICKER_RIGHT_DOWN.set(true);
+                return LRESULT(1);
+            }
+            WM_RBUTTONUP if PICKER_RIGHT_DOWN.replace(false) => {
+                post_picker_message(true, (0, 0));
+                return LRESULT(1);
+            }
+            _ => {}
+        }
+        CallNextHookEx(None, code, wparam, lparam)
+    }
+}
+
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         if code != HC_ACTION as i32 {
@@ -4641,6 +4960,15 @@ fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> boo
         }
     });
 
+    if with_runtime(|runtime| runtime.settings_picker.is_some()) {
+        if vk == VK_ESCAPE.0 as u32 {
+            if down {
+                on_ui_thread(cancel_settings_picker_from_hook);
+            }
+            return true;
+        }
+        return false;
+    }
     if with_runtime(|runtime| runtime.catalog_editor_visible || runtime.snippet_editor_visible) {
         if !down && vk == VK_TAB.0 as u32 {
             with_runtime(|runtime| runtime.history_tab = HotkeyState::default());

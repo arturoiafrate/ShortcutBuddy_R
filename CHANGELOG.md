@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Rename the first Settings section from **Promemoria** to **Generale** and
+  remove its temporary-suspension note. Add an **Animazioni** choice
+  (**Attive**, **Disattive**, **Segui Windows**); the default follows Windows
+  and every mode applies immediately and persists in the existing preferences.
+- Add a **Cattura immagini** switch under **Appunti** (on by default). Turning
+  it off ignores image-only clipboard copies while keeping text capture,
+  existing image entries, restore and exclusions unchanged.
+- Add **Scegli finestra…** to both exclusion lists: Settings minimizes, a
+  topmost non-activating prompt asks for the app window, and the consumed click
+  adds that window's executable using the existing validation and duplicate
+  errors. Esc/right-click cancels; unreadable executables, UWP hosts and
+  higher-privilege windows keep the manual and file-dialog fallbacks. The debug
+  driver simulates the picker and the smoke script covers both lists.
 - Capture clipboard images in the history manager. When the clipboard has no
   text, ShortcutBuddy stores an encrypted PNG snapshot (preferring the
   registered `PNG` format and converting `CF_DIB`/`CF_DIBV5` bitmaps) in schema

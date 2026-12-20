@@ -41,10 +41,12 @@ Settings. Copying the same text again refreshes its age and moves it to the
 top. Text that differs only in line endings or trailing whitespace counts as
 the same entry and keeps the latest version. When the clipboard has no text,
 ShortcutBuddy captures an image snapshot instead: it prefers the registered
-`PNG` format and converts `CF_DIB`/`CF_DIBV5` bitmaps to PNG. Oversized,
-over-dimension or invalid images stay on the clipboard but are not captured;
-image bytes count toward the total history size. File copies (`CF_HDROP`) are
-not captured.
+`PNG` format and converts `CF_DIB`/`CF_DIBV5` bitmaps to PNG. Image capture is
+on by default and can be turned off independently in Settings; text capture
+still works while it is off, and existing image entries remain usable.
+Oversized, over-dimension or invalid images stay on the clipboard but are not
+captured; image bytes count toward the total history size. File copies
+(`CF_HDROP`) are not captured.
 Clipboard text, image snapshots, snippet titles, contents and tags are
 encrypted at rest with
 AES-256-GCM. The random data key is stored in `history.key` beside the
@@ -149,11 +151,13 @@ the catalog window discards them. The shortcut reminder pauses while the
 editor is open and resumes on close if it was active before.
 
 Choose **Impostazioni…** from the tray menu to open the Settings window. It
-has four sections: **Promemoria** (Ctrl hold delay 200–1000 ms, overlay scale
-75–125%), **Appunti** (capture switch, retention days, maximum entries and
-total size, with the current history summary), **Tasti globali** (the three
-global shortcuts, recorded like catalog shortcuts) and **Informazioni**
-(version, data folder and encryption note). Changes are validated, applied and
+has five sections: **Generale** (Ctrl hold delay 200–1000 ms, overlay scale
+75–125% and animations: **Attive**, **Disattive** or **Segui Windows**, the
+default), **Appunti** (capture switch, image capture switch, retention days,
+maximum entries and total size, with the current history summary), **Esclusioni**
+(two independent lists, described below), **Tasti globali** (the three global
+shortcuts, recorded like catalog shortcuts) and **Informazioni** (version, data
+folder and encryption note). Changes are validated, applied and
 saved immediately; there is no Save button. A failed save keeps the previous
 value and shows an inline error. Lowering retention or a limit asks for
 confirmation and reports how many unpinned entries will be removed; pinned
@@ -169,10 +173,17 @@ Settings window is a single instance. The saved values live in the existing
 
 The **Esclusioni** section in Settings holds two independent lists:
 **Scorciatoie escluse** and **Appunti esclusi**. Each accepts a manual
-`name.exe` entry or an executable chosen with a file dialog; names are
-case-insensitive, stored without paths and duplicate or invalid entries are
-rejected inline. In the shortcut list, holding Ctrl in an excluded application
-does not start the reminder overlay. In the clipboard list, text copied from an
+`name.exe` entry, an executable chosen with a file dialog, or **Scegli
+finestra…**. The window picker minimizes Settings and shows an instruction
+prompt; clicking an app window consumes that click, reads the window's
+executable name and adds it to the chosen list. Esc or right-click cancels,
+clicks on ShortcutBuddy itself, the desktop or the taskbar are ignored, and an
+unreadable executable reports an inline error. UWP windows hosted by
+`ApplicationFrameHost.exe` and higher-privilege windows can resolve to the host
+or fail to expose their executable, so manual entry and the file dialog remain
+available. Names are case-insensitive, stored without paths and duplicate or
+invalid entries are rejected inline. In the shortcut list, holding Ctrl in an
+excluded application does not start the reminder overlay. In the clipboard list, text copied from an
 excluded application is not saved and does not refresh duplicates; existing
 history entries remain, and pasting into an excluded app still works. The
 clipboard source is detected from the clipboard owner window executable, with
@@ -189,8 +200,9 @@ original logo is used for the Windows executable, tray and application
 windows. Both assets are bundled under `resources/assets`.
 
 Interface transitions use short, low-motion fades and slides that never delay
-keyboard actions. They are disabled when Windows “Show animations” is turned
-off, so views change immediately.
+keyboard actions. In **Generale** they can be forced **Attive** or **Disattive**,
+or left on **Segui Windows** (the default), which disables them when Windows
+“Show animations” is turned off so views change immediately.
 
 ## Build on Windows
 
@@ -252,7 +264,7 @@ with `cmd`:
 | `close-window` | optional `id` | destroys the destination, as when the user closes it |
 | `clipboard-set` | `text`, or `image` (`width`, `height`, optional `seed`, `header_only`, `dib_only`) | simulates an external copy through the normal capture rules; `image` stages a synthetic PNG, `header_only` skips encoding for size-cap checks and `dib_only` writes only `CF_DIB` in `--real-io` |
 | `clipboard-get` | — | reads the simulated (or real) clipboard and reports `text`, `kind` (`text`/`image`/`empty`) and image metadata (`width`, `height`, `bytes`) |
-| `action` | `name`, optional `index`/`text`/`text2` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-catalog-editor`, `open-settings`, `settings-set-delay`, `settings-set-scale`, `settings-tab`, `settings-toggle-capture`, `settings-retention-step`, `settings-max-entries-step`, `settings-max-history-step`, `settings-start-record`, `settings-record-key` (with `text` as the key token and `text2` = `down`/`up`), `settings-confirm-limit`, `settings-cancel-limit`, `settings-open-folder`, `settings-close`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `editor-upload-icon`, `editor-extract-icon`, `editor-reset-icon`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute`. The icon actions stage synthetic PNGs in simulated mode and never read personal files. |
+| `action` | `name`, optional `index`/`text`/`text2` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-catalog-editor`, `open-settings`, `settings-set-delay`, `settings-set-scale`, `settings-set-animations` (`index` 0 on, 1 off, 2 Windows), `settings-tab`, `settings-toggle-capture`, `settings-toggle-images`, `settings-pick-shortcut-window`, `settings-pick-clipboard-window`, `settings-finish-window-pick` (with `index` as a simulated window id), `settings-cancel-window-pick`, `settings-retention-step`, `settings-max-entries-step`, `settings-max-history-step`, `settings-start-record`, `settings-record-key` (with `text` as the key token and `text2` = `down`/`up`), `settings-confirm-limit`, `settings-cancel-limit`, `settings-open-folder`, `settings-close`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `editor-upload-icon`, `editor-extract-icon`, `editor-reset-icon`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute`. The icon actions stage synthetic PNGs in simulated mode and never read personal files. |
 | `wait` | `ms` | lets real timers (configured preview delay, 10 ms delivery) run |
 | `target-reset` | — | clears the `--real-io` target log |
 | `quit` | — | exits the app cleanly |

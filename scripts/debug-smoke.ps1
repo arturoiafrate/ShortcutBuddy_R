@@ -1068,6 +1068,30 @@ function Test-ImageClipboardMode {
         Wait-Ms 80
         $s = Get-State $app
         Assert-True ($s.debug.clipboard_kind -eq 'image' -and $s.debug.clipboard_image.width -eq 64 -and $s.debug.clipboard_image.height -eq 48) 'persisted image restores to the clipboard after restart'
+
+        Invoke-Action $app 'open-settings' | Out-Null
+        Invoke-Action $app 'settings-tab' @{ index = 1 } | Out-Null
+        Invoke-Action $app 'settings-toggle-images' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.capture_images -eq $false -and $s.settings.capture_images -eq $false) 'settings switch turns image capture off'
+        Invoke-Action $app 'settings-close' | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ text = 'text with images off' } | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ image = @{ width = 48; height = 32; seed = 5 } } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        $labels = @($s.history.entries | ForEach-Object { $_.label })
+        Assert-True ($s.history.entries.Count -eq 4 -and $labels -contains 'text with images off') 'text capture still works while image capture is off'
+        Assert-True ($labels -notcontains 'Immagine 48×32') 'image copies are ignored while image capture is off'
+        Tap-Key $app 'Esc' | Out-Null
+        Invoke-Action $app 'open-settings' | Out-Null
+        Invoke-Action $app 'settings-toggle-images' | Out-Null
+        Invoke-Action $app 'settings-close' | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ image = @{ width = 48; height = 32; seed = 5 } } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.entries.Count -eq 5 -and $s.history.entries[0].label -eq 'Immagine 48×32') 're-enabling image capture stores later image copies'
+        Tap-Key $app 'Esc' | Out-Null
+
         $quit = Invoke-Command $app 'quit'
         Assert-True ($quit.ok -eq $true) 'image test app quits'
         Assert-True ($app.Process.WaitForExit(5000)) 'image test app exits'
@@ -1093,12 +1117,14 @@ function Test-SettingsMode {
         Assert-True ($s.runtime.monitor -eq 'running') 'settings test starts with monitor running'
         Assert-True ($s.runtime.hold_delay_ms -eq 300 -and $s.runtime.overlay_scale_percent -eq 100) 'default reminder settings active'
         Assert-True ($s.runtime.retention_days -eq 30 -and $s.runtime.max_entries -eq 500 -and $s.runtime.max_history_mib -eq 10) 'default clipboard settings active'
+        Assert-True ($s.runtime.animations -eq 'system' -and $s.runtime.capture_images -eq $true) 'animations follow Windows and image capture defaults on'
         Assert-True (($s.runtime.hotkeys.pause -join '+') -eq 'Ctrl+Shift+F12') 'default pause hotkey active'
 
         Invoke-Action $app 'open-settings' | Out-Null
         $s = Get-State $app
         Assert-True ($s.runtime.settings_visible -eq $true -and $s.runtime.monitor -eq 'paused') 'settings opens from the tray action and pauses the reminder'
         Assert-True ($s.settings.hold_delay_text -eq '300 ms' -and $s.settings.overlay_scale_text -eq '100%') 'settings view exposes initial values'
+        Assert-True ($s.settings.animations_mode -eq 2 -and $s.settings.capture_images -eq $true) 'settings view exposes animation and image capture defaults'
         Assert-True ($s.settings.history_summary -like 'Cronologia: 0 voci*') 'settings view summarizes empty history'
 
         Invoke-Action $app 'settings-set-delay' @{ index = 650 } | Out-Null
@@ -1111,6 +1137,16 @@ function Test-SettingsMode {
         Invoke-Action $app 'settings-set-scale' @{ index = 123 } | Out-Null
         Assert-True ((Get-State $app).runtime.overlay_scale_percent -eq 120) 'off-step overlay scale is ignored'
 
+        Invoke-Action $app 'settings-set-animations' @{ index = 1 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.animations -eq 'off' -and $s.settings.animations_mode -eq 1 -and $s.runtime.animations_enabled -eq $false) 'animations-off disables motion immediately'
+        Invoke-Action $app 'settings-set-animations' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.animations -eq 'on' -and $s.settings.animations_mode -eq 0 -and $s.runtime.animations_enabled -eq $true) 'animations-on enables motion immediately'
+        Invoke-Action $app 'settings-set-animations' @{ index = 2 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.animations -eq 'system' -and $s.settings.animations_mode -eq 2) 'animations-system follows Windows again'
+
         Invoke-Action $app 'settings-tab' @{ index = 1 } | Out-Null
         Invoke-Action $app 'settings-toggle-capture' | Out-Null
         $s = Get-State $app
@@ -1118,6 +1154,11 @@ function Test-SettingsMode {
         Invoke-Action $app 'toggle-capture' | Out-Null
         $s = Get-State $app
         Assert-True ($s.runtime.capture_enabled -eq $false -and $s.settings.capture_enabled -eq $false -and $s.settings.capture_state -eq 'Disattivata') 'tray capture action syncs the settings view'
+        Invoke-Action $app 'settings-toggle-images' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.capture_images -eq $false -and $s.settings.capture_images -eq $false) 'settings image switch can turn image capture off'
+        Invoke-Action $app 'settings-toggle-images' | Out-Null
+        Assert-True ((Get-State $app).runtime.capture_images -eq $true) 'settings image switch turns image capture back on'
 
         Invoke-Action $app 'settings-tab' @{ index = 2 } | Out-Null
         Invoke-Action $app 'settings-start-record' @{ index = 0 } | Out-Null
@@ -1220,6 +1261,8 @@ function Test-SettingsMode {
         Invoke-Action $app 'settings-confirm-limit' | Out-Null
         $s = Get-State $app
         Assert-True ($s.runtime.max_entries -eq 50 -and $s.settings.max_entries_text -eq '50 voci' -and $s.settings.history_summary -like 'Cronologia: 50 voci*') 'confirm prunes entries and saves the limit'
+        Invoke-Action $app 'settings-set-animations' @{ index = 1 } | Out-Null
+        Invoke-Action $app 'settings-toggle-images' | Out-Null
 
         Stop-DebugApp $app
         $app = $null
@@ -1228,9 +1271,11 @@ function Test-SettingsMode {
         Assert-True ($s.runtime.hold_delay_ms -eq 650 -and $s.runtime.overlay_scale_percent -eq 120) 'reminder settings persist across restart'
         Assert-True (($s.runtime.hotkeys.pause -join '+') -eq 'Ctrl+Alt+P') 'custom hotkey persists across restart'
         Assert-True ($s.runtime.max_entries -eq 50 -and $s.runtime.retention_days -eq 30 -and $s.runtime.max_history_mib -eq 10) 'clipboard limit persists across restart'
+        Assert-True ($s.runtime.animations -eq 'off' -and $s.runtime.animations_enabled -eq $false -and $s.runtime.capture_images -eq $false) 'animation and image preferences persist across restart'
         Invoke-Action $app 'open-settings' | Out-Null
         $s = Get-State $app
         Assert-True ($s.settings.max_entries_text -eq '50 voci' -and $s.settings.history_summary -like 'Cronologia: 50 voci*') 'reopened settings shows persisted values'
+        Assert-True ($s.settings.animations_mode -eq 1 -and $s.settings.capture_images -eq $false) 'reopened settings shows persisted animation and image choices'
     } finally {
         Stop-DebugApp $app
         if (-not $KeepData) {
@@ -1254,6 +1299,33 @@ function Test-ExclusionsMode {
         Assert-True ($s.runtime.settings_tab -eq 4 -and $s.settings.tab -eq 4) 'settings exposes the unified exclusions tab'
         Assert-True (@($s.settings.shortcut_exclusions).Count -eq 0 -and @($s.settings.clipboard_exclusions).Count -eq 0) 'exclusion lists start empty'
 
+        $pickerWindow = Invoke-Command $app 'foreground' @{ exe = 'C:\Apps\Picker-Demo.EXE' }
+        Invoke-Action $app 'settings-pick-shortcut-window' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.settings_picker -eq 'shortcut') 'shortcut window picker starts'
+        Invoke-Action $app 'settings-finish-window-pick' @{ index = $pickerWindow.result.id } | Out-Null
+        $s = Get-State $app
+        Assert-True ($null -eq $s.runtime.settings_picker -and (($s.runtime.shortcut_exclusions -join ',') -eq 'picker-demo.exe') -and @($s.runtime.clipboard_exclusions).Count -eq 0) 'window picker adds the detected executable only to the shortcut list'
+        Assert-True ($s.settings.shortcut_exclusion_error -eq '') 'successful window pick clears the shortcut error'
+        Invoke-Action $app 'settings-remove-shortcut-exclusion' @{ index = 0 } | Out-Null
+        Assert-True (@((Get-State $app).runtime.shortcut_exclusions).Count -eq 0) 'window-picked exclusion can be removed'
+
+        Invoke-Action $app 'settings-pick-clipboard-window' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.settings_picker -eq 'clipboard') 'clipboard window picker starts'
+        Tap-Key $app 'Escape' | Out-Null
+        $s = Get-State $app
+        Assert-True ($null -eq $s.runtime.settings_picker -and @($s.runtime.shortcut_exclusions).Count -eq 0 -and @($s.runtime.clipboard_exclusions).Count -eq 0 -and $s.settings.clipboard_exclusion_error -eq '') 'Escape cancels the window picker without changes'
+        Invoke-Action $app 'settings-pick-clipboard-window' | Out-Null
+        Invoke-Action $app 'settings-cancel-window-pick' | Out-Null
+        $s = Get-State $app
+        Assert-True ($null -eq $s.runtime.settings_picker -and @($s.runtime.clipboard_exclusions).Count -eq 0) 'picker cancellation leaves both lists unchanged'
+        Invoke-Action $app 'settings-pick-shortcut-window' | Out-Null
+        Invoke-Action $app 'settings-finish-window-pick' @{ index = 987654321 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($null -eq $s.runtime.settings_picker -and $s.settings.shortcut_exclusion_error -eq "Impossibile rilevare l’eseguibile della finestra selezionata.") 'unreadable picker target reports an inline error'
+        Assert-True (@($s.runtime.shortcut_exclusions).Count -eq 0) 'unreadable picker target adds no exclusion'
+
         Invoke-Action $app 'settings-add-shortcut-exclusion' @{ text = 'Registrazione-Demo.EXE' } | Out-Null
         $s = Get-State $app
         Assert-True (($s.runtime.shortcut_exclusions -join ',') -eq 'registrazione-demo.exe') 'shortcut exclusion is normalized and stored'
@@ -1272,6 +1344,11 @@ function Test-ExclusionsMode {
         $s = Get-State $app
         Assert-True (($s.runtime.shortcut_exclusions -join ',') -eq 'registrazione-demo.exe,esclusa.exe') 'multiple shortcut exclusions preserve order'
         Assert-True (($s.runtime.clipboard_exclusions -join ',') -eq 'segreta.exe') 'clipboard exclusions stay independent'
+        $duplicateWindow = Invoke-Command $app 'foreground' @{ exe = 'C:\Windows\SEGRETA.EXE' }
+        Invoke-Action $app 'settings-pick-clipboard-window' | Out-Null
+        Invoke-Action $app 'settings-finish-window-pick' @{ index = $duplicateWindow.result.id } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.settings.clipboard_exclusion_error -eq "Applicazione già presente nell’elenco." -and @($s.runtime.clipboard_exclusions).Count -eq 1) 'window picker rejects duplicates with the existing inline error'
         Invoke-Action $app 'settings-remove-shortcut-exclusion' @{ index = 0 } | Out-Null
         $s = Get-State $app
         Assert-True (($s.runtime.shortcut_exclusions -join ',') -eq 'esclusa.exe' -and ($s.runtime.clipboard_exclusions -join ',') -eq 'segreta.exe') 'removing one shortcut exclusion keeps the other list'

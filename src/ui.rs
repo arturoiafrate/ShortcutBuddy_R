@@ -32,6 +32,8 @@ thread_local! {
         const { RefCell::new(None) };
     static SETTINGS: RefCell<Option<SettingsWindow>> =
         const { RefCell::new(None) };
+    static PICKER_PROMPT: RefCell<Option<WindowPickerPrompt>> =
+        const { RefCell::new(None) };
     static ICON_CACHE: RefCell<HashMap<(i64, i64), slint::Image>> =
         RefCell::new(HashMap::new());
     static DRAFT_ICON_CACHE: RefCell<Option<(u64, slint::Image)>> =
@@ -3664,8 +3666,10 @@ slint::slint! {
         in property<string> hold-delay-text;
         in property<int> overlay-scale;
         in property<string> overlay-scale-text;
+        in property<int> animations-mode;
         in property<bool> capture-enabled;
         in property<string> capture-state;
+        in property<bool> capture-images;
         in property<int> retention-days;
         in property<string> retention-text;
         in property<int> max-entries;
@@ -3715,8 +3719,8 @@ slint::slint! {
             + max(0px, root.clipboard-exclusions.length * 43px - 59px)
             + (root.shortcut-exclusion-error != "" ? 24px : 0px)
             + (root.clipboard-exclusion-error != "" ? 24px : 0px);
-        property<length> pane-height: root.tab == 0 ? 390px
-            : root.tab == 1 ? 430px
+        property<length> pane-height: root.tab == 0 ? 395px
+            : root.tab == 1 ? 503px
             : root.tab == 2 ? 425px
             : root.tab == 4 ? root.exclusions-height
             : 315px;
@@ -3913,8 +3917,8 @@ slint::slint! {
                     SettingsTabButton {
                         width: 100%;
                         icon-glyph: "◷";
-                        title: "Promemoria";
-                        subtitle: "Ritardo e overlay";
+                        title: "Generale";
+                        subtitle: "Ritardo, overlay e animazioni";
                         active: root.tab == 0;
                         clicked => { root.action(0, 0, "", ""); }
                     }
@@ -3995,19 +3999,19 @@ slint::slint! {
                         spacing: 10px;
                         alignment: start;
                         Text {
-                            text: "Promemoria";
+                            text: "Generale";
                             color: #f0f2f8;
                             font-size: 17px;
                             font-weight: 650;
                         }
                         Text {
-                            text: "Come e quando appare l’overlay delle scorciatoie.";
+                            text: "Ritardo, dimensione dell’overlay e animazioni dell’interfaccia.";
                             color: #8c93a8;
                             font-size: 11px;
                         }
                         Rectangle {
                             width: 100%;
-                            height: 253px;
+                            height: 330px;
                             background: #ffffff03;
                             border-width: 1px;
                             border-color: #292e3d;
@@ -4161,31 +4165,61 @@ slint::slint! {
                                         }
                                     }
                                 }
-                            }
-                        }
-                        Rectangle {
-                            width: 100%;
-                            height: 54px;
-                            background: #ffffff03;
-                            border-width: 1px;
-                            border-color: #ffffff0b;
-                            border-radius: 10px;
-                            VerticalLayout {
-                                padding-left: 12px;
-                                padding-right: 12px;
-                                alignment: center;
-                                spacing: 2px;
-                                Text {
-                                    text: "Sospensione temporanea";
-                                    color: #c6cce0;
-                                    font-size: 10.5px;
-                                    font-weight: 600;
-                                }
-                                Text {
-                                    text: "Pausa e ripresa del promemoria restano nel menu dell’icona e non vengono salvate. Le animazioni seguono l’impostazione di Windows.";
-                                    color: #8c93a8;
-                                    font-size: 10px;
-                                    wrap: word-wrap;
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                                Rectangle {
+                                    height: 76px;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 22px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: "Animazioni";
+                                                color: #dce2ff;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: "Forza le transizioni dell’interfaccia oppure segui l’impostazione «Mostra animazioni» di Windows.";
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            width: 300px;
+                                            alignment: center;
+                                            HorizontalLayout {
+                                                width: 100%;
+                                                spacing: 6px;
+                                                alignment: end;
+                                                ManagerButton {
+                                                    width: 78px;
+                                                    height: 34px;
+                                                    label: "Attive";
+                                                    selected: root.animations-mode == 0;
+                                                    clicked => { root.action(23, 0, "", ""); }
+                                                }
+                                                ManagerButton {
+                                                    width: 84px;
+                                                    height: 34px;
+                                                    label: "Disattive";
+                                                    selected: root.animations-mode == 1;
+                                                    clicked => { root.action(23, 1, "", ""); }
+                                                }
+                                                ManagerButton {
+                                                    width: 126px;
+                                                    height: 34px;
+                                                    label: "Segui Windows";
+                                                    selected: root.animations-mode == 2;
+                                                    clicked => { root.action(23, 2, "", ""); }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -4208,7 +4242,7 @@ slint::slint! {
                         }
                         Rectangle {
                             width: 100%;
-                            height: 305px;
+                            height: 378px;
                             background: #ffffff03;
                             border-width: 1px;
                             border-color: #292e3d;
@@ -4255,6 +4289,51 @@ slint::slint! {
                                                 SettingsSwitch {
                                                     checked: root.capture-enabled;
                                                     toggled => { root.action(3, 0, "", ""); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                                Rectangle {
+                                    height: 72px;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 16px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: "Cattura immagini";
+                                                color: #dce2ff;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: "Salva nella cronologia le immagini copiate quando gli appunti non contengono testo. Le immagini già salvate restano.";
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            width: 150px;
+                                            alignment: center;
+                                            HorizontalLayout {
+                                                width: 100%;
+                                                spacing: 9px;
+                                                alignment: end;
+                                                Text {
+                                                    text: root.capture-images ? "Attiva" : "Disattivata";
+                                                    color: root.capture-images ? #84d9b2 : #dce2ff;
+                                                    font-size: 11px;
+                                                    font-weight: 600;
+                                                }
+                                                SettingsSwitch {
+                                                    checked: root.capture-images;
+                                                    toggled => { root.action(24, 0, "", ""); }
                                                 }
                                             }
                                         }
@@ -4490,6 +4569,12 @@ slint::slint! {
                                             clicked => { root.action(14, 0, root.shortcut-exclusion-draft, ""); }
                                         }
                                         ManagerButton {
+                                            width: 138px;
+                                            height: 34px;
+                                            label: "Scegli finestra…";
+                                            clicked => { root.action(25, 0, "", ""); }
+                                        }
+                                        ManagerButton {
                                             width: 142px;
                                             height: 34px;
                                             label: "Scegli eseguibile…";
@@ -4651,6 +4736,12 @@ slint::slint! {
                                             label: "Aggiungi";
                                             primary: true;
                                             clicked => { root.action(18, 0, root.clipboard-exclusion-draft, ""); }
+                                        }
+                                        ManagerButton {
+                                            width: 138px;
+                                            height: 34px;
+                                            label: "Scegli finestra…";
+                                            clicked => { root.action(26, 0, "", ""); }
                                         }
                                         ManagerButton {
                                             width: 142px;
@@ -5085,6 +5176,71 @@ slint::slint! {
             }
         }
     }
+
+    export component WindowPickerPrompt inherits Window {
+        title: "ShortcutBuddy — Scegli finestra";
+        default-font-family: "Segoe UI";
+        no-frame: true;
+        always-on-top: true;
+        preferred-width: 580px;
+        preferred-height: 92px;
+        min-width: 580px;
+        min-height: 92px;
+        background: #11141d;
+
+        in property<string> destination;
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: #141824;
+            border-width: 1px;
+            border-color: #8296ff66;
+            HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 12px;
+                alignment: start;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    background: #778afa18;
+                    border-width: 1px;
+                    border-color: rgba(158, 175, 255, 0.208);
+                    border-radius: 9px;
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: "⌖";
+                        color: rgb(158, 175, 255);
+                        font-family: "Segoe UI Symbol";
+                        font-size: 18px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 3px;
+                    Text {
+                        text: "Scegli una finestra";
+                        color: #f0f2f8;
+                        font-size: 13px;
+                        font-weight: 650;
+                    }
+                    Text {
+                        text: "Fai clic sulla finestra dell’app da escludere per «" + root.destination + "». Esc o clic destro annullano.";
+                        color: #9da8c8;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub(crate) struct SettingsView {
@@ -5094,8 +5250,10 @@ pub(crate) struct SettingsView {
     pub(crate) hold_delay_text: String,
     pub(crate) overlay_scale: u32,
     pub(crate) overlay_scale_text: String,
+    pub(crate) animations_mode: i32,
     pub(crate) capture_enabled: bool,
     pub(crate) capture_state: String,
+    pub(crate) capture_images: bool,
     pub(crate) retention_days: u32,
     pub(crate) retention_text: String,
     pub(crate) max_entries: u32,
@@ -5273,6 +5431,35 @@ macro_rules! apply_motion_preferences {
             .global::<Motion>()
             .set_enabled(crate::platform::windows::animations_enabled())
     };
+}
+
+pub(crate) fn refresh_motion_preferences() {
+    let enabled = crate::platform::windows::animations_enabled();
+    OVERLAY.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref().and_then(slint::Weak::upgrade) {
+            component.global::<Motion>().set_enabled(enabled);
+        }
+    });
+    HISTORY.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            component.global::<Motion>().set_enabled(enabled);
+        }
+    });
+    CATALOG_EDITOR.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            component.global::<Motion>().set_enabled(enabled);
+        }
+    });
+    SETTINGS.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            component.global::<Motion>().set_enabled(enabled);
+        }
+    });
+    PICKER_PROMPT.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            component.global::<Motion>().set_enabled(enabled);
+        }
+    });
 }
 
 pub(crate) fn show_splash() -> Result<(), slint::PlatformError> {
@@ -5490,8 +5677,10 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_hold_delay_text(view.hold_delay_text.into());
             component.set_overlay_scale(view.overlay_scale as i32);
             component.set_overlay_scale_text(view.overlay_scale_text.into());
+            component.set_animations_mode(view.animations_mode);
             component.set_capture_enabled(view.capture_enabled);
             component.set_capture_state(view.capture_state.into());
+            component.set_capture_images(view.capture_images);
             component.set_retention_days(view.retention_days as i32);
             component.set_retention_text(view.retention_text.into());
             component.set_max_entries(view.max_entries as i32);
@@ -5559,6 +5748,50 @@ pub(crate) fn settings_hwnd() -> Option<isize> {
     SETTINGS.with(|settings| {
         let settings = settings.borrow();
         let component = settings.as_ref()?;
+        let handle = component.window().window_handle();
+        match handle.window_handle().ok()?.as_raw() {
+            raw_window_handle::RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+            _ => None,
+        }
+    })
+}
+
+pub(crate) fn show_picker_prompt(destination: &str) -> bool {
+    if is_headless() {
+        return true;
+    }
+    PICKER_PROMPT.with(|slot| {
+        if slot.borrow().is_none() {
+            let Ok(component) = WindowPickerPrompt::new() else {
+                return false;
+            };
+            *slot.borrow_mut() = Some(component);
+        }
+        let borrowed = slot.borrow();
+        let Some(component) = borrowed.as_ref() else {
+            return false;
+        };
+        component.set_destination(destination.into());
+        apply_motion_preferences!(component);
+        component.window().show().is_ok()
+    })
+}
+
+pub(crate) fn hide_picker_prompt() {
+    if is_headless() {
+        return;
+    }
+    PICKER_PROMPT.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            let _ = component.window().hide();
+        }
+    });
+}
+
+pub(crate) fn picker_prompt_hwnd() -> Option<isize> {
+    PICKER_PROMPT.with(|slot| {
+        let borrowed = slot.borrow();
+        let component = borrowed.as_ref()?;
         let handle = component.window().window_handle();
         match handle.window_handle().ok()?.as_raw() {
             raw_window_handle::RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
@@ -6301,8 +6534,10 @@ pub(crate) fn debug_snapshot_settings() -> serde_json::Value {
             "hold_delay_text": component.get_hold_delay_text().to_string(),
             "overlay_scale": component.get_overlay_scale(),
             "overlay_scale_text": component.get_overlay_scale_text().to_string(),
+            "animations_mode": component.get_animations_mode(),
             "capture_enabled": component.get_capture_enabled(),
             "capture_state": component.get_capture_state().to_string(),
+            "capture_images": component.get_capture_images(),
             "retention_days": component.get_retention_days(),
             "retention_text": component.get_retention_text().to_string(),
             "max_entries": component.get_max_entries(),

@@ -950,6 +950,12 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "settings-remove-clipboard-exclusion" => handle_settings_action(20, index, "", ""),
         "settings-open-github" => handle_settings_action(21, 0, "", ""),
         "settings-open-linkedin" => handle_settings_action(22, 0, "", ""),
+        "settings-set-animations" => handle_settings_action(23, index, "", ""),
+        "settings-toggle-images" => handle_settings_action(24, 0, "", ""),
+        "settings-pick-shortcut-window" => handle_settings_action(25, 0, "", ""),
+        "settings-pick-clipboard-window" => handle_settings_action(26, 0, "", ""),
+        "settings-finish-window-pick" => handle_settings_action(27, index, "", ""),
+        "settings-cancel-window-pick" => handle_settings_action(28, 0, "", ""),
         "toggle-capture" => {
             toggle_capture();
         }
@@ -1050,7 +1056,7 @@ fn run_action(request: &Value) -> Result<Value, String> {
 }
 
 fn snapshot() -> Value {
-    let runtime_state = with_runtime(|runtime| {
+    let mut runtime_state = with_runtime(|runtime| {
         let monitor = match runtime.monitor {
             MonitorState::Running => "running",
             MonitorState::Paused => "paused",
@@ -1131,6 +1137,22 @@ fn snapshot() -> Value {
             },
         })
     });
+    let (animations, capture_images, settings_picker) = with_runtime(|runtime| {
+        (
+            runtime.settings.animations().as_str(),
+            runtime.settings.capture_images(),
+            runtime.settings_picker.map(|kind| match kind {
+                SettingsExclusionKind::Shortcut => "shortcut",
+                SettingsExclusionKind::Clipboard => "clipboard",
+            }),
+        )
+    });
+    if let Some(object) = runtime_state.as_object_mut() {
+        object.insert("animations".into(), json!(animations));
+        object.insert("animations_enabled".into(), json!(animations_enabled()));
+        object.insert("capture_images".into(), json!(capture_images));
+        object.insert("settings_picker".into(), json!(settings_picker));
+    }
     let debug_state = with_runtime(|runtime| {
         runtime.debug.as_ref().map(|debug| {
             let mut windows: Vec<Value> = debug

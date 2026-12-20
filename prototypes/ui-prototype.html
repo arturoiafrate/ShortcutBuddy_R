@@ -1167,6 +1167,24 @@
     .settings-switch:focus-visible { outline: 2px solid #8296ff88; outline-offset: 2px; }
     .settings-switch.on { border-color: #9eafff66; background: #7188fa33; }
     .settings-switch.on span { transform: translateX(18px); background: #dce2ff; }
+    .settings-segments { display: inline-flex; gap: 6px; }
+    .settings-segment {
+      min-height: 34px;
+      padding: 0 11px;
+      border: 1px solid #292e3d;
+      border-radius: 8px;
+      color: #8c93a8;
+      background: #ffffff05;
+      cursor: pointer;
+      font: inherit;
+      font-size: 10.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: border-color .15s ease, background .15s ease, color .15s ease;
+    }
+    .settings-segment:hover { border-color: #4c556c; color: #c6cce0; }
+    .settings-segment.active { border-color: #9eafff55; color: #dce2ff; background: #778afa22; }
+    .settings-segment:focus-visible { outline: 2px solid #8296ff88; outline-offset: 2px; }
     .settings-stepper {
       display: inline-flex;
       align-items: center;
@@ -1848,7 +1866,7 @@ ORDER BY created_at DESC;'>
           <div class="intro">
             <div class="eyebrow">04 — Impostazioni</div>
             <h1>Preferenze, applicate subito.</h1>
-            <p>Una finestra unica dal menu dell’icona di sistema: promemoria, appunti, esclusioni, tasti globali e informazioni. Nessun pulsante Salva.</p>
+            <p>Una finestra unica dal menu dell’icona di sistema: generale, appunti, esclusioni, tasti globali e informazioni. Nessun pulsante Salva.</p>
           </div>
           <div class="preview-stage settings-stage">
             <div class="stage-caption"><span class="live-dot"></span> Anteprima finestra Impostazioni · dati dimostrativi</div>
@@ -1863,7 +1881,7 @@ ORDER BY created_at DESC;'>
                 <nav class="settings-nav" aria-label="Sezioni impostazioni">
                   <button class="settings-nav-item active" type="button" data-settings-tab="reminder">
                     <span class="settings-nav-icon" aria-hidden="true">◷</span>
-                    <span><strong>Promemoria</strong><small>Ritardo e overlay</small></span>
+                    <span><strong>Generale</strong><small>Ritardo, overlay e animazioni</small></span>
                   </button>
                   <button class="settings-nav-item" type="button" data-settings-tab="clipboard">
                     <span class="settings-nav-icon" aria-hidden="true">▣</span>
@@ -1888,8 +1906,8 @@ ORDER BY created_at DESC;'>
 
                   <section class="settings-pane active" id="settings-reminder" aria-labelledby="settings-reminder-title">
                     <header class="settings-pane-head">
-                      <h3 id="settings-reminder-title">Promemoria</h3>
-                      <p>Come e quando appare l’overlay delle scorciatoie.</p>
+                      <h3 id="settings-reminder-title">Generale</h3>
+                      <p>Ritardo, dimensione dell’overlay e animazioni dell’interfaccia.</p>
                     </header>
                     <div class="settings-group">
                       <div class="setting-row">
@@ -1917,10 +1935,19 @@ ORDER BY created_at DESC;'>
                           </div>
                         </div>
                       </div>
-                    </div>
-                    <div class="settings-note">
-                      <strong>Sospensione temporanea</strong><br>
-                      Pausa e ripresa del promemoria restano nel menu dell’icona e non vengono salvate. Le animazioni seguono l’impostazione di Windows.
+                      <div class="setting-row">
+                        <div class="setting-copy">
+                          <strong>Animazioni</strong>
+                          <p>Forza le transizioni dell’interfaccia oppure segui l’impostazione «Mostra animazioni» di Windows.</p>
+                        </div>
+                        <div class="setting-control">
+                          <div class="settings-segments" role="group" aria-label="Animazioni">
+                            <button class="settings-segment" type="button" data-animations-mode="on" aria-pressed="false">Attive</button>
+                            <button class="settings-segment" type="button" data-animations-mode="off" aria-pressed="false">Disattive</button>
+                            <button class="settings-segment active" type="button" data-animations-mode="system" aria-pressed="true">Segui Windows</button>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </section>
 
@@ -1938,6 +1965,16 @@ ORDER BY created_at DESC;'>
                         <div class="setting-control" style="flex-direction:row;align-items:center;gap:9px">
                           <span class="setting-value" id="setting-capture-state">Disattivata</span>
                           <button class="settings-switch" id="setting-capture" type="button" role="switch" aria-checked="false" aria-labelledby="setting-capture-label"><span></span></button>
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <div class="setting-copy">
+                          <span id="setting-capture-images-label" style="display:block;color:#dce2ff;font-size:12px;font-weight:600">Cattura immagini</span>
+                          <p>Salva nella cronologia le immagini copiate quando gli appunti non contengono testo. Le immagini già salvate restano.</p>
+                        </div>
+                        <div class="setting-control" style="flex-direction:row;align-items:center;gap:9px">
+                          <span class="setting-value active" id="setting-capture-images-state">Attiva</span>
+                          <button class="settings-switch on" id="setting-capture-images" type="button" role="switch" aria-checked="true" aria-labelledby="setting-capture-images-label"><span></span></button>
                         </div>
                       </div>
                       <div class="setting-row">
@@ -2007,6 +2044,7 @@ ORDER BY created_at DESC;'>
                             <input id="shortcut-exclusion-input" type="text" placeholder="Nome eseguibile (es. app.exe)" autocomplete="off" spellcheck="false" aria-describedby="shortcut-exclusion-error">
                           </label>
                           <button class="editor-button primary" type="button" id="shortcut-exclusion-add">Aggiungi</button>
+                          <button class="editor-button" type="button" data-exclusion-pick="shortcut">Scegli finestra…</button>
                           <button class="editor-button" type="button" data-exclusion-browse="shortcut">Scegli eseguibile…</button>
                         </div>
                         <p class="exclusion-error" id="shortcut-exclusion-error" role="alert"></p>
@@ -2036,6 +2074,7 @@ ORDER BY created_at DESC;'>
                             <input id="clipboard-exclusion-input" type="text" placeholder="Nome eseguibile (es. app.exe)" autocomplete="off" spellcheck="false" aria-describedby="clipboard-exclusion-error">
                           </label>
                           <button class="editor-button primary" type="button" id="clipboard-exclusion-add">Aggiungi</button>
+                          <button class="editor-button" type="button" data-exclusion-pick="clipboard">Scegli finestra…</button>
                           <button class="editor-button" type="button" data-exclusion-browse="clipboard">Scegli eseguibile…</button>
                         </div>
                         <p class="exclusion-error" id="clipboard-exclusion-error" role="alert"></p>
@@ -4133,7 +4172,9 @@ ORDER BY created_at DESC;'>
     const settingsState = {
       delay: 300,
       scale: 100,
+      animations: "system",
       capture: false,
+      captureImages: true,
       retention: 30,
       maxEntries: 500,
       maxMiB: 10,
@@ -4178,7 +4219,9 @@ ORDER BY created_at DESC;'>
     const settingsLimitDialog = document.querySelector("#settings-limit-dialog");
     const settingsDelayInput = document.querySelector("#setting-delay");
     const settingsScaleInput = document.querySelector("#setting-scale");
+    const settingsAnimationButtons = [...document.querySelectorAll("[data-animations-mode]")];
     const settingsCaptureToggle = document.querySelector("#setting-capture");
+    const settingsCaptureImagesToggle = document.querySelector("#setting-capture-images");
     const settingsFailToggle = document.querySelector("#settings-fail-toggle");
 
     function formatSettingsMiB(bytes) {
@@ -4325,6 +4368,16 @@ ORDER BY created_at DESC;'>
       const captureState = document.querySelector("#setting-capture-state");
       captureState.textContent = settingsState.capture ? "Attiva" : "Disattivata";
       captureState.classList.toggle("active", settingsState.capture);
+      settingsAnimationButtons.forEach(button => {
+        const active = button.dataset.animationsMode === settingsState.animations;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+      settingsCaptureImagesToggle.classList.toggle("on", settingsState.captureImages);
+      settingsCaptureImagesToggle.setAttribute("aria-checked", String(settingsState.captureImages));
+      const captureImagesState = document.querySelector("#setting-capture-images-state");
+      captureImagesState.textContent = settingsState.captureImages ? "Attiva" : "Disattivata";
+      captureImagesState.classList.toggle("active", settingsState.captureImages);
       document.querySelector("#setting-retention-value").textContent =
         formatSettingsLimitValue("retention", settingsState.retention);
       document.querySelector("#setting-max-entries-value").textContent =
@@ -4435,8 +4488,16 @@ ORDER BY created_at DESC;'>
       settingsTrySave(() => { settingsState.scale = scale; });
     });
 
+    settingsAnimationButtons.forEach(button => button.addEventListener("click", () => {
+      settingsTrySave(() => { settingsState.animations = button.dataset.animationsMode; });
+    }));
+
     settingsCaptureToggle.addEventListener("click", () => {
       settingsTrySave(() => { settingsState.capture = !settingsState.capture; });
+    });
+
+    settingsCaptureImagesToggle.addEventListener("click", () => {
+      settingsTrySave(() => { settingsState.captureImages = !settingsState.captureImages; });
     });
 
     for (const kind of ["shortcut", "clipboard"]) {
@@ -4450,6 +4511,10 @@ ORDER BY created_at DESC;'>
       });
       document.querySelector(`#${kind}-exclusion-add`).addEventListener("click", () => {
         addSettingsExclusion(kind, input.value);
+      });
+      document.querySelector(`[data-exclusion-pick="${kind}"]`).addEventListener("click", () => {
+        showSettingsToast("Fai clic sulla finestra dell’app da escludere (demo)");
+        setTimeout(() => addSettingsExclusion(kind, "app-finestra-demo.exe"), 350);
       });
       document.querySelector(`[data-exclusion-browse="${kind}"]`).addEventListener("click", () => {
         file.click();
