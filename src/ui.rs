@@ -3836,34 +3836,48 @@ slint::slint! {
                     width: parent.width - 48px;
                     height: 100%;
                 }
-                WindowHeader {
+                HorizontalLayout {
                     x: 20px;
                     y: 19px;
                     width: parent.width - 76px;
                     height: 38px;
-                    icon: "⚙";
-                    title: "Impostazioni";
-                    subtitle: "";
-                    pill: "";
-                }
-                Rectangle {
-                    x: parent.width - 44px;
-                    y: 20px;
-                    width: 32px;
-                    height: 32px;
-                    background: #ffffff05;
-                    border-width: 1px;
-                    border-color: #34394a;
-                    border-radius: 8px;
-                    ManagerIconButton {
-                        x: 1px;
-                        y: 1px;
-                        width: 30px;
-                        height: 30px;
-                        icon: "×";
-                        danger: true;
-                        clicked => { root.action(12, 0, "", ""); }
+                    spacing: 12px;
+                    alignment: start;
+                    Rectangle {
+                        width: 38px;
+                        height: 38px;
+                        background: #778afa18;
+                        border-width: 1px;
+                        border-color: rgba(158, 175, 255, 0.133);
+                        border-radius: 12px;
+                        Text {
+                            width: 100%;
+                            height: 100%;
+                            text: "⚙";
+                            color: rgb(158, 175, 255);
+                            font-family: "Segoe UI Symbol";
+                            font-size: 20px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
                     }
+                    Text {
+                        height: 38px;
+                        text: "Impostazioni";
+                        color: #f0f2f8;
+                        font-size: 15px;
+                        font-weight: 680;
+                        vertical-alignment: center;
+                    }
+                }
+                ManagerIconButton {
+                    x: parent.width - 38px;
+                    y: 16px;
+                    width: 28px;
+                    height: 28px;
+                    icon: "×";
+                    danger: true;
+                    clicked => { root.action(12, 0, "", ""); }
                 }
             }
             Rectangle {
