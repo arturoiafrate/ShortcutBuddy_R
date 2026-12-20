@@ -1151,6 +1151,10 @@ function Test-SettingsMode {
         Invoke-Action $app 'settings-open-folder' | Out-Null
         $s = Get-State $app
         Assert-True ($s.debug.opened -contains $dataDir) 'open folder action uses the data directory'
+        Invoke-Action $app 'settings-open-github' | Out-Null
+        Assert-True ((Get-State $app).debug.opened -contains 'https://github.com/arturoiafrate/ShortcutBuddy_R') 'GitHub link opens the repository page'
+        Invoke-Action $app 'settings-open-linkedin' | Out-Null
+        Assert-True ((Get-State $app).debug.opened -contains 'https://www.linkedin.com/in/arturoiafrate') 'author link opens LinkedIn'
         Invoke-Action $app 'open-settings' | Out-Null
         $s = Get-State $app
         Assert-True ($s.runtime.settings_tab -eq 2 -and $s.runtime.settings_visible -eq $true) 'second open reuses the settings window'

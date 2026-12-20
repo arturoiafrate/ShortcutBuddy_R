@@ -948,6 +948,8 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "settings-remove-shortcut-exclusion" => handle_settings_action(16, index, "", ""),
         "settings-add-clipboard-exclusion" => handle_settings_action(18, 0, text, ""),
         "settings-remove-clipboard-exclusion" => handle_settings_action(20, index, "", ""),
+        "settings-open-github" => handle_settings_action(21, 0, "", ""),
+        "settings-open-linkedin" => handle_settings_action(22, 0, "", ""),
         "toggle-capture" => {
             toggle_capture();
         }

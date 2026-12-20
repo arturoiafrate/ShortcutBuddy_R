@@ -2218,9 +2218,19 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         }
         19 => choose_settings_exclusion_file(SettingsExclusionKind::Clipboard),
         20 => remove_settings_exclusion(SettingsExclusionKind::Clipboard, index),
+        21 => open_settings_link("https://github.com/arturoiafrate/ShortcutBuddy_R"),
+        22 => open_settings_link("https://www.linkedin.com/in/arturoiafrate"),
         _ => {}
     }
     finish_settings_action();
+}
+
+fn open_settings_link(url: &str) {
+    if app_open_uri(url).is_err() {
+        with_runtime(|runtime| {
+            runtime.settings_error = "Impossibile aprire il collegamento.".into();
+        });
+    }
 }
 
 fn editor_modal_open(runtime: &Runtime) -> bool {

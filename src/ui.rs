@@ -3481,38 +3481,51 @@ slint::slint! {
                         border-width: 1px;
                         border-color: root.recording ? #8296ffaa : (root.feedback-error && root.feedback != "" ? #f43f5e88 : #34394a);
                         border-radius: 8px;
-                        HorizontalLayout {
+                        VerticalLayout {
+                            width: 100%;
+                            height: 100%;
                             padding-left: 6px;
                             padding-right: 6px;
-                            spacing: 5px;
                             alignment: center;
-                            if root.recording && root.capture-tokens.length == 0: Text {
-                                text: "Premi i tasti…";
-                                color: #60687c;
-                                font-size: 10px;
-                            }
-                            if root.recording: HorizontalLayout {
+                            HorizontalLayout {
+                                width: 100%;
+                                height: 24px;
                                 spacing: 5px;
                                 alignment: center;
-                                for key in root.capture-tokens: ShortcutKeycap {
-                                    label: key;
-                                    selected: true;
+                                if root.recording && root.capture-tokens.length == 0: Text {
+                                    text: "Premi i tasti…";
+                                    color: #60687c;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
                                 }
-                            }
-                            if !root.recording: HorizontalLayout {
-                                spacing: 5px;
-                                alignment: center;
-                                for key in root.keys: ShortcutKeycap {
-                                    label: key;
-                                    selected: false;
+                                if root.recording: HorizontalLayout {
+                                    spacing: 5px;
+                                    alignment: center;
+                                    for key in root.capture-tokens: ShortcutKeycap {
+                                        label: key;
+                                        selected: true;
+                                    }
+                                }
+                                if !root.recording: HorizontalLayout {
+                                    spacing: 5px;
+                                    alignment: center;
+                                    for key in root.keys: ShortcutKeycap {
+                                        label: key;
+                                        selected: false;
+                                    }
                                 }
                             }
                         }
                     }
-                    ManagerButton {
+                    VerticalLayout {
                         width: 78px;
-                        label: root.recording ? "Annulla" : "Modifica";
-                        clicked => { root.record(); }
+                        alignment: center;
+                        ManagerButton {
+                            width: 78px;
+                            height: 34px;
+                            label: root.recording ? "Annulla" : "Modifica";
+                            clicked => { root.record(); }
+                        }
                     }
                 }
             }
@@ -3611,6 +3624,29 @@ slint::slint! {
         }
     }
 
+    component SettingsLink inherits Rectangle {
+        in property<string> label;
+        callback clicked();
+
+        height: 16px;
+        width: link-layout.preferred-width;
+        background: transparent;
+        link-layout := HorizontalLayout {
+            alignment: start;
+            Text {
+                text: root.label;
+                color: rgb(158, 175, 255);
+                font-size: 10.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+        area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+
     export component SettingsWindow inherits Window {
         title: "ShortcutBuddy — Impostazioni";
         default-font-family: "Segoe UI";
@@ -3680,7 +3716,7 @@ slint::slint! {
             + (root.shortcut-exclusion-error != "" ? 24px : 0px)
             + (root.clipboard-exclusion-error != "" ? 24px : 0px);
         property<length> pane-height: root.tab == 0 ? 390px
-            : root.tab == 1 ? 540px
+            : root.tab == 1 ? 430px
             : root.tab == 2 ? 425px
             : root.tab == 4 ? root.exclusions-height
             : 315px;
@@ -3807,17 +3843,27 @@ slint::slint! {
                     height: 38px;
                     icon: "⚙";
                     title: "Impostazioni";
-                    subtitle: "Le modifiche vengono salvate subito";
-                    pill: "Esc chiude";
+                    subtitle: "";
+                    pill: "";
                 }
-                ManagerIconButton {
-                    x: parent.width - 38px;
-                    y: 16px;
-                    width: 28px;
-                    height: 28px;
-                    icon: "×";
-                    danger: true;
-                    clicked => { root.action(12, 0, "", ""); }
+                Rectangle {
+                    x: parent.width - 44px;
+                    y: 20px;
+                    width: 32px;
+                    height: 32px;
+                    background: #ffffff05;
+                    border-width: 1px;
+                    border-color: #34394a;
+                    border-radius: 8px;
+                    ManagerIconButton {
+                        x: 1px;
+                        y: 1px;
+                        width: 30px;
+                        height: 30px;
+                        icon: "×";
+                        danger: true;
+                        clicked => { root.action(12, 0, "", ""); }
+                    }
                 }
             }
             Rectangle {
@@ -4330,58 +4376,6 @@ slint::slint! {
                                 }
                             }
                         }
-                        Rectangle {
-                            width: 100%;
-                            height: 52px;
-                            background: #ffffff03;
-                            border-width: 1px;
-                            border-color: #ffffff0b;
-                            border-radius: 10px;
-                            VerticalLayout {
-                                padding-left: 12px;
-                                padding-right: 12px;
-                                alignment: center;
-                                spacing: 2px;
-                                Text {
-                                    text: "Limiti e voci fissate";
-                                    color: #c6cce0;
-                                    font-size: 10.5px;
-                                    font-weight: 600;
-                                }
-                                Text {
-                                    text: "Abbassare un limite chiede conferma e indica quante voci verranno eliminate. Le voci fissate non vengono mai eliminate e restano conteggiate nei limiti.";
-                                    color: #8c93a8;
-                                    font-size: 10px;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-                        Rectangle {
-                            width: 100%;
-                            height: 46px;
-                            background: #ffffff03;
-                            border-width: 1px;
-                            border-color: #ffffff0b;
-                            border-radius: 10px;
-                            VerticalLayout {
-                                padding-left: 12px;
-                                padding-right: 12px;
-                                alignment: center;
-                                spacing: 2px;
-                                Text {
-                                    text: "Cifratura sempre attiva";
-                                    color: #c6cce0;
-                                    font-size: 10.5px;
-                                    font-weight: 600;
-                                }
-                                Text {
-                                    text: "Il limite per singola voce resta fisso a 1 MiB. La cifratura AES-256-GCM e la chiave protetta da Windows non hanno un interruttore.";
-                                    color: #8c93a8;
-                                    font-size: 10px;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
                     }
 
                     if root.tab == 4: VerticalLayout {
@@ -4833,7 +4827,7 @@ slint::slint! {
                             width: 100%;
                             spacing: 9px;
                             Rectangle {
-                                width: 240px;
+                                width: 200px;
                                 height: 116px;
                                 background: #ffffff04;
                                 border-width: 1px;
@@ -4859,11 +4853,25 @@ slint::slint! {
                                         text: "ShortcutBuddy_R · build di anteprima";
                                         color: #8c93a8;
                                         font-size: 10.5px;
+                                        overflow: elide;
+                                    }
+                                    HorizontalLayout {
+                                        width: 100%;
+                                        spacing: 12px;
+                                        alignment: start;
+                                        SettingsLink {
+                                            label: "GitHub";
+                                            clicked => { root.action(21, 0, "", ""); }
+                                        }
+                                        SettingsLink {
+                                            label: "Arturo Iafrate";
+                                            clicked => { root.action(22, 0, "", ""); }
+                                        }
                                     }
                                 }
                             }
                             Rectangle {
-                                horizontal-stretch: 1;
+                                width: root.width - 469px;
                                 height: 116px;
                                 background: #ffffff04;
                                 border-width: 1px;
@@ -4936,8 +4944,8 @@ slint::slint! {
             }
             WindowFooter {
                 width: 100%;
-                keys: ["Esc", "Salvataggio", "Nota"];
-                labels: ["chiude", "immediato", "nessun pulsante Salva"];
+                keys: ["Esc", "Salvataggio"];
+                labels: ["chiude", "immediato"];
             }
         }
 
