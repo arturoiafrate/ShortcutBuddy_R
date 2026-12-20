@@ -18,6 +18,8 @@ mod quick_actions;
 mod settings;
 mod shortcuts;
 #[cfg(any(windows, test))]
+mod snippet_transfer;
+#[cfg(any(windows, test))]
 mod snippets;
 #[cfg(any(windows, test))]
 mod storage;

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add a **Snippet** section to Settings with three native file-dialog actions:
+  export the whole snippet collection to a versioned JSON backup preserving
+  title, tags and exact content, import that backup while adding missing
+  snippets and skipping existing or repeated ones, or export a ZIP with one
+  UTF-8 `.txt` per snippet named from its title with tags omitted. Imports
+  validate the entire file and write in one transaction; duplicate titles in
+  the ZIP get numbered suffixes and invalid Windows names are sanitized.
+  Exported files are not encrypted and contain snippet text in clear.
 - Rename the first Settings section from **Promemoria** to **Generale** and
   remove its temporary-suspension note. Add an **Animazioni** choice
   (**Attive**, **Disattive**, **Segui Windows**); the default follows Windows

@@ -3701,6 +3701,8 @@ slint::slint! {
         in property<string> limit-confirm-label;
         in property<string> version;
         in property<string> data-dir;
+        in property<string> transfer-status;
+        in property<bool> transfer-status-error;
 
         callback action(int, int, string, string);
 
@@ -3723,6 +3725,7 @@ slint::slint! {
             : root.tab == 1 ? 503px
             : root.tab == 2 ? 425px
             : root.tab == 4 ? root.exclusions-height
+            : root.tab == 5 ? (360px + (root.transfer-status != "" ? 52px : 0px))
             : 315px;
 
         changed recording => {
@@ -3929,6 +3932,14 @@ slint::slint! {
                         subtitle: "Conservazione e limiti";
                         active: root.tab == 1;
                         clicked => { root.action(0, 1, "", ""); }
+                    }
+                    SettingsTabButton {
+                        width: 100%;
+                        icon-glyph: "≡";
+                        title: "Snippet";
+                        subtitle: "Backup e archivio ZIP";
+                        active: root.tab == 5;
+                        clicked => { root.action(0, 5, "", ""); }
                     }
                     SettingsTabButton {
                         width: 100%;
@@ -4826,6 +4837,120 @@ slint::slint! {
                         }
                     }
 
+                    if root.tab == 5: VerticalLayout {
+                        width: 100%;
+                        spacing: 10px;
+                        alignment: start;
+                        Text {
+                            text: "Snippet";
+                            color: #f0f2f8;
+                            font-size: 17px;
+                            font-weight: 650;
+                        }
+                        Text {
+                            text: "Esporta e importa gli snippet. I file esportati non sono cifrati: conservali in sicurezza.";
+                            color: #8c93a8;
+                            font-size: 11px;
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 126px;
+                            background: #ffffff04;
+                            border-width: 1px;
+                            border-color: #292e3d;
+                            border-radius: 12px;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 6px;
+                                alignment: start;
+                                Text {
+                                    text: "BACKUP INTERNO";
+                                    color: #60687c;
+                                    font-size: 9px;
+                                    font-weight: 750;
+                                }
+                                Text {
+                                    text: "Un file JSON con titolo, tag e contenuto. L’import aggiunge gli snippet mancanti e salta quelli identici.";
+                                    color: #8c93a8;
+                                    font-size: 10.5px;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    width: 100%;
+                                    spacing: 8px;
+                                    alignment: start;
+                                    ManagerButton {
+                                        width: 156px;
+                                        height: 32px;
+                                        label: "Esporta backup…";
+                                        primary: true;
+                                        clicked => { root.action(29, 0, "", ""); }
+                                    }
+                                    ManagerButton {
+                                        width: 156px;
+                                        height: 32px;
+                                        label: "Importa backup…";
+                                        clicked => { root.action(30, 0, "", ""); }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 118px;
+                            background: #ffffff04;
+                            border-width: 1px;
+                            border-color: #292e3d;
+                            border-radius: 12px;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 6px;
+                                alignment: start;
+                                Text {
+                                    text: "ARCHIVIO ZIP";
+                                    color: #60687c;
+                                    font-size: 9px;
+                                    font-weight: 750;
+                                }
+                                Text {
+                                    text: "Un file di testo per ogni snippet, chiamato come il titolo. I tag non vengono inclusi.";
+                                    color: #8c93a8;
+                                    font-size: 10.5px;
+                                    wrap: word-wrap;
+                                }
+                                ManagerButton {
+                                    width: 156px;
+                                    height: 32px;
+                                    label: "Esporta ZIP…";
+                                    clicked => { root.action(31, 0, "", ""); }
+                                }
+                            }
+                        }
+                        if root.transfer-status != "": Rectangle {
+                            width: 100%;
+                            height: 42px;
+                            background: root.transfer-status-error
+                                ? rgba(244, 63, 94, 0.078)
+                                : rgba(34, 197, 94, 0.078);
+                            border-width: 1px;
+                            border-color: root.transfer-status-error
+                                ? rgba(244, 63, 94, 0.333)
+                                : rgba(34, 197, 94, 0.29);
+                            border-radius: 9px;
+                            Text {
+                                x: 11px;
+                                y: 0px;
+                                width: parent.width - 22px;
+                                height: 100%;
+                                text: root.transfer-status;
+                                color: root.transfer-status-error ? #fda4af : rgb(134, 239, 172);
+                                font-size: 10.5px;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
                     if root.tab == 2: VerticalLayout {
                         width: 100%;
                         spacing: 10px;
@@ -5285,6 +5410,8 @@ pub(crate) struct SettingsView {
     pub(crate) limit_confirm_label: String,
     pub(crate) version: String,
     pub(crate) data_dir: String,
+    pub(crate) transfer_status: String,
+    pub(crate) transfer_status_error: bool,
 }
 
 pub(crate) struct CatalogProfileRowView {
@@ -5712,6 +5839,8 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_limit_confirm_label(view.limit_confirm_label.into());
             component.set_version(view.version.into());
             component.set_data_dir(view.data_dir.into());
+            component.set_transfer_status(view.transfer_status.into());
+            component.set_transfer_status_error(view.transfer_status_error);
         }
     });
 }

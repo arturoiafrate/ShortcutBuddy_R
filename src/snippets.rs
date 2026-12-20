@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 pub(crate) const MAX_SNIPPET_BYTES: usize = 1024 * 1024;
 const MAX_TAG_BYTES: usize = 64;
 const MAX_TAGS: usize = 32;
@@ -9,11 +11,47 @@ pub(crate) struct Tag {
     pub(crate) normalized: String,
 }
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct Identity {
+    title: String,
+    content: String,
+    normalized_tags: Vec<String>,
+}
+
+impl Identity {
+    pub(crate) fn new(title: &str, content: &str, tags: &[Tag]) -> Self {
+        let mut normalized_tags = tags
+            .iter()
+            .map(|tag| tag.normalized.clone())
+            .collect::<Vec<_>>();
+        normalized_tags.sort_unstable();
+        Self {
+            title: title.to_owned(),
+            content: content.to_owned(),
+            normalized_tags,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Draft {
     pub(crate) title: String,
     pub(crate) content: String,
     pub(crate) tags: Vec<Tag>,
+}
+
+pub(crate) fn new_for_import(
+    existing: impl IntoIterator<Item = Identity>,
+    imported: Vec<Draft>,
+) -> (Vec<Draft>, usize) {
+    let mut seen = existing.into_iter().collect::<HashSet<_>>();
+    let total = imported.len();
+    let pending = imported
+        .into_iter()
+        .filter(|draft| seen.insert(Identity::new(&draft.title, &draft.content, &draft.tags)))
+        .collect::<Vec<_>>();
+    let skipped = total - pending.len();
+    (pending, skipped)
 }
 
 pub(crate) fn draft(title: &str, content: &str, tags: &str) -> Option<Draft> {
@@ -133,6 +171,51 @@ mod tests {
             .join(",");
         assert!(draft("title", "text", &many_tags).is_none());
         assert!(draft("title", &"é".repeat(MAX_SNIPPET_BYTES / 2), "").is_some());
+    }
+
+    #[test]
+    fn identity_compares_title_content_and_normalized_tags() {
+        let first = draft("Firma", "Testo", "#Lavoro, #Email").unwrap();
+        let same = draft("Firma", "Testo", "#email, #LAVORO").unwrap();
+        let changed_content = draft("Firma", "Altro", "#Lavoro, #Email").unwrap();
+        let changed_title = draft("Firma 2", "Testo", "#Lavoro, #Email").unwrap();
+
+        assert_eq!(
+            Identity::new(&first.title, &first.content, &first.tags),
+            Identity::new(&same.title, &same.content, &same.tags)
+        );
+        assert_ne!(
+            Identity::new(&first.title, &first.content, &first.tags),
+            Identity::new(
+                &changed_content.title,
+                &changed_content.content,
+                &changed_content.tags
+            )
+        );
+        assert_ne!(
+            Identity::new(&first.title, &first.content, &first.tags),
+            Identity::new(
+                &changed_title.title,
+                &changed_title.content,
+                &changed_title.tags
+            )
+        );
+    }
+
+    #[test]
+    fn import_merge_skips_existing_and_repeated_snippets() {
+        let existing = draft("Firma", "Testo", "#Lavoro").unwrap();
+        let duplicate = draft("Firma", "Testo", "#lavoro").unwrap();
+        let repeated = draft("Nuovo", "Altro", "#Casa").unwrap();
+        let repeated_again = draft("Nuovo", "Altro", "#CASA").unwrap();
+        let existing_key = Identity::new(&existing.title, &existing.content, &existing.tags);
+
+        let (pending, skipped) =
+            new_for_import([existing_key], vec![duplicate, repeated, repeated_again]);
+
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].title, "Nuovo");
+        assert_eq!(skipped, 2);
     }
 
     #[test]

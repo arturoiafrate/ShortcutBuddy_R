@@ -151,13 +151,14 @@ the catalog window discards them. The shortcut reminder pauses while the
 editor is open and resumes on close if it was active before.
 
 Choose **Impostazioni…** from the tray menu to open the Settings window. It
-has five sections: **Generale** (Ctrl hold delay 200–1000 ms, overlay scale
+has six sections: **Generale** (Ctrl hold delay 200–1000 ms, overlay scale
 75–125% and animations: **Attive**, **Disattive** or **Segui Windows**, the
 default), **Appunti** (capture switch, image capture switch, retention days,
-maximum entries and total size, with the current history summary), **Esclusioni**
-(two independent lists, described below), **Tasti globali** (the three global
-shortcuts, recorded like catalog shortcuts) and **Informazioni** (version, data
-folder and encryption note). Changes are validated, applied and
+maximum entries and total size, with the current history summary), **Snippet**
+(backup and archive export, described below), **Esclusioni** (two independent
+lists, described below), **Tasti globali** (the three global shortcuts,
+recorded like catalog shortcuts) and **Informazioni** (version, data folder and
+encryption note). Changes are validated, applied and
 saved immediately; there is no Save button. A failed save keeps the previous
 value and shows an inline error. Lowering retention or a limit asks for
 confirmation and reports how many unpinned entries will be removed; pinned
@@ -170,6 +171,23 @@ hook. While Settings is open the reminder is suspended and resumes on close
 only if it was active before; the clipboard manager stays available. The
 Settings window is a single instance. The saved values live in the existing
 `preferences` table, with defaults matching the previous fixed behavior.
+
+The **Snippet** section exports and imports the whole snippet collection. All
+actions use native file dialogs; cancelling changes nothing. **Esporta backup…**
+writes a versioned JSON file with each snippet's title, tags and exact content
+(text and Unicode are preserved). **Importa backup…** accepts only that format,
+validates the entire file before writing — rejecting malformed data, unknown
+versions, invalid snippets, more than 100,000 entries or files over 256 MiB —
+and inserts the new snippets in one transaction. Snippets with the same title,
+content and tags as an existing one, or repeated in the backup, are skipped;
+existing snippets are never overwritten. The result reports how many snippets
+were added and skipped. **Esporta ZIP…** creates one UTF-8 `.txt` file per
+snippet with its exact content and a filename derived from the title; invalid
+Windows characters are replaced, reserved names are prefixed with `_` and
+duplicate titles receive ` (2)`, ` (3)` and so on. Tags are not included in the
+ZIP, which is export-only. Exported backups and ZIP files are not encrypted and
+contain snippet text in clear. These actions are available only from the
+Settings window, not the keyboard-first manager.
 
 The **Esclusioni** section in Settings holds two independent lists:
 **Scorciatoie escluse** and **Appunti esclusi**. Each accepts a manual

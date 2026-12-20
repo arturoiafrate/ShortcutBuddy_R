@@ -13,7 +13,8 @@ use crate::{
     icons::{self, IconError},
     images, quick_actions, settings,
     settings::{AnimationMode, HotkeyAction, Settings},
-    snippets,
+    snippet_transfer::{self, TransferError, TransferSnippet},
+    snippets::{self, Identity},
     storage::{
         CatalogProfile, CatalogShortcut, History, IconSource, SavedCapture, Snippet,
         UpdateEntryOutcome, encrypted_schema_version,
@@ -24,6 +25,8 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
     ffi::c_void,
+    fs::{File, OpenOptions},
+    io::Read,
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
@@ -56,8 +59,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Controls::Dialogs::{
-    GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR,
-    OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY,
+    OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
@@ -143,6 +146,8 @@ struct Runtime {
     settings_shortcut_exclusion_error: String,
     settings_clipboard_exclusion_error: String,
     settings_picker: Option<SettingsExclusionKind>,
+    settings_transfer_status: String,
+    settings_transfer_status_error: bool,
     own_clipboard_sequence: Option<u32>,
     history_visible: bool,
     history_activating: bool,
@@ -542,6 +547,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             settings_shortcut_exclusion_error: String::new(),
             settings_clipboard_exclusion_error: String::new(),
             settings_picker: None,
+            settings_transfer_status: String::new(),
+            settings_transfer_status_error: false,
             own_clipboard_sequence: None,
             history_visible: false,
             history_activating: false,
@@ -1513,6 +1520,8 @@ fn open_settings() {
         runtime.settings_feedback_action = None;
         runtime.settings_feedback.clear();
         runtime.settings_feedback_error = false;
+        runtime.settings_transfer_status.clear();
+        runtime.settings_transfer_status_error = false;
         runtime.settings_pending_limit = None;
         runtime.settings_shortcut_exclusion_draft.clear();
         runtime.settings_clipboard_exclusion_draft.clear();
@@ -1546,6 +1555,8 @@ fn close_settings() {
         runtime.settings_feedback_action = None;
         runtime.settings_feedback.clear();
         runtime.settings_feedback_error = false;
+        runtime.settings_transfer_status.clear();
+        runtime.settings_transfer_status_error = false;
         runtime.settings_pending_limit = None;
         runtime.settings_shortcut_exclusion_draft.clear();
         runtime.settings_clipboard_exclusion_draft.clear();
@@ -1795,6 +1806,8 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
         limit_confirm_label,
         version: env!("CARGO_PKG_VERSION").to_owned(),
         data_dir: runtime.data_dir.clone(),
+        transfer_status: runtime.settings_transfer_status.clone(),
+        transfer_status_error: runtime.settings_transfer_status_error,
     }
 }
 
@@ -2377,7 +2390,7 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
     match action {
         0 => {
             let tab = index;
-            if !(0..=4).contains(&tab) {
+            if !(0..=5).contains(&tab) {
                 return;
             }
             with_runtime(|runtime| {
@@ -2504,6 +2517,9 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         28 => {
             stop_settings_window_picker(true, None);
         }
+        29 => export_snippet_transfer(SnippetExport::Backup),
+        30 => import_snippet_backup(),
+        31 => export_snippet_transfer(SnippetExport::Zip),
         _ => {}
     }
     if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
@@ -2517,6 +2533,189 @@ fn open_settings_link(url: &str) {
             runtime.settings_error = "Impossibile aprire il collegamento.".into();
         });
     }
+}
+
+#[derive(Clone, Copy)]
+enum SnippetExport {
+    Backup,
+    Zip,
+}
+
+fn export_snippet_transfer(kind: SnippetExport) {
+    let (title, filter, default_name, extension) = match kind {
+        SnippetExport::Backup => (
+            "Esporta backup snippet",
+            "Backup snippet ShortcutBuddy\0*.json\0Tutti i file\0*.*\0\0",
+            "shortcutbuddy-snippet.json",
+            "json",
+        ),
+        SnippetExport::Zip => (
+            "Esporta snippet in ZIP",
+            "Archivio ZIP\0*.zip\0Tutti i file\0*.*\0\0",
+            "shortcutbuddy-snippet.zip",
+            "zip",
+        ),
+    };
+    let Some(path) = pick_settings_save_file(title, filter, default_name, extension) else {
+        return;
+    };
+    let snippets = match with_runtime(|runtime| runtime.history.snippets()) {
+        Ok(snippets) => snippets,
+        Err(_) => {
+            set_snippet_transfer_status("Impossibile leggere gli snippet salvati.", true);
+            return;
+        }
+    };
+    let transfer = transfer_snippets(&snippets);
+    let result = write_file_atomically(&path, |file| match kind {
+        SnippetExport::Backup => snippet_transfer::encode_backup(file, &transfer),
+        SnippetExport::Zip => snippet_transfer::encode_zip(file, &transfer),
+    });
+    match result {
+        Ok(()) => {
+            let count = snippets.len();
+            let message = match kind {
+                SnippetExport::Backup => format!("Backup creato: {count} snippet."),
+                SnippetExport::Zip => format!("Archivio ZIP creato: {count} file di testo."),
+            };
+            set_snippet_transfer_status(message, false);
+        }
+        Err(error) => set_snippet_transfer_status(transfer_error_message(error), true),
+    }
+}
+
+fn import_snippet_backup() {
+    let Some(path) = pick_settings_open_file(
+        "Importa backup snippet",
+        "Backup snippet ShortcutBuddy\0*.json\0Tutti i file\0*.*\0\0",
+    ) else {
+        return;
+    };
+    let bytes = match read_file_limited(&path, snippet_transfer::MAX_BACKUP_BYTES) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            set_snippet_transfer_status(transfer_error_message(error), true);
+            return;
+        }
+    };
+    let drafts = match snippet_transfer::decode_backup(&bytes) {
+        Ok(drafts) => drafts,
+        Err(error) => {
+            set_snippet_transfer_status(transfer_error_message(error), true);
+            return;
+        }
+    };
+    let result = with_runtime(|runtime| -> rusqlite::Result<(usize, usize)> {
+        let existing = runtime
+            .history
+            .snippets()?
+            .into_iter()
+            .map(|snippet| Identity::new(&snippet.title, &snippet.content, &snippet.tags));
+        let (pending, skipped) = snippets::new_for_import(existing, drafts);
+        let added = pending.len();
+        if !pending.is_empty() {
+            runtime.history.insert_snippets(&pending)?;
+            if runtime.cache_loaded && reload_history_cache(runtime).is_err() {
+                runtime.cache_loaded = false;
+            }
+        }
+        Ok((added, skipped))
+    });
+    match result {
+        Ok((0, 0)) => set_snippet_transfer_status("Il backup non contiene snippet.", false),
+        Ok((0, skipped)) => set_snippet_transfer_status(
+            format!("Nessun nuovo snippet: {skipped} già presenti."),
+            false,
+        ),
+        Ok((added, skipped)) => set_snippet_transfer_status(
+            format!("Snippet importati: {added}. Già presenti saltati: {skipped}."),
+            false,
+        ),
+        Err(_) => set_snippet_transfer_status(
+            "Importazione non riuscita. Gli snippet esistenti non sono stati modificati.",
+            true,
+        ),
+    }
+}
+
+fn transfer_snippets(snippets: &[Snippet]) -> Vec<TransferSnippet<'_>> {
+    snippets
+        .iter()
+        .map(|snippet| TransferSnippet {
+            title: &snippet.title,
+            content: &snippet.content,
+            tags: snippet.tags.iter().map(|tag| tag.name.as_str()).collect(),
+        })
+        .collect()
+}
+
+fn set_snippet_transfer_status(message: impl Into<String>, error: bool) {
+    let message = message.into();
+    with_runtime(|runtime| {
+        runtime.settings_transfer_status = message;
+        runtime.settings_transfer_status_error = error;
+    });
+}
+
+fn transfer_error_message(error: TransferError) -> &'static str {
+    match error {
+        TransferError::TooLarge => "Il backup supera il limite di 256 MiB.",
+        TransferError::TooMany => "Il backup contiene troppi snippet.",
+        TransferError::InvalidBackup => "Il file selezionato non è un backup di snippet valido.",
+        TransferError::UnsupportedVersion => "La versione del backup non è supportata.",
+        TransferError::InvalidSnippet => "Il backup contiene uno snippet non valido.",
+        TransferError::ReadFailed => "Impossibile leggere il file di backup.",
+        TransferError::WriteFailed => "Impossibile scrivere il file nella posizione scelta.",
+        TransferError::ArchiveFailed => "Impossibile creare l’archivio ZIP.",
+    }
+}
+
+fn read_file_limited(path: &Path, limit: u64) -> Result<Vec<u8>, TransferError> {
+    let file = File::open(path).map_err(|_| TransferError::ReadFailed)?;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|_| TransferError::ReadFailed)?;
+    if bytes.len() as u64 > limit {
+        Err(TransferError::TooLarge)
+    } else {
+        Ok(bytes)
+    }
+}
+
+fn write_file_atomically(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> Result<(), TransferError>,
+) -> Result<(), TransferError> {
+    let temporary = temporary_export_path(path).ok_or(TransferError::WriteFailed)?;
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .map_err(|_| TransferError::WriteFailed)?;
+        write(&mut file)?;
+        file.sync_all().map_err(|_| TransferError::WriteFailed)?;
+        drop(file);
+        std::fs::rename(&temporary, path).map_err(|_| TransferError::WriteFailed)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
+
+fn temporary_export_path(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_os_string();
+    for attempt in 0..1000 {
+        let mut candidate = name.clone();
+        candidate.push(format!(".tmp-{}-{attempt}", std::process::id()));
+        let candidate = path.with_file_name(candidate);
+        if !candidate.exists() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 fn editor_modal_open(runtime: &Runtime) -> bool {
@@ -2707,6 +2906,17 @@ fn pick_file_dialog(title: &str, filter: &str) -> Option<PathBuf> {
     let owner = ui::catalog_editor_hwnd()
         .map(|hwnd| HWND(hwnd as *mut _))
         .unwrap_or_default();
+    pick_open_file(owner, title, filter)
+}
+
+fn pick_settings_open_file(title: &str, filter: &str) -> Option<PathBuf> {
+    let owner = ui::settings_hwnd()
+        .map(|hwnd| HWND(hwnd as *mut _))
+        .unwrap_or_default();
+    pick_open_file(owner, title, filter)
+}
+
+fn pick_open_file(owner: HWND, title: &str, filter: &str) -> Option<PathBuf> {
     let filter: Vec<u16> = filter.encode_utf16().collect();
     let title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
     let mut file = vec![0u16; 32_768];
@@ -2728,11 +2938,49 @@ fn pick_file_dialog(title: &str, filter: &str) -> Option<PathBuf> {
     if !unsafe { GetOpenFileNameW(&mut dialog) }.as_bool() {
         return None;
     }
-    let length = file
-        .iter()
-        .position(|unit| *unit == 0)
-        .unwrap_or(file.len());
-    Some(PathBuf::from(String::from_utf16_lossy(&file[..length])))
+    selected_dialog_path(&file)
+}
+
+fn pick_settings_save_file(
+    title: &str,
+    filter: &str,
+    default_name: &str,
+    extension: &str,
+) -> Option<PathBuf> {
+    let owner = ui::settings_hwnd()
+        .map(|hwnd| HWND(hwnd as *mut _))
+        .unwrap_or_default();
+    let filter: Vec<u16> = filter.encode_utf16().collect();
+    let title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let extension: Vec<u16> = extension.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut file = vec![0u16; 32_768];
+    let default_name = default_name.encode_utf16().collect::<Vec<_>>();
+    file[..default_name.len()].copy_from_slice(&default_name);
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: windows::core::PCWSTR(filter.as_ptr()),
+        nFilterIndex: 1,
+        lpstrFile: windows::core::PWSTR(file.as_mut_ptr()),
+        nMaxFile: file.len() as u32,
+        lpstrTitle: windows::core::PCWSTR(title.as_ptr()),
+        lpstrDefExt: windows::core::PCWSTR(extension.as_ptr()),
+        Flags: OFN_EXPLORER
+            | OFN_OVERWRITEPROMPT
+            | OFN_PATHMUSTEXIST
+            | OFN_HIDEREADONLY
+            | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    if !unsafe { GetSaveFileNameW(&mut dialog) }.as_bool() {
+        return None;
+    }
+    selected_dialog_path(&file)
+}
+
+fn selected_dialog_path(file: &[u16]) -> Option<PathBuf> {
+    let length = file.iter().position(|unit| *unit == 0)?;
+    (length > 0).then(|| PathBuf::from(String::from_utf16_lossy(&file[..length])))
 }
 
 fn extract_executable_icon(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
@@ -8709,6 +8957,47 @@ fn global_hotkey_modifiers_match(wants_ctrl: bool, wants_shift: bool, wants_alt:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atomic_export_replaces_target_and_cleans_partial_files() {
+        use std::io::Write as _;
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "shortcutbuddy-exporttest-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("snippet.json");
+        std::fs::write(&target, b"old").unwrap();
+
+        write_file_atomically(&target, |file| {
+            file.write_all(b"new")
+                .map_err(|_| TransferError::WriteFailed)
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+
+        let result = write_file_atomically(&target, |file| {
+            file.write_all(b"partial")
+                .map_err(|_| TransferError::WriteFailed)?;
+            Err(TransferError::ArchiveFailed)
+        });
+        assert_eq!(result, Err(TransferError::ArchiveFailed));
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        assert_eq!(read_file_limited(&target, 2), Err(TransferError::TooLarge));
+        assert_eq!(read_file_limited(&target, 3).unwrap(), b"new");
+        assert_eq!(
+            read_file_limited(&dir.join("missing.json"), 3),
+            Err(TransferError::ReadFailed)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn dpapi_wraps_and_unwraps_the_database_key() {

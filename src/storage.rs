@@ -1540,29 +1540,21 @@ impl History {
             )?;
             (id, created_at)
         } else {
-            transaction.execute(
-                "INSERT INTO snippets
-                 (title_cipher, content_cipher, content_kind, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?4)",
-                params![title_cipher, content_cipher, kind.storage_key(), now],
-            )?;
-            (transaction.last_insert_rowid(), now)
+            (
+                insert_new_snippet(
+                    &self.cipher,
+                    &transaction,
+                    title_cipher,
+                    content_cipher,
+                    kind,
+                    draft,
+                    now,
+                )?,
+                now,
+            )
         };
-        for (tag_index, tag) in draft.tags.iter().enumerate() {
-            let tag_cipher = self
-                .cipher
-                .seal(&tag.name, crypto::SNIPPET_TAG)
-                .map_err(crypto_error)?;
-            let normalized_cipher = self
-                .cipher
-                .seal(&tag.normalized, crypto::SNIPPET_TAG_NORMALIZED)
-                .map_err(crypto_error)?;
-            transaction.execute(
-                "INSERT INTO snippet_tags
-                 (snippet_id, tag_index, tag_cipher, normalized_cipher)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![snippet_id, tag_index as i64, tag_cipher, normalized_cipher],
-            )?;
+        if id.is_some() {
+            insert_snippet_tags(&self.cipher, &transaction, snippet_id, &draft.tags)?;
         }
         transaction.commit()?;
         let mut tags = draft.tags.clone();
@@ -1578,12 +1570,84 @@ impl History {
         }))
     }
 
+    pub(crate) fn insert_snippets(&mut self, drafts: &[Draft]) -> rusqlite::Result<usize> {
+        let now = unix_time_millis()?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for draft in drafts {
+            let kind = detect_kind(&draft.content);
+            let title_cipher = self
+                .cipher
+                .seal(&draft.title, crypto::SNIPPET_TITLE)
+                .map_err(crypto_error)?;
+            let content_cipher = self
+                .cipher
+                .seal(&draft.content, crypto::SNIPPET_CONTENT)
+                .map_err(crypto_error)?;
+            insert_new_snippet(
+                &self.cipher,
+                &transaction,
+                title_cipher,
+                content_cipher,
+                kind,
+                draft,
+                now,
+            )?;
+        }
+        transaction.commit()?;
+        Ok(drafts.len())
+    }
+
     pub(crate) fn delete_snippet(&self, id: i64) -> rusqlite::Result<bool> {
         Ok(self
             .connection
             .execute("DELETE FROM snippets WHERE id = ?1", [id])?
             != 0)
     }
+}
+
+fn insert_new_snippet(
+    cipher: &Cipher,
+    transaction: &rusqlite::Transaction<'_>,
+    title_cipher: Vec<u8>,
+    content_cipher: Vec<u8>,
+    kind: ContentKind,
+    draft: &Draft,
+    now: i64,
+) -> rusqlite::Result<i64> {
+    transaction.execute(
+        "INSERT INTO snippets
+         (title_cipher, content_cipher, content_kind, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?4)",
+        params![title_cipher, content_cipher, kind.storage_key(), now],
+    )?;
+    let snippet_id = transaction.last_insert_rowid();
+    insert_snippet_tags(cipher, transaction, snippet_id, &draft.tags)?;
+    Ok(snippet_id)
+}
+
+fn insert_snippet_tags(
+    cipher: &Cipher,
+    transaction: &rusqlite::Transaction<'_>,
+    snippet_id: i64,
+    tags: &[Tag],
+) -> rusqlite::Result<()> {
+    for (tag_index, tag) in tags.iter().enumerate() {
+        let tag_cipher = cipher
+            .seal(&tag.name, crypto::SNIPPET_TAG)
+            .map_err(crypto_error)?;
+        let normalized_cipher = cipher
+            .seal(&tag.normalized, crypto::SNIPPET_TAG_NORMALIZED)
+            .map_err(crypto_error)?;
+        transaction.execute(
+            "INSERT INTO snippet_tags
+             (snippet_id, tag_index, tag_cipher, normalized_cipher)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![snippet_id, tag_index as i64, tag_cipher, normalized_cipher],
+        )?;
+    }
+    Ok(())
 }
 
 fn stored_content_kind(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<ContentKind> {
@@ -3034,6 +3098,45 @@ mod tests {
         assert!(history.remove_catalog_profile(profile_id).unwrap());
         assert!(history.effective_icon(profile_id).unwrap().is_none());
         assert!(history.auto_icon_png(profile_id).unwrap().is_none());
+    }
+
+    #[test]
+    fn insert_snippets_saves_all_items_and_tags_in_one_batch() {
+        let db = TempDb::new();
+        let mut history = open(&db.0);
+        let drafts = vec![
+            crate::snippets::draft("Primo", "{\"a\": 1}", "#Lavoro, #JSON").unwrap(),
+            crate::snippets::draft("Secondo", "testo", "").unwrap(),
+        ];
+
+        assert_eq!(history.insert_snippets(&drafts).unwrap(), 2);
+        let snippets = history.snippets().unwrap();
+        assert_eq!(snippets.len(), 2);
+        assert!(
+            snippets
+                .iter()
+                .all(|snippet| snippet.created_at > 0 && snippet.created_at == snippet.updated_at)
+        );
+        assert_eq!(
+            snippets
+                .iter()
+                .find(|snippet| snippet.title == "Primo")
+                .unwrap()
+                .tags
+                .iter()
+                .map(|tag| tag.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["JSON", "Lavoro"]
+        );
+        let stored_title: Vec<u8> = history
+            .connection
+            .query_row(
+                "SELECT title_cipher FROM snippets WHERE content_kind = 'json'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_ne!(stored_title, b"Primo");
     }
 
     #[test]
