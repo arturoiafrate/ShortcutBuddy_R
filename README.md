@@ -2,7 +2,7 @@
 
 ShortcutBuddy_R is a Windows-first Rust rewrite of [ShortcutBuddy](https://github.com/arturoiafrate/shortcutbuddy). Its goal is to show keyboard shortcuts for the active application and recall recent clipboard text and images without leaving the keyboard.
 
-**Status:** M1 and M2 complete; M3 catalog work in progress.
+**Status:** M1, M2 and M3 complete; M4 is in progress.
 The Windows executable
 shows a Slint overlay with shortcuts for Chrome or Notepad, detected from the
 foreground process. Other apps use a generic shortcut list. Hold Ctrl for
@@ -24,7 +24,7 @@ again to cancel the overlay. Ctrl+Shift+F12 toggles pause and resume of the
 shortcut reminder monitor without closing the app. Clipboard controls remain
 independent. The tray menu has only **Modifica catalogo**, **Abilita/Disabilita
 cattura**, **Impostazioni…** and **Esci**. US keyboard-layout and mixed-DPI
-behavior still require verification on a Windows desktop.
+behavior have been verified on Windows.
 In a catalog overlay, F2 toggles the selected shortcut's favorite and updates
 the favorites row. F3 starts a default-key restore; press Enter to confirm or
 Esc to cancel.
@@ -236,6 +236,11 @@ cargo run --locked
 Debug builds keep the console for diagnostics. To create a Windows executable
 without a console window, run `cargo build --release --locked` and launch
 `target\release\shortcutbuddy-r.exe`.
+
+Tagged versions (`v*`) publish a portable Windows x64 ZIP on GitHub Releases.
+The ZIP contains the release executable and this README. It does not install
+the app or remove user data; application data remains in
+`%LOCALAPPDATA%\ShortcutBuddy`.
 
 The shortcut monitor starts active. Ctrl itself is not swallowed. Clipboard
 contents are not read while capture is disabled or paused.

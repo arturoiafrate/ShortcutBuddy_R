@@ -90,10 +90,13 @@ and pasting images with third-party applications.
 | M4 — Stable Windows release | Existing snippet folders, settings, Italian and English UI, configurable hotkeys, notifications, update checks and Windows distribution. | On a clean machine without Rust, install the app, import a profile and complete the main flows by keyboard. Compare overlay latency, idle CPU and resident memory with Java. |
 | M5 — Second platform | Implement one macOS or Linux desktop adapter on available test hardware. | Document tested clipboard, hotkey, foreground detection and input capabilities. Allow manual profile selection or read-only shortcut lookup when native capabilities are unavailable. |
 
-**Current status:** M2 and M3 are complete. M3 includes the Java catalog,
-favorites, usage ranking, default-key restoration, and profile and shortcut
-editors. The remaining M1 desktop checks are US keyboard layout and mixed-DPI
-behavior on Windows.
+**Current status:** M1, M2 and M3 are complete. The remaining M1 desktop
+checks (US keyboard layout and mixed-DPI behavior) were verified on Windows.
+M3 includes the Java catalog, favorites, usage ranking, default-key restoration,
+and profile and shortcut editors. M4 is in progress; configurable hotkeys and
+Italian/English UI are already implemented. The first distribution step is a
+portable Windows ZIP; installer and uninstaller behavior remain out of scope
+for that step.
 
 Clipboard pins and expiration are complete. Clipboard image snapshots are also
 implemented: PNG is stored encrypted at rest and restored as registered `PNG`
