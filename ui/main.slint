@@ -3575,6 +3575,8 @@
         in property<bool> buddybar-search-content;
         in property<bool> buddybar-search-apps;
         in property<bool> buddybar-close-after-execution;
+        in property<bool> buddybar-shell-enabled;
+        in property<int> buddybar-shell-terminal;
         in property<[string]> shortcut-exclusions;
         in property<[string]> clipboard-exclusions;
         in-out property<string> shortcut-exclusion-draft;
@@ -3625,7 +3627,7 @@
             : root.tab == 2 ? 515px
             : root.tab == 4 ? root.exclusions-height
             : root.tab == 5 ? (360px + (root.transfer-status != "" ? 52px : 0px))
-            : root.tab == 6 ? 500px
+            : root.tab == 6 ? 571px
             : root.tab == 3 ? 470px
             : 315px;
 
@@ -5166,7 +5168,7 @@
                         }
                         Rectangle {
                             width: 100%;
-                            height: 141px;
+                            height: 212px;
                             background: #ffffff03;
                             border-width: 1px;
                             border-color: #292e3d;
@@ -5237,6 +5239,60 @@
                                             SettingsSwitch {
                                                 checked: root.buddybar-search-content;
                                                 toggled => { root.action(38, 0, "", ""); }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                                Rectangle {
+                                    height: 70px;
+                                    HorizontalLayout {
+                                        height: 100%;
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 10px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: "Shell";
+                                                color: #dce2ff;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: @tr("Digita > comando e premi Invio. Il terminale resta aperto.");
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                ManagerButton {
+                                                    width: 86px;
+                                                    height: 34px;
+                                                    label: "PowerShell";
+                                                    selected: root.buddybar-shell-terminal == 0;
+                                                    clicked => { root.action(42, 0, "", ""); }
+                                                }
+                                                ManagerButton {
+                                                    width: 54px;
+                                                    height: 34px;
+                                                    label: "CMD";
+                                                    selected: root.buddybar-shell-terminal == 1;
+                                                    clicked => { root.action(42, 1, "", ""); }
+                                                }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SettingsSwitch {
+                                                checked: root.buddybar-shell-enabled;
+                                                toggled => { root.action(41, 0, "", ""); }
                                             }
                                         }
                                     }
@@ -5588,6 +5644,8 @@
         in property<int> results-height;
         in property<int> selected-y;
         in property<bool> compact;
+        in property<bool> shell-mode;
+        in property<string> message;
         callback action(int, int, string);
         public function focus_search() {
             search-input.focus();
@@ -5677,7 +5735,9 @@
                 if root.results.length == 0: Text {
                     x: 16px;
                     y: 14px;
-                    text: root.query == "" ? @tr("Inizia a scrivere per cercare.") : @tr("Nessun risultato.");
+                    width: parent.width - 32px;
+                    wrap: word-wrap;
+                    text: root.message != "" ? root.message : (root.query == "" ? @tr("Inizia a scrivere per cercare.") : @tr("Nessun risultato."));
                     color: #8c93a8;
                     font-size: 11px;
                 }
@@ -5727,7 +5787,7 @@
                                         Rectangle {
                                             width: 30px;
                                             height: 30px;
-                                            background: row.kind == 3 ? #283550 : (row.kind == 1 || row.glyph == "✎" ? #267c5c : (row.glyph == "▤" ? #9c6a2c : (row.glyph == "⚙" ? #596173 : #596cbb)));
+                                            background: row.kind == 4 ? #364471 : (row.kind == 3 ? #283550 : (row.kind == 1 || row.glyph == "✎" ? #267c5c : (row.glyph == "▤" ? #9c6a2c : (row.glyph == "⚙" ? #596173 : #596cbb))));
                                             border-width: 1px;
                                             border-color: #ffffff1a;
                                             border-radius: 10px;
@@ -5735,7 +5795,7 @@
                                                 width: 100%;
                                                 height: 100%;
                                                 text: row.has-icon ? "" : row.glyph;
-                                                font-family: "Segoe UI Symbol";
+                                                font-family: row.kind == 4 ? "Consolas" : "Segoe UI Symbol";
                                                 color: #e2e8ff;
                                                 font-size: 15px;
                                                 horizontal-alignment: center;
@@ -5766,6 +5826,7 @@
                                             width: 100%;
                                             text: row.detail;
                                             color: #8c93a8;
+                                            font-family: root.shell-mode ? "Consolas" : "Segoe UI";
                                             font-size: 10px;
                                             overflow: elide;
                                         }
@@ -5807,8 +5868,13 @@
                     padding-left: 18px;
                     spacing: 20px;
                     alignment: start;
-                    Text { text: @tr("↑ ↓ seleziona"); color: #c2c8da; font-size: 11px; vertical-alignment: center; }
-                    Text { text: @tr("Invio apri"); color: #c2c8da; font-size: 11px; vertical-alignment: center; }
+                    if root.results.length > 1 && root.message == "": Text { text: @tr("↑ ↓ seleziona"); color: #c2c8da; font-size: 11px; vertical-alignment: center; }
+                    if root.results.length > 0: Text {
+                        text: root.message != "" ? root.message : (root.shell-mode ? @tr("Invio esegui subito") : @tr("Invio apri"));
+                        color: root.message != "" ? #fda4af : #c2c8da;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
                     Text { text: @tr("Esc chiudi"); color: #c2c8da; font-size: 11px; vertical-alignment: center; }
                 }
             }

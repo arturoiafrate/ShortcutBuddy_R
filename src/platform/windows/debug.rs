@@ -172,6 +172,7 @@ pub(crate) struct Runtime {
     pub(crate) clipboard: MockClipboard,
     pub(crate) delivered: Vec<Delivery>,
     pub(crate) opened: Vec<String>,
+    pub(crate) shell_launches: Vec<(&'static str, Option<String>)>,
     pub(crate) real_target: Option<isize>,
 }
 
@@ -186,6 +187,7 @@ impl Runtime {
             clipboard: MockClipboard::Empty,
             delivered: Vec::new(),
             opened: Vec::new(),
+            shell_launches: Vec::new(),
             real_target: None,
         }
     }
@@ -613,7 +615,9 @@ fn single_key(name: &str) -> Option<KeySpec> {
 
 fn slint_target() -> Option<&'static str> {
     with_runtime(|runtime| {
-        if runtime.catalog_editor_visible {
+        if runtime.buddybar_visible {
+            Some("buddybar")
+        } else if runtime.catalog_editor_visible {
             Some("catalog-editor")
         } else if runtime.snippet_editor_visible {
             Some("snippet-editor")
@@ -629,6 +633,7 @@ fn slint_target() -> Option<&'static str> {
 
 fn dispatch_to_slint(target: &str, text: &str, down: bool) {
     match target {
+        "buddybar" => ui::dispatch_buddybar_key(text, down),
         "catalog-editor" => ui::dispatch_catalog_key(text, down),
         "snippet-editor" | "history" => ui::dispatch_history_key(text, down),
         "overlay" => ui::dispatch_overlay_key(text, down),
@@ -978,6 +983,8 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "settings-toggle-buddybar-content" => handle_settings_action(38, 0, "", ""),
         "settings-toggle-buddybar-apps" => handle_settings_action(39, 0, "", ""),
         "settings-toggle-buddybar-close" => handle_settings_action(40, 0, "", ""),
+        "settings-toggle-buddybar-shell" => handle_settings_action(41, 0, "", ""),
+        "settings-set-buddybar-shell-terminal" => handle_settings_action(42, index, "", ""),
         "open-catalog-editor" => open_catalog_editor(),
         "open-settings" => open_settings(),
         "settings-tab" => handle_settings_action(0, index, "", ""),
@@ -1128,6 +1135,8 @@ fn snapshot() -> Value {
             "buddybar_search_content": runtime.settings.buddybar_search_content(),
             "buddybar_search_apps": runtime.settings.buddybar_search_apps(),
             "buddybar_close_after_execution": runtime.settings.buddybar_close_after_execution(),
+            "buddybar_shell_enabled": runtime.settings.buddybar_shell_enabled,
+            "buddybar_shell_terminal": runtime.settings.buddybar_shell_terminal.as_str(),
             "history_destination": runtime.history_destination.map(|window| window.0),
             "snippet_editor_visible": runtime.snippet_editor_visible,
             "clipboard_editor_visible": matches!(
@@ -1248,6 +1257,7 @@ fn snapshot() -> Value {
                     }))
                 },
                 "opened": debug.opened,
+                "shell_launches": debug.shell_launches,
                 "delivered": debug.delivered.iter().map(|delivery| json!({
                     "destination": delivery.destination.map(|window| window.0),
                     "label": delivery.label,

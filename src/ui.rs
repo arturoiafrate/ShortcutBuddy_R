@@ -152,6 +152,8 @@ pub(crate) struct SettingsView {
     pub(crate) buddybar_search_content: bool,
     pub(crate) buddybar_search_apps: bool,
     pub(crate) buddybar_close_after_execution: bool,
+    pub(crate) buddybar_shell_enabled: bool,
+    pub(crate) buddybar_shell_terminal: i32,
     pub(crate) shortcut_exclusions: Vec<String>,
     pub(crate) clipboard_exclusions: Vec<String>,
     pub(crate) shortcut_exclusion_draft: String,
@@ -577,7 +579,14 @@ pub(crate) fn init_buddybar(
     Ok(())
 }
 
-pub(crate) fn set_buddybar(query: &str, rows: &[BuddybarRowView], selected: usize, compact: bool) {
+pub(crate) fn set_buddybar(
+    query: &str,
+    rows: &[BuddybarRowView],
+    selected: usize,
+    compact: bool,
+    shell_mode: bool,
+    message: &str,
+) {
     BUDDYBAR.with(|buddybar| {
         if let Some(component) = buddybar.borrow().as_ref() {
             let results_height = 10
@@ -611,6 +620,8 @@ pub(crate) fn set_buddybar(query: &str, rows: &[BuddybarRowView], selected: usiz
             component.set_results_height(results_height);
             component.set_selected_y(selected_y);
             component.set_compact(compact);
+            component.set_shell_mode(shell_mode);
+            component.set_message(message.into());
         }
     });
 }
@@ -696,6 +707,8 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_buddybar_search_content(view.buddybar_search_content);
             component.set_buddybar_search_apps(view.buddybar_search_apps);
             component.set_buddybar_close_after_execution(view.buddybar_close_after_execution);
+            component.set_buddybar_shell_enabled(view.buddybar_shell_enabled);
+            component.set_buddybar_shell_terminal(view.buddybar_shell_terminal);
             component.set_shortcut_exclusions(string_model(&view.shortcut_exclusions));
             component.set_clipboard_exclusions(string_model(&view.clipboard_exclusions));
             component.set_shortcut_exclusion_draft(view.shortcut_exclusion_draft.into());
@@ -1364,6 +1377,16 @@ fn dispatch_key_to(window: &slint::Window, text: &str, down: bool) {
         WindowEvent::KeyReleased { text: text.into() }
     };
     let _ = window.dispatch_event_with_result(event);
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn dispatch_buddybar_key(text: &str, down: bool) {
+    BUDDYBAR.with(|buddybar| {
+        if let Some(component) = buddybar.borrow().as_ref() {
+            component.invoke_focus_search();
+            dispatch_key_to(component.window(), text, down);
+        }
+    });
 }
 
 #[cfg(debug_assertions)]

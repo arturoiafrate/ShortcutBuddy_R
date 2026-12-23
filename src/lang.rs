@@ -630,6 +630,27 @@ const EN_PAIRS: &[(&str, &str)] = &[
     ("Menu Start", "Start menu"),
     ("Microsoft Store", "Microsoft Store"),
     ("App di test", "Test app"),
+    ("MODULO SHELL", "SHELL MODULE"),
+    ("Esegui in PowerShell", "Run in PowerShell"),
+    ("Esegui in CMD", "Run in CMD"),
+    ("Apri PowerShell", "Open PowerShell"),
+    ("Apri CMD", "Open CMD"),
+    (
+        "Apri il terminale senza eseguire un comando.",
+        "Open the terminal without running a command.",
+    ),
+    (
+        "Attiva Shell in Impostazioni → Buddybar → Azioni disponibili.",
+        "Enable Shell in Settings → Buddybar → Available actions.",
+    ),
+    (
+        "Scrivi un comando dopo il prefisso > seguito da uno spazio.",
+        "Type a command after the > prefix and a space.",
+    ),
+    (
+        "Impossibile aprire il terminale.",
+        "Could not open the terminal.",
+    ),
 ];
 
 #[cfg(test)]

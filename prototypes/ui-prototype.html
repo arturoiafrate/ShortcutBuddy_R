@@ -1090,6 +1090,8 @@
       align-items: flex-end;
       gap: 5px;
     }
+    .setting-control.shell-controls { flex-flow: row wrap; align-items: center; gap: 9px; }
+    .shell-toggle { display: flex; align-items: center; gap: 9px; }
     .setting-value {
       min-width: 70px;
       color: #dce2ff;
@@ -1495,6 +1497,7 @@
     .command-input input::placeholder { color: var(--faint); }
     .command-shortcut { display: flex; flex: 0 0 auto; gap: 4px; }
     .command-results { display: grid; min-height: 0; gap: 4px; padding: 10px; overflow: auto; }
+    .command-window [hidden] { display: none; }
     .command-label {
       padding: 8px 8px 3px;
       color: var(--faint);
@@ -1535,6 +1538,7 @@
     .command-app-icon.snippet { color: #b5f0d2; background: #267c5c; }
     .command-app-icon.catalog { color: #ffe1a6; background: #9c6a2c; }
     .command-app-icon.settings { color: #d3d8e8; background: #596173; }
+    .command-app-icon.shell { color: #dce2ff; background: #364471; font-family: Consolas, monospace; }
     .command-app-icon.chrome { background: radial-gradient(circle, #f8d64e 0 24%, #3b9c68 26% 48%, #4285f4 50% 73%, #dc4c42 75%); }
     .command-app-icon.explorer { color: #ffe092; background: linear-gradient(160deg, #69b8ec 0 42%, #f3c45f 43%); }
     .command-app-icon.notepad { color: #d5eeff; background: #3574aa; }
@@ -1542,6 +1546,11 @@
     .command-result-copy strong { display: block; overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
     .command-result-copy small { display: block; margin-top: 2px; color: var(--faint); font-size: 10px; }
     .command-result kbd { color: #9ba4bd; }
+    .command-shell-action { width: 100%; text-align: left; cursor: pointer; }
+    .command-shell-action:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .command-shell-action code { color: #b7c5ff; font: 12px Consolas, monospace; overflow-wrap: anywhere; }
+    .command-message { margin: 0; padding: 8px; color: var(--muted); font-size: 12px; }
+    #command-shell-feedback { color: var(--green); overflow-wrap: anywhere; }
     .command-foot {
       display: flex;
       flex-wrap: wrap;
@@ -1984,6 +1993,19 @@ ORDER BY created_at DESC;'>
                   <span class="command-shortcut"><kbd>Ctrl</kbd><kbd>\</kbd></span>
                 </label>
                 <div class="command-results">
+                  <div id="command-shell-results" hidden>
+                    <div class="command-label">MODULO SHELL</div>
+                    <button class="command-result command-shell-action selected" id="command-shell-action" type="button" hidden>
+                      <span class="command-app-icon shell" aria-hidden="true">&gt;_</span>
+                      <span class="command-result-copy">
+                        <strong id="command-shell-title"></strong>
+                        <small><code id="command-shell-preview"></code></small>
+                      </span>
+                      <kbd aria-hidden="true">Invio</kbd>
+                    </button>
+                    <p class="command-message" id="command-shell-hint" role="status" hidden></p>
+                    <p class="command-message" id="command-shell-feedback" role="status" hidden></p>
+                  </div>
                   <div class="command-label">SHORTCUTBUDDY</div>
                   <div class="command-result selected">
                     <span class="command-app-icon clipboard" aria-hidden="true">▣</span>
@@ -2024,12 +2046,18 @@ ORDER BY created_at DESC;'>
                     <span class="command-app-icon notepad" aria-hidden="true">▤</span>
                     <span class="command-result-copy"><strong>Blocco note</strong><small>Applicazione installata</small></span>
                   </div>
+                  <p class="command-message" id="command-search-empty" hidden>Nessun risultato.</p>
                 </div>
-                <footer class="command-foot"><span><b>↑ ↓</b> seleziona</span><span><b>Invio</b> apri</span><span><b>Esc</b> chiudi</span></footer>
+                <footer class="command-foot">
+                  <span id="command-search-nav"><b>↑ ↓</b> seleziona</span>
+                  <span id="command-search-enter"><b>Invio</b> apri</span>
+                  <span id="command-shell-enter" hidden><b>Invio</b> esegui subito</span>
+                  <span><b>Esc</b> chiudi</span>
+                </footer>
               </section>
             </div>
           </div>
-          <p class="prototype-note">Mock grafico con dati dimostrativi: la barra mostra nome e icona per ogni app. La ricerca e l’avvio delle app non sono collegati al sistema.</p>
+          <p class="prototype-note">Per provare Shell, attiva il modulo in <b>Impostazioni → Buddybar → Azioni disponibili</b>. Poi cerca <code>Shell</code> o digita <code>&gt; echo Ciao</code> e premi Invio. Il mock non avvia app o terminali.</p>
         </section>
 
         <section class="page" id="settings">
@@ -2159,8 +2187,8 @@ ORDER BY created_at DESC;'>
                       </div>
                     </div>
                     <header class="settings-pane-head" style="margin-top:18px">
-                      <h3>Risultati</h3>
-                      <p>Scegli le fonti che Buddybar può cercare.</p>
+                      <h3>Azioni disponibili</h3>
+                      <p>Scegli quali risultati e azioni mostrare nella Buddybar.</p>
                     </header>
                     <div class="settings-group">
                       <div class="setting-row">
@@ -2176,6 +2204,22 @@ ORDER BY created_at DESC;'>
                           <p>Mostra icona e nome delle app disponibili e consente di avviarle.</p>
                         </div>
                         <input type="checkbox" checked aria-label="Cerca e avvia app installate">
+                      </div>
+                      <div class="setting-row">
+                        <div class="setting-copy">
+                          <strong id="setting-shell-label">Shell</strong>
+                          <p>Cerca Shell per aprire il terminale. Digita <code>&gt; comando</code> e premi Invio per eseguirlo. Il terminale resta aperto.</p>
+                        </div>
+                        <div class="setting-control shell-controls">
+                          <div class="settings-segments" role="group" aria-label="Terminale Shell">
+                            <button class="settings-segment active" type="button" data-shell-terminal="PowerShell" aria-pressed="true">PowerShell</button>
+                            <button class="settings-segment" type="button" data-shell-terminal="CMD" aria-pressed="false">CMD</button>
+                          </div>
+                          <div class="shell-toggle">
+                            <span class="setting-value" id="setting-shell-state">Disattivato</span>
+                            <button class="settings-switch" id="setting-shell" type="button" role="switch" aria-checked="false" aria-labelledby="setting-shell-label"><span></span></button>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </section>
@@ -4414,6 +4458,8 @@ ORDER BY created_at DESC;'>
       scale: 100,
       animations: "system",
       buddybarMode: "expanded",
+      shellEnabled: false,
+      shellTerminal: "PowerShell",
       capture: false,
       captureImages: true,
       retention: 30,
@@ -4466,6 +4512,13 @@ ORDER BY created_at DESC;'>
     const buddybarModeButtons = [...document.querySelectorAll("[data-buddybar-mode]")];
     const commandWindow = document.querySelector("#command-window");
     const commandSearch = document.querySelector("#command-search");
+    const commandSearchRows = commandWindow.querySelectorAll(".command-results > :is(.command-label, .command-result)");
+    const commandShellResults = document.querySelector("#command-shell-results");
+    const commandShellAction = document.querySelector("#command-shell-action");
+    const commandShellHint = document.querySelector("#command-shell-hint");
+    const commandShellFeedback = document.querySelector("#command-shell-feedback");
+    const settingsShellToggle = document.querySelector("#setting-shell");
+    const shellTerminalButtons = [...document.querySelectorAll("[data-shell-terminal]")];
     const settingsCaptureToggle = document.querySelector("#setting-capture");
     const settingsCaptureImagesToggle = document.querySelector("#setting-capture-images");
     const settingsFailToggle = document.querySelector("#settings-fail-toggle");
@@ -4634,6 +4687,15 @@ ORDER BY created_at DESC;'>
       const bytes = settingsEntries.reduce((total, entry) => total + entry.bytes, 0);
       document.querySelector("#settings-clipboard-summary").textContent =
         `Cronologia demo: ${settingsEntries.length} voci · ${formatSettingsMiB(bytes)} · ${pinned} fissate`;
+      settingsShellToggle.classList.toggle("on", settingsState.shellEnabled);
+      settingsShellToggle.setAttribute("aria-checked", String(settingsState.shellEnabled));
+      document.querySelector("#setting-shell-state").textContent = settingsState.shellEnabled ? "Attivato" : "Disattivato";
+      shellTerminalButtons.forEach(button => {
+        const active = button.dataset.shellTerminal === settingsState.shellTerminal;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+      renderBuddybarMode();
       renderSettingsHotkeys();
       renderSettingsExclusions();
     }
@@ -4739,7 +4801,9 @@ ORDER BY created_at DESC;'>
     }));
 
     function renderBuddybarMode() {
-      const hasQuery = Boolean(commandSearch.value.trim());
+      const input = commandSearch.value;
+      const query = input.trim().toLowerCase();
+      const hasQuery = Boolean(query);
       commandWindow.classList.toggle("compact", settingsState.buddybarMode === "compact");
       commandWindow.classList.toggle("has-query", hasQuery);
       buddybarModeButtons.forEach(button => {
@@ -4747,6 +4811,40 @@ ORDER BY created_at DESC;'>
         button.classList.toggle("active", active);
         button.setAttribute("aria-pressed", String(active));
       });
+
+      const shellMode = input.startsWith("> ");
+      const command = shellMode ? input.slice(2).trim() : "";
+      const shellMatch = settingsState.shellEnabled && hasQuery && "shell".startsWith(query);
+      const shellReady = settingsState.shellEnabled && (shellMatch || Boolean(command));
+      const terminal = settingsState.shellTerminal;
+      commandShellResults.hidden = !shellMode && !shellMatch;
+      commandShellAction.hidden = !shellReady;
+      commandShellHint.hidden = !shellMode || shellReady;
+      commandShellFeedback.hidden = true;
+      document.querySelector("#command-shell-title").textContent = command ? `Esegui in ${terminal}` : `Apri ${terminal}`;
+      document.querySelector("#command-shell-preview").textContent = command || "Apri il terminale senza eseguire un comando.";
+      commandShellHint.textContent = settingsState.shellEnabled
+        ? "Scrivi un comando dopo il prefisso > seguito da uno spazio."
+        : "Il modulo Shell è disattivato. Attivalo in Impostazioni → Buddybar → Azioni disponibili.";
+
+      let label;
+      let hasMatches = false;
+      for (const row of commandSearchRows) {
+        if (row.classList.contains("command-label")) {
+          label = row;
+          label.hidden = true;
+          continue;
+        }
+        row.hidden = shellMode || !row.querySelector(".command-result-copy").textContent.toLowerCase().includes(query);
+        if (!row.hidden) {
+          label.hidden = false;
+          hasMatches = true;
+        }
+      }
+      document.querySelector("#command-search-empty").hidden = shellMode || shellMatch || hasMatches;
+      document.querySelector("#command-search-nav").hidden = !hasMatches;
+      document.querySelector("#command-search-enter").hidden = shellReady || !hasMatches;
+      document.querySelector("#command-shell-enter").hidden = !shellReady || !shellMode;
     }
 
     buddybarModeButtons.forEach(button => button.addEventListener("click", () => {
@@ -4754,6 +4852,33 @@ ORDER BY created_at DESC;'>
       renderBuddybarMode();
     }));
     commandSearch.addEventListener("input", renderBuddybarMode);
+    commandShellAction.addEventListener("click", () => {
+      if (commandShellAction.hidden) return;
+      const terminal = settingsState.shellTerminal;
+      const command = commandSearch.value.startsWith("> ") ? commandSearch.value.slice(2).trim() : "";
+      commandShellFeedback.textContent = command
+        ? `Simulazione: ${terminal} esegue «${command}» e resta aperto.`
+        : `Simulazione: ${terminal} si apre senza eseguire comandi.`;
+      commandShellFeedback.hidden = false;
+    });
+    commandWindow.addEventListener("keydown", event => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        commandSearch.value = "";
+        renderBuddybarMode();
+        commandSearch.focus();
+      } else if (event.key === "Enter" && event.target === commandSearch && !commandShellAction.hidden) {
+        event.preventDefault();
+        commandShellAction.click();
+      }
+    });
+
+    settingsShellToggle.addEventListener("click", () => {
+      settingsTrySave(() => { settingsState.shellEnabled = !settingsState.shellEnabled; });
+    });
+    shellTerminalButtons.forEach(button => button.addEventListener("click", () => {
+      settingsTrySave(() => { settingsState.shellTerminal = button.dataset.shellTerminal; });
+    }));
 
     settingsCaptureToggle.addEventListener("click", () => {
       settingsTrySave(() => { settingsState.capture = !settingsState.capture; });
@@ -4976,7 +5101,6 @@ ORDER BY created_at DESC;'>
     }, true);
 
     renderSettings();
-    renderBuddybarMode();
 
     renderCatalog();
     const initialCatalogShortcut = currentCatalogProfile()?.shortcuts.find(item => item.id === catalogSelectedShortcutId);

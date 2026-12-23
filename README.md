@@ -45,10 +45,21 @@ results come from Start Menu shortcuts and registered Windows apps; selecting
 one launches it. Windows shell icons are shown when available. The UI design
 reference is `prototypes/ui-prototype.html` (Barra comandi).
 
+**Shell:** In Settings → Buddybar → Available actions, enable **Shell** and
+select **PowerShell** (the default) or **CMD** on the same row. The module is
+off by default. Search for `Shell` to open the selected terminal without a
+command. To run a command, type `> echo Hello` and press Enter. Buddybar shows
+the selected terminal and command before you run it. Enter runs the command
+immediately and leaves the terminal open. Type a space after `>`: without it,
+Buddybar treats the text as a regular search. An empty command does not launch
+a terminal.
+
 **Continuation:** This feature remains on `feature/command-bar-mock`; do not
 merge it into `main` yet. The simulated debug smoke suite covers search,
 selection, clipboard-only restore, snippet delivery and cancellation after a
-focus change. Before finishing the feature, verify the physical hotkey with
+focus change, and Shell routing and settings. Before finishing the feature,
+verify that Shell opens a visible terminal and leaves it open after execution.
+Also verify the physical hotkey with
 IT/US layouts, focus and placement across monitors and mixed DPI, installed
 app discovery/launch and icon fallbacks with real apps, and visual rendering
 on a Windows desktop. Further Buddybar work can continue on this same branch.
@@ -325,6 +336,7 @@ with `cmd`:
 | `buddybar-query` | `text` | updates Buddybar's clipboard, snippet, app, and catalog search results |
 | `buddybar-select` | `index` | executes the selected simulated result |
 | `buddybar-close` | none | closes Buddybar |
+| `action` (Shell settings) | `name` = `settings-toggle-buddybar-shell` or `settings-set-buddybar-shell-terminal` (`index` 0 PowerShell, 1 CMD) | changes the Buddybar Shell preferences |
 | `wait` | `ms` | lets real timers (configured preview delay, 10 ms delivery) run |
 | `target-reset` | — | clears the `--real-io` target log |
 | `quit` | — | exits the app cleanly |
@@ -337,7 +349,9 @@ In simulated mode the shortcuts and pastes that would be sent to the
 destination are recorded in `debug.delivered` instead of reaching the desktop;
 foreground windows are virtual and the clipboard lives in memory. Quick
 actions that open links or compose email are recorded in `debug.opened` and
-never launch external applications in debug builds.
+never launch external applications in debug mode. Buddybar Shell records
+the terminal and command in `debug.shell_launches` instead of starting a
+process, including in `--real-io`.
 
 Run the automated acceptance script after building:
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add an optional Shell action to Buddybar. Search for Shell to open PowerShell
+  or CMD, or type `> command` and press Enter to run a command and keep the
+  terminal open. Enable Shell and choose the terminal in Buddybar settings.
+
 - Add a configurable Buddybar command window with compact and expanded modes,
   clipboard and snippet search, installed-app search from Start Menu shortcuts
   and registered Windows apps, plus actions for the clipboard manager, snippets,

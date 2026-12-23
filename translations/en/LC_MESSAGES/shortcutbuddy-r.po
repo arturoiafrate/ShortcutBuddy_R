@@ -568,6 +568,12 @@ msgstr "↑ ↓ select"
 msgid "Invio apri"
 msgstr "Enter open"
 
+msgid "Invio esegui subito"
+msgstr "Enter run now"
+
+msgid "Digita > comando e premi Invio. Il terminale resta aperto."
+msgstr "Type > command and press Enter. The terminal stays open."
+
 msgid "Esc chiudi"
 msgstr "Esc close"
 

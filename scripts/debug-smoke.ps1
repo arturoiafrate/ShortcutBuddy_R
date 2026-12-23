@@ -1592,9 +1592,43 @@ function Test-BuddybarMode {
         $s = Get-State $app
         Assert-True ($s.debug.delivered.Count -eq ($before + 1) -and $s.runtime.buddybar_visible -eq $false) 'Buddybar cancels snippet delivery after a focus change'
 
+        Assert-True (!$s.runtime.buddybar_shell_enabled -and $s.runtime.buddybar_shell_terminal -eq 'powershell') 'Shell starts disabled with PowerShell selected'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '> echo hello' } | Out-Null
+        Invoke-Command $app 'key' @{ key = 'Enter' } | Out-Null
+        Assert-True ((Get-State $app).debug.shell_launches.Count -eq 0) 'disabled Shell cannot launch a command'
+
+        Invoke-Action $app 'settings-toggle-buddybar-shell' | Out-Null
+        foreach ($query in @('>echo hello', '> ', '> echo cancelled')) {
+            Invoke-Action $app 'buddybar-query' @{ text = $query } | Out-Null
+            $key = if ($query -eq '> echo cancelled') { 'Esc' } else { 'Enter' }
+            Invoke-Command $app 'key' @{ key = $key } | Out-Null
+        }
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_visible -and $s.debug.shell_launches.Count -eq 0) 'missing space, empty command and Escape do not launch Shell'
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '> echo hello' } | Out-Null
+        Invoke-Command $app 'key' @{ key = 'Enter' } | Out-Null
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_visible -and $s.debug.shell_launches.Count -eq 1) 'Enter launches Shell and closes Buddybar'
+        Assert-True ($s.debug.shell_launches[0][0] -eq 'powershell' -and $s.debug.shell_launches[0][1] -eq 'echo hello') 'PowerShell receives the exact command without the prefix'
+
+        Invoke-Action $app 'settings-set-buddybar-shell-terminal' @{ index = 1 } | Out-Null
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = 'Shell' } | Out-Null
+        Invoke-Command $app 'key' @{ key = 'Enter' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.shell_launches.Count -eq 2 -and $s.debug.shell_launches[1][0] -eq 'cmd' -and $null -eq $s.debug.shell_launches[1][1]) 'searching for Shell opens CMD without a command'
+
         $quit = Invoke-Command $app 'quit'
         Assert-True ($quit.ok -eq $true) 'Buddybar app quits'
         Assert-True ($app.Process.WaitForExit(5000)) 'Buddybar app exits'
+        $app = Start-DebugApp $dataDir
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_shell_enabled -and $s.runtime.buddybar_shell_terminal -eq 'cmd') 'Shell preferences survive restart'
+        Invoke-Command $app 'quit' | Out-Null
+        Assert-True ($app.Process.WaitForExit(5000)) 'restarted Buddybar app exits'
         $app = $null
     } finally {
         Stop-DebugApp $app

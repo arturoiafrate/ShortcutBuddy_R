@@ -16,6 +16,8 @@ pub(crate) const BUDDYBAR_MODE_KEY: &str = "buddybar_mode";
 pub(crate) const BUDDYBAR_SEARCH_CONTENT_KEY: &str = "buddybar_search_content";
 pub(crate) const BUDDYBAR_SEARCH_APPS_KEY: &str = "buddybar_search_apps";
 pub(crate) const BUDDYBAR_CLOSE_AFTER_EXECUTION_KEY: &str = "buddybar_close_after_execution";
+pub(crate) const BUDDYBAR_SHELL_ENABLED_KEY: &str = "buddybar_shell_enabled";
+pub(crate) const BUDDYBAR_SHELL_TERMINAL_KEY: &str = "buddybar_shell_terminal";
 pub(crate) const SHORTCUT_EXCLUSIONS_KEY: &str = "reminder_excluded_apps";
 pub(crate) const CLIPBOARD_EXCLUSIONS_KEY: &str = "clipboard_excluded_apps";
 pub(crate) const ANIMATIONS_KEY: &str = "ui_animations";
@@ -132,6 +134,37 @@ impl BuddybarMode {
         match self {
             Self::Compact => 0,
             Self::Expanded => 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum ShellTerminal {
+    #[default]
+    PowerShell,
+    Cmd,
+}
+
+impl ShellTerminal {
+    pub(crate) fn from_index(index: i32) -> Option<Self> {
+        match index {
+            0 => Some(Self::PowerShell),
+            1 => Some(Self::Cmd),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn index(self) -> i32 {
+        match self {
+            Self::PowerShell => 0,
+            Self::Cmd => 1,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::PowerShell => "powershell",
+            Self::Cmd => "cmd",
         }
     }
 }
@@ -332,6 +365,8 @@ pub(crate) struct Settings {
     buddybar_search_content: bool,
     buddybar_search_apps: bool,
     buddybar_close_after_execution: bool,
+    pub(crate) buddybar_shell_enabled: bool,
+    pub(crate) buddybar_shell_terminal: ShellTerminal,
     shortcut_exclusions: ExcludedApps,
     clipboard_exclusions: ExcludedApps,
     animations: AnimationMode,
@@ -359,6 +394,8 @@ impl Default for Settings {
             buddybar_search_content: true,
             buddybar_search_apps: true,
             buddybar_close_after_execution: true,
+            buddybar_shell_enabled: false,
+            buddybar_shell_terminal: ShellTerminal::default(),
             shortcut_exclusions: ExcludedApps::default(),
             clipboard_exclusions: ExcludedApps::default(),
             animations: AnimationMode::System,
@@ -436,6 +473,14 @@ impl Settings {
                 values.get(BUDDYBAR_CLOSE_AFTER_EXECUTION_KEY),
                 true,
             ),
+            buddybar_shell_enabled: stored_bool(values.get(BUDDYBAR_SHELL_ENABLED_KEY), false),
+            buddybar_shell_terminal: match values
+                .get(BUDDYBAR_SHELL_TERMINAL_KEY)
+                .map(String::as_str)
+            {
+                Some("cmd") => ShellTerminal::Cmd,
+                _ => ShellTerminal::PowerShell,
+            },
             shortcut_exclusions: ExcludedApps::from_json(
                 values.get(SHORTCUT_EXCLUSIONS_KEY).map(String::as_str),
             ),
