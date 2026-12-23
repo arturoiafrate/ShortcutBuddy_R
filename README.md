@@ -240,10 +240,10 @@ Debug builds keep the console for diagnostics. To create a Windows executable
 without a console window, run `cargo build --release --locked` and launch
 `target\release\shortcutbuddy-r.exe`.
 
-Pushing a version tag (`v*`) starts the Windows release workflow. It builds and
-publishes a portable Windows x64 ZIP on GitHub Releases. The ZIP contains the
-release executable and this README. It does not install the app or remove user
-data. Application data remains in `%LOCALAPPDATA%\ShortcutBuddy`.
+Pushing the `v1.0.0` version tag starts the Windows release workflow. It builds
+and publishes a portable Windows x64 ZIP on GitHub Releases. The ZIP contains
+the release executable and this README. It does not install the app or remove
+user data. Application data remains in `%LOCALAPPDATA%\ShortcutBuddy`.
 
 The shortcut monitor starts active. Ctrl itself is not swallowed. Clipboard
 contents are not read while capture is disabled or paused.
