@@ -150,6 +150,7 @@ struct Runtime {
     settings_transfer_status: String,
     settings_transfer_status_error: bool,
     update_checking: bool,
+    update_check_id: u64,
     update_result: Option<Result<update::CheckResult, ()>>,
     update_notified_version: Option<String>,
     own_clipboard_sequence: Option<u32>,
@@ -413,6 +414,7 @@ thread_local! {
     static HISTORY_PASTE_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HISTORY_FOCUS_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static UPDATE_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
+    static UPDATE_TIMEOUT_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static WRITER_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
@@ -573,6 +575,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             settings_transfer_status: String::new(),
             settings_transfer_status_error: false,
             update_checking: false,
+            update_check_id: 0,
             update_result: None,
             update_notified_version: None,
             own_clipboard_sequence: None,
@@ -675,6 +678,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     DELIVERY_TIMER.with(|timer| timer.borrow().stop());
     HISTORY_PASTE_TIMER.with(|timer| timer.borrow().stop());
     UPDATE_TIMER.with(|timer| timer.borrow().stop());
+    UPDATE_TIMEOUT_TIMER.with(|timer| timer.borrow().stop());
     WRITER_TIMER.with(|timer| timer.borrow().stop());
     writer_completions()
         .lock()
@@ -1922,8 +1926,11 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
     }
 }
 
-fn finish_update_check(result: Result<update::CheckResult, ()>, automatic: bool) {
-    let notify = with_runtime(|runtime| {
+fn finish_update_check(check_id: u64, result: Result<update::CheckResult, ()>, automatic: bool) {
+    let (completed, notify) = with_runtime(|runtime| {
+        if !update_check_is_current(runtime.update_checking, runtime.update_check_id, check_id) {
+            return (false, None);
+        }
         runtime.update_checking = false;
         let notify = if automatic {
             match &result {
@@ -1939,30 +1946,46 @@ fn finish_update_check(result: Result<update::CheckResult, ()>, automatic: bool)
             None
         };
         runtime.update_result = Some(result);
-        notify
+        (true, notify)
     });
+    if completed {
+        UPDATE_TIMEOUT_TIMER.with(|timer| timer.borrow().stop());
+    }
     refresh_settings_view();
     if let Some(version) = notify {
         show_update_notification(&version);
     }
 }
 
+fn update_check_is_current(checking: bool, active_id: u64, result_id: u64) -> bool {
+    checking && active_id == result_id
+}
+
 fn start_update_check(automatic: bool) {
-    let started = with_runtime(|runtime| {
+    let check_id = with_runtime(|runtime| {
         if runtime.update_checking {
-            return false;
+            return None;
         }
         runtime.update_checking = true;
-        true
+        runtime.update_check_id = runtime.update_check_id.wrapping_add(1);
+        Some(runtime.update_check_id)
     });
-    if !started {
+    let Some(check_id) = check_id else {
         return;
-    }
+    };
     refresh_settings_view();
+    UPDATE_TIMEOUT_TIMER.with(|timer| {
+        timer.borrow_mut().start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_secs(10),
+            move || finish_update_check(check_id, Err(()), automatic),
+        );
+    });
 
     #[cfg(debug_assertions)]
     if with_runtime(|runtime| runtime.debug.is_some()) {
         finish_update_check(
+            check_id,
             update::parse_latest_release(r#"{"tag_name":"v999.0.0"}"#, env!("CARGO_PKG_VERSION")),
             automatic,
         );
@@ -1972,12 +1995,14 @@ fn start_update_check(automatic: bool) {
     if std::thread::Builder::new()
         .name("shortcutbuddy-update-check".into())
         .spawn(move || {
-            let result = update::check_latest_release();
-            let _ = slint::invoke_from_event_loop(move || finish_update_check(result, automatic));
+            let result = std::panic::catch_unwind(update::check_latest_release).unwrap_or(Err(()));
+            let _ = slint::invoke_from_event_loop(move || {
+                finish_update_check(check_id, result, automatic)
+            });
         })
         .is_err()
     {
-        finish_update_check(Err(()), automatic);
+        finish_update_check(check_id, Err(()), automatic);
     }
 }
 
@@ -9312,6 +9337,13 @@ fn global_hotkey_modifiers_match(wants_ctrl: bool, wants_shift: bool, wants_alt:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timed_out_update_check_ignores_late_results() {
+        assert!(update_check_is_current(true, 4, 4));
+        assert!(!update_check_is_current(false, 4, 4));
+        assert!(!update_check_is_current(true, 5, 4));
+    }
 
     #[test]
     fn atomic_export_replaces_target_and_cleans_partial_files() {
