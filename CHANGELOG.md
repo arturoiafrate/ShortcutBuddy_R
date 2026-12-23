@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.0 - 2026-12-23
+
 - Add an optional automatic update check in Settings → Informazioni. It is off
   by default; when enabled, it checks at startup and every six hours. Manual
   checks remain available. Requests run in the background with Windows native
