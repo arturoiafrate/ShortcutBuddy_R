@@ -8012,7 +8012,7 @@ fn start_search() -> bool {
             .unwrap_or_else(|| {
                 crate::lang::tf(
                     "{} · ricerca · Invio seleziona · Esc pulisce/annulla",
-                    &[shortcuts::profile(profile).name.to_owned()],
+                    &[crate::lang::t(shortcuts::profile(profile).name).to_owned()],
                 )
             })
     });
@@ -8091,7 +8091,7 @@ fn clear_search_or_cancel() {
                 .unwrap_or_else(|| {
                     crate::lang::tf(
                         "{} · Spazio per cercare · rilascia Ctrl per annullare",
-                        &[shortcuts::profile(profile).name.to_owned()],
+                        &[crate::lang::t(shortcuts::profile(profile).name).to_owned()],
                     )
                 })
         });

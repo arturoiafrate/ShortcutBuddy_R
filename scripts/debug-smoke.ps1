@@ -29,7 +29,7 @@ function Start-DebugApp([string]$dataDir, [string[]]$extraArgs = @()) {
     $errorLog = Join-Path $env:TEMP ("ShortcutBuddyDebugSmoke-{0}.log" -f [guid]::NewGuid().ToString('N'))
     $portFile = Join-Path $dataDir 'debug-port.txt'
     if (Test-Path $portFile) { Remove-Item $portFile -Force }
-    $arguments = @("--debug", "--data-dir", ('"{0}"' -f $dataDir)) + $extraArgs
+    $arguments = @("--debug", "--data-dir", ('"{0}"' -f $dataDir), '--lang=it') + $extraArgs
     $process = Start-Process -FilePath $exePath -ArgumentList $arguments -PassThru -RedirectStandardError $errorLog -RedirectStandardOutput ($errorLog + '.stdout')
     for ($i = 0; $i -lt 200 -and -not (Test-Path $portFile); $i++) {
         if ($process.HasExited) { break }
@@ -122,7 +122,7 @@ function Test-SimulatedMode {
         Assert-True ($s.runtime.monitor -eq 'running') 'monitor starts running'
         Assert-True ($s.runtime.capture_enabled -eq $false) 'capture starts disabled'
         Assert-True ($s.overlay.open -eq $false) 'overlay starts hidden'
-        Assert-True ($s.overlay.entries -contains 'Copy') 'generic catalog is displayed in the overlay model'
+        Assert-True ($s.overlay.entries -contains 'Copia') 'generic catalog is displayed in the overlay model'
         Assert-True ($s.runtime.monitor -eq 'running') 'fresh debug database is seeded'
         $wait = Invoke-Command $app 'wait' @{ ms = 20 }
         Assert-True ($wait.ok -eq $true -and $wait.waited_ms -eq 20) 'wait command sleeps on the debug server'
@@ -135,7 +135,7 @@ function Test-SimulatedMode {
         $s = Get-State $app
         Assert-True ($s.overlay.open -eq $true) 'holding Ctrl opens the overlay after the preview delay'
         Assert-True ($s.runtime.session.visible -eq $true) 'session visible while Ctrl is held'
-        Assert-True ($s.runtime.session.profile -eq 'Common shortcuts') 'unknown executable falls back to the generic profile'
+        Assert-True ($s.runtime.session.profile -eq 'Scorciatoie comuni') 'unknown executable falls back to the generic profile'
         Assert-True ($s.runtime.session.selected -eq 0) 'first shortcut is initially selected'
         Tap-Key $app 'Right'
         $s = Get-State $app
@@ -149,7 +149,7 @@ function Test-SimulatedMode {
         Assert-True ($s.overlay.open -eq $false) 'Enter closes the overlay'
         Assert-True ($s.runtime.pending.shortcut_delivery -eq $false) 'delivery completes once Ctrl is released'
         $delivery = $s.debug.delivered[-1]
-        Assert-True ($delivery.label -like 'Ctrl+X*Cut') 'selected generic shortcut is delivered'
+        Assert-True ($delivery.label -like 'Ctrl+X*Taglia') 'selected generic shortcut is delivered'
         Assert-True ($delivery.destination -eq 1) 'shortcut is delivered to the original window'
         Assert-True (($delivery.events -join ',') -eq 'Ctrl down,X down,X up,Ctrl up') 'delivered key events match the shortcut'
 
@@ -190,10 +190,10 @@ function Test-SimulatedMode {
         Tap-Key $app 'Space'
         $s = Get-State $app
         Assert-True ($s.overlay.searching -eq $true -and $s.overlay.open -eq $true) 'Space opens search inside the overlay'
-        Send-Text $app 'copy' | Out-Null
+        Send-Text $app 'opia' | Out-Null
         $s = Get-State $app
-        Assert-True ($s.overlay.query -eq 'copy') 'typing filters the overlay'
-        Assert-True ($s.overlay.entry_count -eq 1 -and $s.overlay.entries[0] -eq 'Copy') 'search keeps only the matching shortcut'
+        Assert-True ($s.overlay.query -eq 'opia') 'typing filters the overlay'
+        Assert-True ($s.overlay.entry_count -eq 1 -and $s.overlay.entries[0] -eq 'Copia') 'search keeps only the matching shortcut'
         Tap-Key $app 'Esc'
         $s = Get-State $app
         Assert-True ($s.overlay.searching -eq $false -and $s.overlay.query -eq '') 'Esc closes search and clears its filter'
@@ -1543,7 +1543,7 @@ function Test-EnglishUi {
         Assert-True ($app.Process.WaitForExit(5000)) 'english app exits'
         $app = $null
 
-        $app = Start-DebugApp $dataDir
+        $app = Start-DebugApp $dataDir @('--lang=auto')
         $s = Get-State $app
         Assert-True ($s.language -eq 'en') 'the saved English preference survives a restart without the flag'
         $errorLog = if (Test-Path $app.ErrorLog) { Get-Content $app.ErrorLog -Raw } else { '' }

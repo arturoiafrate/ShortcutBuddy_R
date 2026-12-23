@@ -1131,7 +1131,7 @@ fn snapshot() -> Value {
                 "searching": runtime.session.is_searching(),
                 "selected": runtime.session.selected(),
                 "destination": runtime.session.destination().map(|window| window.0),
-                "profile": runtime.session.profile().map(|profile| shortcuts::profile(profile).name),
+                "profile": runtime.session.profile().map(|profile| crate::lang::t(shortcuts::profile(profile).name)),
                 "pending": runtime.session.has_pending(),
                 "active_catalog": runtime.active_catalog.as_ref().map(|catalog| catalog.name.clone()),
             },

@@ -1131,7 +1131,7 @@ fn set_entries_on(
     let labels = indices
         .iter()
         .filter_map(|index| profile.shortcuts.get(*index))
-        .map(|shortcut| shortcut.label.to_owned())
+        .map(|shortcut| crate::lang::t(shortcut.label).to_owned())
         .collect::<Vec<_>>();
     set_entry_models(component, &labels, &vec![false; labels.len()]);
     component.set_has_entries(!indices.is_empty());
@@ -1229,7 +1229,7 @@ pub(crate) fn set_status(status: &str) {
 
 pub(crate) fn selected_entry(profile: crate::shortcuts::ProfileId, index: usize) -> &'static str {
     let shortcuts = crate::shortcuts::profile(profile).shortcuts;
-    shortcuts[index.min(shortcuts.len() - 1)].label
+    crate::lang::t(shortcuts[index.min(shortcuts.len() - 1)].label)
 }
 
 #[cfg(debug_assertions)]

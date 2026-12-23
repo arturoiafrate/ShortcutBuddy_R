@@ -159,72 +159,72 @@ const F5: &[Key] = &[Key::Function(5)];
 const F11: &[Key] = &[Key::Function(11)];
 
 const PASTE_SHORTCUT: Shortcut = Shortcut {
-    label: "Ctrl+V — Paste",
+    label: "Ctrl+V — Incolla",
     keys: CTRL_V,
 };
 
 const GENERIC_SHORTCUTS: &[Shortcut] = &[
     Shortcut {
-        label: "Ctrl+C — Copy",
+        label: "Ctrl+C — Copia",
         keys: CTRL_C,
     },
     Shortcut {
-        label: "Ctrl+X — Cut",
+        label: "Ctrl+X — Taglia",
         keys: CTRL_X,
     },
     PASTE_SHORTCUT,
     Shortcut {
-        label: "Ctrl+Z — Undo",
+        label: "Ctrl+Z — Annulla",
         keys: CTRL_Z,
     },
     Shortcut {
-        label: "Ctrl+A — Select all",
+        label: "Ctrl+A — Seleziona tutto",
         keys: CTRL_A,
     },
 ];
 
 const CHROME_SHORTCUTS: &[Shortcut] = &[
     Shortcut {
-        label: "Ctrl+T — New tab",
+        label: "Ctrl+T — Nuova scheda",
         keys: CTRL_T,
     },
     Shortcut {
-        label: "Ctrl+Shift+T — Reopen closed tab",
+        label: "Ctrl+Shift+T — Riapri scheda chiusa",
         keys: CTRL_SHIFT_T,
     },
     Shortcut {
-        label: "Ctrl+L — Focus address bar",
+        label: "Ctrl+L — Focus barra indirizzi",
         keys: CTRL_L,
     },
     Shortcut {
-        label: "Ctrl+F — Find on page",
+        label: "Ctrl+F — Trova nella pagina",
         keys: CTRL_F,
     },
     Shortcut {
-        label: "F11 — Toggle full screen",
+        label: "F11 — Schermo intero",
         keys: F11,
     },
 ];
 
 const NOTEPAD_SHORTCUTS: &[Shortcut] = &[
     Shortcut {
-        label: "Ctrl+N — New window",
+        label: "Ctrl+N — Nuova finestra",
         keys: CTRL_N,
     },
     Shortcut {
-        label: "Ctrl+O — Open file",
+        label: "Ctrl+O — Apri file",
         keys: CTRL_O,
     },
     Shortcut {
-        label: "Ctrl+S — Save",
+        label: "Ctrl+S — Salva",
         keys: CTRL_S,
     },
     Shortcut {
-        label: "Ctrl+F — Find",
+        label: "Ctrl+F — Trova",
         keys: CTRL_F,
     },
     Shortcut {
-        label: "F5 — Insert date and time",
+        label: "F5 — Inserisci data e ora",
         keys: F5,
     },
 ];
@@ -232,7 +232,7 @@ const NOTEPAD_SHORTCUTS: &[Shortcut] = &[
 static PROFILES: [Profile; 3] = [
     Profile {
         id: ProfileId::Generic,
-        name: "Common shortcuts",
+        name: "Scorciatoie comuni",
         executables: &[],
         shortcuts: GENERIC_SHORTCUTS,
     },
@@ -285,8 +285,7 @@ pub(crate) fn matching_indices(profile_id: ProfileId, query: &str) -> Vec<usize>
         .iter()
         .enumerate()
         .filter_map(|(index, shortcut)| {
-            shortcut
-                .label
+            crate::lang::t(shortcut.label)
                 .to_lowercase()
                 .contains(&query)
                 .then_some(index)
@@ -388,8 +387,8 @@ mod tests {
 
     #[test]
     fn search_is_case_insensitive_scoped_to_profile_and_handles_empty_or_missing_queries() {
-        assert_eq!(matching_indices(ProfileId::Generic, "COPY"), vec![0]);
-        assert_eq!(matching_indices(ProfileId::Chrome, "tab"), vec![0, 1]);
+        assert_eq!(matching_indices(ProfileId::Generic, "COPIA"), vec![0]);
+        assert_eq!(matching_indices(ProfileId::Chrome, "scheda"), vec![0, 1]);
         assert_eq!(
             matching_indices(ProfileId::Chrome, "notepad"),
             Vec::<usize>::new()

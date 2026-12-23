@@ -16,7 +16,9 @@
   windows immediately. Existing
   installs keep Italian on Italian Windows; on English Windows the interface
   switches to English after the upgrade. The shortcut overlay's leftover English
-  labels and status lines were normalized to Italian first. Debug builds accept
+  labels and status lines were normalized to Italian first, and the built-in
+  fallback profile ("Scorciatoie comuni" and its labels) now translates too;
+  the 526 seeded Java catalog rows remain original user-editable data. Debug builds accept
   `--lang it|en|auto`, the snapshot reports `language`, `language_mode` and the
   translated preview badge, `settings-set-language` exercises the choice and
   `scripts/debug-smoke.ps1` gained an English section checking translated rows,
