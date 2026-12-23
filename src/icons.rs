@@ -19,9 +19,9 @@ impl IconError {
     pub(crate) fn message(self) -> &'static str {
         match self {
             Self::TooLarge => "L'icona supera il limite di 1 MiB.",
-            Self::Unsupported => "Scegli un file PNG o ICO.",
-            Self::Invalid => "Impossibile leggere l'icona selezionata.",
-            Self::TooManyPixels => "Icona troppo grande: massimo 1024×1024.",
+            Self::Unsupported => crate::lang::t("Scegli un file PNG o ICO."),
+            Self::Invalid => crate::lang::t("Impossibile leggere l'icona selezionata."),
+            Self::TooManyPixels => crate::lang::t("Icona troppo grande: massimo 1024×1024."),
         }
     }
 }

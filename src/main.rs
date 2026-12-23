@@ -1,4 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![recursion_limit = "256"]
 
 mod app;
 #[cfg(any(windows, test))]
@@ -11,6 +12,8 @@ mod history_cache;
 mod icons;
 #[cfg(any(windows, test))]
 mod images;
+#[cfg(any(windows, test))]
+mod lang;
 mod platform;
 #[cfg(any(windows, test))]
 mod quick_actions;

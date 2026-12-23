@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- Make the whole user interface bilingual (Italian and English). Slint markup
+  now compiles from `ui/main.slint` through `slint-build` so its strings use
+  `@tr`, and the English catalog (`translations/en/LC_MESSAGES/shortcutbuddy-r.po`)
+  is bundled into the executable; Italian is the source language, so no Italian
+  catalog is needed. Rust-managed texts (tray, dialogs, status and error
+  messages) translate through a new `lang` module that maps the fixed Italian
+  strings and falls back to Italian for unknown ones. Settings → Generale gains
+  the **Lingua** choice (**Segui Windows** default, **Italiano**, **Inglese**)
+  stored in the existing `preferences` table; the language is resolved before
+  the first window renders and `select_bundled_translation` runs right after it
+  exists, so choosing another language in Settings re-translates all open
+  windows immediately. Existing
+  installs keep Italian on Italian Windows; on English Windows the interface
+  switches to English after the upgrade. The shortcut overlay's leftover English
+  labels and status lines were normalized to Italian first. Debug builds accept
+  `--lang it|en|auto`, the snapshot reports `language`, `language_mode` and the
+  translated preview badge, `settings-set-language` exercises the choice and
+  `scripts/debug-smoke.ps1` gained an English section checking translated rows,
+  badges, quick actions and preference persistence across restart. Actual
+  `@tr` rendering still needs a visual check on a real desktop (with the
+  physical hook, tray and DPI checks already listed for M1).
 - Add a **Snippet** section to Settings with three native file-dialog actions:
   export the whole snippet collection to a versioned JSON backup preserving
   title, tags and exact content, import that backup while adding missing

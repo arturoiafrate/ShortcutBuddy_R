@@ -152,15 +152,18 @@ editor is open and resumes on close if it was active before.
 
 Choose **Impostazioni…** from the tray menu to open the Settings window. It
 has six sections: **Generale** (Ctrl hold delay 200–1000 ms, overlay scale
-75–125% and animations: **Attive**, **Disattive** or **Segui Windows**, the
-default), **Appunti** (capture switch, image capture switch, retention days,
+75–125%, animations: **Attive**, **Disattive** or **Segui Windows**, the
+default, and the interface **Lingua**: **Segui Windows** (default), **Italiano**
+or **Inglese**) , **Appunti** (capture switch, image capture switch, retention days,
 maximum entries and total size, with the current history summary), **Snippet**
 (backup and archive export, described below), **Esclusioni** (two independent
 lists, described below), **Tasti globali** (the three global shortcuts,
 recorded like catalog shortcuts) and **Informazioni** (version, data folder and
 encryption note). Changes are validated, applied and
 saved immediately; there is no Save button. A failed save keeps the previous
-value and shows an inline error. Lowering retention or a limit asks for
+value and shows an inline error. The language choice (**Segui Windows** default,
+**Italiano**, **Inglese**) is stored immediately and re-translates every open
+window on the spot. Lowering retention or a limit asks for
 confirmation and reports how many unpinned entries will be removed; pinned
 entries are never removed and still count toward limits, so they can exceed a
 lowered limit and block new captures until unpinned. Global shortcuts require
@@ -266,6 +269,9 @@ no tray icon and never displays or focuses Slint windows.
   `SendInput` and the Windows clipboard through a small visible target window
   that briefly takes focus. Use it deliberately: it overwrites the clipboard
   and needs an interactive desktop.
+- `--lang it|en|auto` overrides the UI language for the session. `auto` (or no
+  flag) resolves the saved language preference against the Windows display
+  language, exactly like a normal start.
 
 `GET http://127.0.0.1:<port>/state` returns a JSON snapshot of the internal
 state and the Slint view models (`runtime`, `overlay`, `history`,
@@ -282,7 +288,7 @@ with `cmd`:
 | `close-window` | optional `id` | destroys the destination, as when the user closes it |
 | `clipboard-set` | `text`, or `image` (`width`, `height`, optional `seed`, `header_only`, `dib_only`) | simulates an external copy through the normal capture rules; `image` stages a synthetic PNG, `header_only` skips encoding for size-cap checks and `dib_only` writes only `CF_DIB` in `--real-io` |
 | `clipboard-get` | — | reads the simulated (or real) clipboard and reports `text`, `kind` (`text`/`image`/`empty`) and image metadata (`width`, `height`, `bytes`) |
-| `action` | `name`, optional `index`/`text`/`text2` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-catalog-editor`, `open-settings`, `settings-set-delay`, `settings-set-scale`, `settings-set-animations` (`index` 0 on, 1 off, 2 Windows), `settings-tab`, `settings-toggle-capture`, `settings-toggle-images`, `settings-pick-shortcut-window`, `settings-pick-clipboard-window`, `settings-finish-window-pick` (with `index` as a simulated window id), `settings-cancel-window-pick`, `settings-retention-step`, `settings-max-entries-step`, `settings-max-history-step`, `settings-start-record`, `settings-record-key` (with `text` as the key token and `text2` = `down`/`up`), `settings-confirm-limit`, `settings-cancel-limit`, `settings-open-folder`, `settings-close`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `editor-upload-icon`, `editor-extract-icon`, `editor-reset-icon`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute`. The icon actions stage synthetic PNGs in simulated mode and never read personal files. |
+| `action` | `name`, optional `index`/`text`/`text2` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-catalog-editor`, `open-settings`, `settings-set-delay`, `settings-set-scale`, `settings-set-animations` (`index` 0 on, 1 off, 2 Windows), `settings-set-language` (`index` 0 auto, 1 Italian, 2 English), `settings-tab`, `settings-toggle-capture`, `settings-toggle-images`, `settings-pick-shortcut-window`, `settings-pick-clipboard-window`, `settings-finish-window-pick` (with `index` as a simulated window id), `settings-cancel-window-pick`, `settings-retention-step`, `settings-max-entries-step`, `settings-max-history-step`, `settings-start-record`, `settings-record-key` (with `text` as the key token and `text2` = `down`/`up`), `settings-confirm-limit`, `settings-cancel-limit`, `settings-open-folder`, `settings-close`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `editor-upload-icon`, `editor-extract-icon`, `editor-reset-icon`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute`. The icon actions stage synthetic PNGs in simulated mode and never read personal files. |
 | `wait` | `ms` | lets real timers (configured preview delay, 10 ms delivery) run |
 | `target-reset` | — | clears the `--real-io` target log |
 | `quit` | — | exits the app cleanly |

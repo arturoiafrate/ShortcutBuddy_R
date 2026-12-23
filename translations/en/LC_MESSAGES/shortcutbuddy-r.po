@@ -1,0 +1,594 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: shortcutbuddy-r\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: en\n"
+
+msgid "ShortcutBuddy"
+msgstr "ShortcutBuddy"
+
+msgid "Scorciatoie"
+msgstr "Shortcuts"
+
+msgid "Cerca scorciatoie…"
+msgstr "Search shortcuts…"
+
+msgid "PREFERITE"
+msgstr "FAVORITES"
+
+msgid "TUTTE LE SCORCIATOIE"
+msgstr "ALL SHORTCUTS"
+
+msgid "Nessuna scorciatoia trovata"
+msgstr "No shortcuts found"
+
+msgid "Prova con un'altra parola."
+msgstr "Try another word."
+
+msgid "Invio"
+msgstr "Enter"
+
+msgid "Spazio"
+msgstr "Space"
+
+msgid "naviga"
+msgstr "navigate"
+
+msgid "seleziona"
+msgstr "select"
+
+msgid "cerca"
+msgstr "search"
+
+msgid "chiudi ricerca / annulla"
+msgstr "close search / cancel"
+
+msgid "ShortcutBuddy — Clipboard"
+msgstr "ShortcutBuddy — Clipboard"
+
+msgid "Snippet"
+msgstr "Snippet"
+
+msgid "Clipboard"
+msgstr "Clipboard"
+
+msgid "Testi pronti da incollare"
+msgstr "Ready-to-paste texts"
+
+msgid "Elementi copiati di recente"
+msgstr "Recently copied items"
+
+msgid "Ctrl + Shift + V · Tab cambia vista"
+msgstr "Ctrl + Shift + V · Tab switches view"
+
+msgid "Cerca snippet…"
+msgstr "Search snippets…"
+
+msgid "Cerca nella cronologia…"
+msgstr "Search history…"
+
+msgid "+  Nuovo snippet"
+msgstr "+  New snippet"
+
+msgid "FISSATI"
+msgstr "PINNED"
+
+msgid "SNIPPET"
+msgstr "SNIPPET"
+
+msgid "RECENTI"
+msgstr "RECENT"
+
+msgid "· %1 elemento"
+msgstr "· %1 item"
+
+msgid "· %1 elementi"
+msgstr "· %1 items"
+
+msgid "Non hai ancora snippet"
+msgstr "You have no snippets yet"
+
+msgid "Nessuno snippet trovato"
+msgstr "No snippets found"
+
+msgid "La cronologia è vuota"
+msgstr "The history is empty"
+
+msgid "Nessun elemento trovato"
+msgstr "No items found"
+
+msgid "Premi Ins o + Nuovo snippet per crearne uno."
+msgstr "Press Ins or + New snippet to create one."
+
+msgid "Copia un testo per ritrovarlo qui."
+msgstr "Copy a text to find it here."
+
+msgid "Ctrl+Invio"
+msgstr "Ctrl+Enter"
+
+msgid "AZIONI RAPIDE"
+msgstr "QUICK ACTIONS"
+
+msgid "conferma eliminazione"
+msgstr "confirm delete"
+
+msgid "annulla"
+msgstr "cancel"
+
+msgid "incolla"
+msgstr "paste"
+
+msgid "modifica"
+msgstr "edit"
+
+msgid "nuovo"
+msgstr "new"
+
+msgid "elimina"
+msgstr "delete"
+
+msgid "azione"
+msgstr "action"
+
+msgid "menu"
+msgstr "menu"
+
+msgid "fissa"
+msgstr "pin"
+
+msgid "ripristina"
+msgstr "restore"
+
+msgid "ricerca/chiudi"
+msgstr "search/close"
+
+msgid "Modifica elemento"
+msgstr "Edit item"
+
+msgid "Nuovo snippet"
+msgstr "New snippet"
+
+msgid "Modifica snippet"
+msgstr "Edit snippet"
+
+msgid "Modifica il testo salvato. L'elemento resta nella posizione attuale e conserva il fissaggio."
+msgstr "Edit the saved text. The item keeps its current position and pin."
+
+msgid "Aggiungi un testo e, se vuoi, uno o più hashtag."
+msgstr "Add a text and, if you like, one or more hashtags."
+
+msgid "Nome"
+msgstr "Name"
+
+msgid "Testo dell'elemento"
+msgstr "Item text"
+
+msgid "Testo da incollare"
+msgstr "Text to paste"
+
+msgid "Tag separati da virgola (es. #lavoro, #email)"
+msgstr "Comma-separated tags (e.g. #work, #email)"
+
+msgid "Annulla"
+msgstr "Cancel"
+
+msgid "Aggiungi snippet (Ctrl+S)"
+msgstr "Add snippet (Ctrl+S)"
+
+msgid "Salva modifiche (Ctrl+S)"
+msgstr "Save changes (Ctrl+S)"
+
+msgid "Eliminare lo snippet?"
+msgstr "Delete the snippet?"
+
+msgid "Vuoi eliminare \"%1\"? Questa azione non può essere annullata."
+msgstr "Delete \"%1\"? This action cannot be undone."
+
+msgid "Elimina"
+msgstr "Delete"
+
+msgid "Personale"
+msgstr "Personal"
+
+msgid "ShortcutBuddy — Catalogo"
+msgstr "ShortcutBuddy — Catalog"
+
+msgid "Catalogo"
+msgstr "Catalog"
+
+msgid "Cerca profilo…"
+msgstr "Search profile…"
+
+msgid "PROFILI"
+msgstr "PROFILES"
+
+msgid "+  Nuovo profilo"
+msgstr "+  New profile"
+
+msgid "+  Nuova scorciatoia"
+msgstr "+  New shortcut"
+
+msgid "SCORCIATOIE"
+msgstr "SHORTCUTS"
+
+msgid "Nessun profilo"
+msgstr "No profile"
+
+msgid "Crea un profilo per aggiungere scorciatoie."
+msgstr "Create a profile to add shortcuts."
+
+msgid "★ Preferita"
+msgstr "★ Favorite"
+
+msgid "☆ Preferita"
+msgstr "☆ Favorite"
+
+msgid "● Non salvata"
+msgstr "● Not saved"
+
+msgid "DESCRIZIONE"
+msgstr "DESCRIPTION"
+
+msgid "COMBINAZIONE DI TASTI"
+msgstr "KEY COMBINATION"
+
+msgid "Nessuna combinazione registrata"
+msgstr "No combination recorded"
+
+msgid "In ascolto…"
+msgstr "Listening…"
+
+msgid "Premi tasti…"
+msgstr "Press keys…"
+
+msgid "PREDEFINITI"
+msgstr "DEFAULTS"
+
+msgid "Ripristina predefiniti"
+msgstr "Restore defaults"
+
+msgid "Elimina scorciatoia"
+msgstr "Delete shortcut"
+
+msgid "cambia elenco"
+msgstr "switch list"
+
+msgid "preferita"
+msgstr "favorite"
+
+msgid "salva"
+msgstr "save"
+
+msgid "Associa un nome leggibile al file eseguibile dell'applicazione."
+msgstr "Give the application executable a readable name."
+
+msgid "Nome visualizzato"
+msgstr "Display name"
+
+msgid "Nome eseguibile"
+msgstr "Executable name"
+
+msgid "Nome univoco del file eseguibile, senza cartelle."
+msgstr "Unique executable file name, without folders."
+
+msgid "Icona app"
+msgstr "App icon"
+
+msgid "Carica icona…"
+msgstr "Load icon…"
+
+msgid "Da eseguibile…"
+msgstr "From executable…"
+
+msgid "Ripristina"
+msgstr "Restore"
+
+msgid "Elimina profilo"
+msgstr "Delete profile"
+
+msgid "Salva profilo"
+msgstr "Save profile"
+
+msgid "Eliminare il profilo?"
+msgstr "Delete the profile?"
+
+msgid "Vuoi eliminare \"%1\"? %2 Questa azione non può essere annullata."
+msgstr "Delete \"%1\"? %2 This action cannot be undone."
+
+msgid "Eliminare la scorciatoia?"
+msgstr "Delete the shortcut?"
+
+msgid "Premi i tasti…"
+msgstr "Press the keys…"
+
+msgid "Modifica"
+msgstr "Edit"
+
+msgid "ShortcutBuddy — Impostazioni"
+msgstr "ShortcutBuddy — Settings"
+
+msgid "Impostazioni"
+msgstr "Settings"
+
+msgid "Generale"
+msgstr "General"
+
+msgid "Ritardo, overlay e animazioni"
+msgstr "Delay, overlay and animations"
+
+msgid "Appunti"
+msgstr "Clipboard"
+
+msgid "Conservazione e limiti"
+msgstr "Retention and limits"
+
+msgid "Backup e archivio ZIP"
+msgstr "Backup and ZIP archive"
+
+msgid "Esclusioni"
+msgstr "Exclusions"
+
+msgid "Scorciatoie e appunti"
+msgstr "Shortcuts and clipboard"
+
+msgid "Tasti globali"
+msgstr "Global hotkeys"
+
+msgid "Tre combinazioni"
+msgstr "Three combinations"
+
+msgid "Informazioni"
+msgstr "About"
+
+msgid "Versione e dati"
+msgstr "Version and data"
+
+msgid "Ritardo, dimensione dell’overlay e animazioni dell’interfaccia."
+msgstr "Activation delay, overlay size and interface animations."
+
+msgid "Ritardo attivazione"
+msgstr "Activation delay"
+
+msgid "Quanto tenere premuto Ctrl prima di mostrare l’overlay. Vale dal prossimo Ctrl premuto."
+msgstr "How long to hold Ctrl before the overlay appears. Applies from the next Ctrl press."
+
+msgid "200 ms"
+msgstr "200 ms"
+
+msgid "1000 ms"
+msgstr "1000 ms"
+
+msgid "Dimensione overlay"
+msgstr "Overlay size"
+
+msgid "Scala insieme larghezza e altezza rispetto all’aspetto attuale. 100% mantiene 68% × 70% dello schermo utile."
+msgstr "Scales width and height together from the current look. 100% keeps 68% × 70% of the work area."
+
+msgid "Overlay"
+msgstr "Overlay"
+
+msgid "Animazioni"
+msgstr "Animations"
+
+msgid "Forza le transizioni dell’interfaccia oppure segui l’impostazione «Mostra animazioni» di Windows."
+msgstr "Force interface transitions or follow the Windows “Show animations” setting."
+
+msgid "Attive"
+msgstr "On"
+
+msgid "Disattive"
+msgstr "Off"
+
+msgid "Segui Windows"
+msgstr "Follow Windows"
+
+msgid "Lingua"
+msgstr "Language"
+
+msgid "Testo dell’interfaccia; la scelta viene applicata subito a tutte le finestre."
+msgstr "Interface text; the choice applies to all windows immediately."
+
+msgid "Italiano"
+msgstr "Italian"
+
+msgid "Inglese"
+msgstr "English"
+
+msgid "Cattura, conservazione e limiti della cronologia locale."
+msgstr "Capture, retention and limits of the local history."
+
+msgid "Cattura appunti"
+msgstr "Clipboard capture"
+
+msgid "Stesso stato di Ctrl+Shift+F11 e del menu dell’icona. La pausa temporanea resta solo nel menu."
+msgstr "Same state as Ctrl+Shift+F11 and the tray menu. The temporary pause stays menu-only."
+
+msgid "Cattura immagini"
+msgstr "Image capture"
+
+msgid "Salva nella cronologia le immagini copiate quando gli appunti non contengono testo. Le immagini già salvate restano."
+msgstr "Store images copied when the clipboard has no text. Already saved images remain."
+
+msgid "Attiva"
+msgstr "On"
+
+msgid "Disattivata"
+msgstr "Off"
+
+msgid "Conservazione voci non fissate"
+msgstr "Unpinned entry retention"
+
+msgid "Giorni dall’ultima copia prima dell’eliminazione. Le voci fissate non scadono."
+msgstr "Days since the last copy before deletion. Pinned entries never expire."
+
+msgid "Numero massimo di voci"
+msgstr "Maximum entry count"
+
+msgid "Comprende le voci fissate. Se le fissate occupano tutti i posti, le nuove catture vengono ignorate."
+msgstr "Includes pinned entries. If pins fill the slots, new captures are ignored."
+
+msgid "Dimensione massima cronologia"
+msgstr "Maximum history size"
+
+msgid "Comprende le voci fissate. Ridurla elimina le voci non fissate più vecchie dopo la conferma."
+msgstr "Includes pinned entries. Reducing it deletes the oldest unpinned entries after confirmation."
+
+msgid "Scegli le applicazioni da ignorare nel promemoria delle scorciatoie e nella cattura appunti. Le due liste sono indipendenti."
+msgstr "Choose the applications to ignore for the shortcut reminder and clipboard capture. The two lists are independent."
+
+msgid "Scorciatoie escluse"
+msgstr "Excluded shortcuts"
+
+msgid "In queste applicazioni tenere premuto Ctrl non mostra il pannello delle scorciatoie."
+msgstr "In these applications holding Ctrl does not show the shortcut panel."
+
+msgid "Nome eseguibile (es. app.exe)"
+msgstr "Executable name (e.g. app.exe)"
+
+msgid "Aggiungi"
+msgstr "Add"
+
+msgid "Scegli finestra…"
+msgstr "Choose window…"
+
+msgid "Scegli eseguibile…"
+msgstr "Choose executable…"
+
+msgid "Nessuna applicazione esclusa"
+msgstr "No excluded applications"
+
+msgid "Le scorciatoie continuano a comparire in tutte le app."
+msgstr "Shortcuts keep appearing in every app."
+
+msgid "Confronto per nome eseguibile"
+msgstr "Compared by executable name"
+
+msgid "Il confronto non distingue maiuscole e minuscole e vale per tutte le app, compreso il profilo generico. Se l’eseguibile non è riconoscibile, il pannello continua a comportarsi come oggi. Sono accettati solo nomi di file che terminano con .exe, senza percorso."
+msgstr "The comparison is case-insensitive and applies to all apps, including the generic profile. If the executable cannot be recognized, the panel keeps behaving as it does today. Only file names ending in .exe, without a path, are accepted."
+
+msgid "Appunti esclusi"
+msgstr "Excluded clipboard"
+
+msgid "Il testo copiato da queste applicazioni non viene salvato nella cronologia."
+msgstr "Text copied from these applications is not saved to the history."
+
+msgid "Il testo copiato viene salvato da tutte le app."
+msgstr "Copied text is saved from all apps."
+
+msgid "Origine e voci già salvate"
+msgstr "Source and saved entries"
+
+msgid "Il programma di origine viene riconosciuto dall’eseguibile della finestra che ha copiato: alcuni programmi che usano processi di servizio possono non essere esclusi. Il testo copiato da un’app esclusa non entra nella cronologia e non aggiorna i duplicati; le voci già salvate restano. Le due liste sono indipendenti."
+msgstr "The source program is recognized from the executable of the copying window: some programs that use service processes may not be excluded. Text copied from an excluded app does not enter the history and does not update duplicates; already saved entries remain. The two lists are independent."
+
+msgid "Esporta e importa gli snippet. I file esportati non sono cifrati: conservali in sicurezza."
+msgstr "Export and import snippets. Exported files are not encrypted: store them safely."
+
+msgid "BACKUP INTERNO"
+msgstr "INTERNAL BACKUP"
+
+msgid "Un file JSON con titolo, tag e contenuto. L’import aggiunge gli snippet mancanti e salta quelli identici."
+msgstr "A JSON file with title, tags and content. Import adds missing snippets and skips identical ones."
+
+msgid "Esporta backup…"
+msgstr "Export backup…"
+
+msgid "Importa backup…"
+msgstr "Import backup…"
+
+msgid "ARCHIVIO ZIP"
+msgstr "ZIP ARCHIVE"
+
+msgid "Un file di testo per ogni snippet, chiamato come il titolo. I tag non vengono inclusi."
+msgstr "One text file per snippet, named after its title. Tags are not included."
+
+msgid "Esporta ZIP…"
+msgstr "Export ZIP…"
+
+msgid "Funzionano in qualsiasi applicazione. Premi Modifica e registra una combinazione; Esc annulla."
+msgstr "They work in any application. Press Edit and record a combination; Esc cancels."
+
+msgid "Pausa/riprendi promemoria"
+msgstr "Pause/resume reminder"
+
+msgid "Sospende o riattiva il promemoria delle scorciatoie."
+msgstr "Suspends or reactivates the shortcut reminder."
+
+msgid "Apri gestore appunti"
+msgstr "Open clipboard manager"
+
+msgid "Apre cronologia e snippet. La combinazione viene riservata e non arriva all’app attiva."
+msgstr "Opens history and snippets. The combination is reserved and does not reach the active app."
+
+msgid "Attiva/disattiva cattura appunti"
+msgstr "Toggle clipboard capture"
+
+msgid "Stesso interruttore della sezione Appunti e del menu dell’icona."
+msgstr "Same switch as the Clipboard section and the tray menu."
+
+msgid "Conflitti"
+msgstr "Conflicts"
+
+msgid "I conflitti vengono controllati solo tra queste tre azioni. I tasti sono letti con un hook globale, quindi non è possibile sapere se un altro programma usa la stessa combinazione. La vecchia combinazione smette di essere intercettata subito."
+msgstr "Conflicts are checked only among these three actions. Keys are read with a global hook, so it is impossible to know whether another program uses the same combination. The old combination stops being intercepted immediately."
+
+msgid "Versione installata e dove sono conservati i dati locali."
+msgstr "Installed version and where local data is kept."
+
+msgid "VERSIONE"
+msgstr "VERSION"
+
+msgid "ShortcutBuddy_R · build di anteprima"
+msgstr "ShortcutBuddy_R · preview build"
+
+msgid "GitHub"
+msgstr "GitHub"
+
+msgid "Arturo Iafrate"
+msgstr "Arturo Iafrate"
+
+msgid "CARTELLA DATI"
+msgstr "DATA FOLDER"
+
+msgid "Contiene history.sqlite e history.key."
+msgstr "Contains history.sqlite and history.key."
+
+msgid "Apri cartella"
+msgstr "Open folder"
+
+msgid "CIFRATURA DEI DATI"
+msgstr "DATA ENCRYPTION"
+
+msgid "Cronologia e snippet cifrati con AES-256-GCM"
+msgstr "History and snippets encrypted with AES-256-GCM"
+
+msgid "La chiave è in history.key, protetta da Windows per l’utente corrente. Se perdi la chiave o il profilo Windows, i dati non sono recuperabili. La cifratura è sempre attiva."
+msgstr "The key is in history.key, protected by Windows for the current user. If you lose the key or the Windows profile, the data is unrecoverable. Encryption is always on."
+
+msgid "Salvataggio"
+msgstr "Saving"
+
+msgid "chiude"
+msgstr "closes"
+
+msgid "immediato"
+msgstr "immediate"
+
+msgid "Valore"
+msgstr "Value"
+
+msgid "Voci eliminate"
+msgstr "Entries removed"
+
+msgid "Spazio liberato"
+msgstr "Space freed"
+
+msgid "ShortcutBuddy — Scegli finestra"
+msgstr "ShortcutBuddy — Choose window"
+
+msgid "Scegli una finestra"
+msgstr "Choose a window"
+
+msgid "Fai clic sulla finestra dell’app da escludere per «%1». Esc o clic destro annullano."
+msgstr "Click the application window to exclude for “%1”. Esc or right-click cancels."
+

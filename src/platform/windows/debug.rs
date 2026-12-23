@@ -43,6 +43,7 @@ pub(crate) fn cleanup() {
 pub(crate) struct Config {
     pub(crate) real_io: bool,
     pub(crate) data_dir: PathBuf,
+    pub(crate) language: Option<crate::lang::Lang>,
 }
 
 impl Config {
@@ -50,6 +51,7 @@ impl Config {
         let mut debug = false;
         let mut real_io = false;
         let mut data_dir: Option<PathBuf> = None;
+        let mut language: Option<crate::lang::Lang> = None;
         let mut args = std::env::args().skip(1);
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -62,17 +64,39 @@ impl Config {
                 value if value.starts_with("--data-dir=") => {
                     data_dir = Some(PathBuf::from(&value["--data-dir=".len()..]));
                 }
+                "--lang" => {
+                    let value = args.next().ok_or("--lang requires it, en or auto")?;
+                    match value.as_str() {
+                        "it" => language = Some(crate::lang::Lang::Italian),
+                        "en" => language = Some(crate::lang::Lang::English),
+                        "auto" => language = None,
+                        _ => return Err("--lang requires it, en or auto".into()),
+                    }
+                }
+                value if value.starts_with("--lang=") => {
+                    let value = &value["--lang=".len()..];
+                    match value {
+                        "it" => language = Some(crate::lang::Lang::Italian),
+                        "en" => language = Some(crate::lang::Lang::English),
+                        "auto" => language = None,
+                        _ => return Err("--lang requires it, en or auto".into()),
+                    }
+                }
                 _ => {}
             }
         }
         if !debug {
-            if real_io || data_dir.is_some() {
-                return Err("--real-io and --data-dir require --debug".into());
+            if real_io || data_dir.is_some() || language.is_some() {
+                return Err("--real-io, --data-dir and --lang require --debug".into());
             }
             return Ok(None);
         }
         let data_dir = data_dir.unwrap_or_else(|| std::env::temp_dir().join("ShortcutBuddyDebug"));
-        Ok(Some(Self { real_io, data_dir }))
+        Ok(Some(Self {
+            real_io,
+            data_dir,
+            language,
+        }))
     }
 
     pub(crate) fn prepare_database_path(&self) -> Result<PathBuf, Box<dyn std::error::Error>> {
@@ -951,6 +975,7 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "settings-open-github" => handle_settings_action(21, 0, "", ""),
         "settings-open-linkedin" => handle_settings_action(22, 0, "", ""),
         "settings-set-animations" => handle_settings_action(23, index, "", ""),
+        "settings-set-language" => handle_settings_action(32, index, "", ""),
         "settings-toggle-images" => handle_settings_action(24, 0, "", ""),
         "settings-pick-shortcut-window" => handle_settings_action(25, 0, "", ""),
         "settings-pick-clipboard-window" => handle_settings_action(26, 0, "", ""),
@@ -1199,6 +1224,7 @@ fn snapshot() -> Value {
     let target = target_snapshot();
     json!({
         "ok": true,
+        "language": if crate::lang::is_english() { "en" } else { "it" },
         "runtime": runtime_state,
         "overlay": ui::debug_snapshot_overlay(),
         "history": ui::debug_snapshot_history(),

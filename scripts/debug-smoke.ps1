@@ -221,15 +221,15 @@ function Test-SimulatedMode {
         Tap-Key $app 'F3'
         $s = Get-State $app
         Assert-True ($s.runtime.pending.'shortcut_delivery' -eq $false) 'sanity check of pending fields'
-        Assert-True ($s.overlay.status -like 'Restore default keys?*') 'F3 asks to confirm restoring default keys'
+        Assert-True ($s.overlay.status -like 'Ripristinare i tasti predefiniti?*') 'F3 asks to confirm restoring default keys'
         Tap-Key $app 'Esc'
         $s = Get-State $app
-        Assert-True ($s.overlay.open -eq $true -and $s.overlay.status -notlike 'Restore default keys?*') 'Esc cancels the restore prompt without closing the overlay'
+        Assert-True ($s.overlay.open -eq $true -and $s.overlay.status -notlike 'Ripristinare i tasti predefiniti?*') 'Esc cancels the restore prompt without closing the overlay'
         Tap-Key $app 'F3'
         Tap-Key $app 'Enter'
         $s = Get-State $app
         Assert-True ($s.overlay.open -eq $true) 'Enter confirms the restore and keeps the catalog open'
-        Assert-True ($s.overlay.status -like 'Shortcut already uses default keys*') 'restore reports the default keys'
+        Assert-True ($s.overlay.status -like 'La scorciatoia usa già i tasti predefiniti*') 'restore reports the default keys'
         Tap-Key $app 'Enter'
         $s = Get-State $app
         Assert-True ($s.overlay.open -eq $false) 'Enter on the catalog closes the overlay'
@@ -1508,11 +1508,61 @@ function Test-RealIoMode {
     }
 }
 
+function Test-EnglishUi {
+    Write-Host "== English UI (simulated) =="
+    $dataDir = New-DebugDataDir 'en'
+    $app = Start-DebugApp $dataDir @('--lang=en')
+    try {
+        $s = Get-State $app
+        Assert-True ($s.language -eq 'en') 'the lang flag selects English'
+        Invoke-Action $app 'toggle-capture' | Out-Null
+        Invoke-Command $app 'foreground' @{ exe = 'notepad.exe' } | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ text = '{"captured": true}' } | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ text = 'plain english probe' } | Out-Null
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        $jsonRow = @($s.history.entries | Where-Object { $_.label -eq '{"captured": true}' })
+        Assert-True ($jsonRow.Count -eq 1 -and $jsonRow[0].detail -eq 'JSON') 'kind badges stay JSON'
+        $textRow = @($s.history.entries | Where-Object { $_.label -eq 'plain english probe' })
+        Assert-True ($textRow.Count -eq 1 -and $textRow[0].detail -eq 'Text') 'plain kind badge is translated'
+        Assert-True ($s.history.preview_kind -eq 'Testo' -and $s.history.preview_kind_label -eq 'Text') 'preview keeps the raw kind and shows the translated badge'
+        Tap-Key $app 'Down'
+        $s = Get-State $app
+        Assert-True ($s.history.preview_kind -eq 'JSON') 'the json entry is selected after Down'
+        Assert-True ($s.history.quick_primary_label -eq 'Format JSON') 'quick action labels are translated'
+        Tap-Key $app 'Esc'
+        Invoke-Action $app 'open-settings' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.settings.language_mode -eq 0) 'the language setting starts at Follow Windows'
+        Invoke-Action $app 'settings-set-language' @{ index = 2 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.settings.language_mode -eq 2) 'English can be chosen in settings'
+        Invoke-Action $app 'settings-close' | Out-Null
+        $quit = Invoke-Command $app 'quit'
+        Assert-True ($quit.ok -eq $true) 'english app quits'
+        Assert-True ($app.Process.WaitForExit(5000)) 'english app exits'
+        $app = $null
+
+        $app = Start-DebugApp $dataDir
+        $s = Get-State $app
+        Assert-True ($s.language -eq 'en') 'the saved English preference survives a restart without the flag'
+        $errorLog = if (Test-Path $app.ErrorLog) { Get-Content $app.ErrorLog -Raw } else { '' }
+        Assert-True ($errorLog -notlike '*bundled English translations are unavailable*') 'English translations are bundled in the binary'
+    } finally {
+        Stop-DebugApp $app
+        try { Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue } catch {}
+        if ($app) {
+            try { Remove-Item -Force $app.ErrorLog, ($app.ErrorLog + '.stdout') -ErrorAction SilentlyContinue } catch {}
+        }
+    }
+}
+
 if (-not $SkipSimulated) {
     Test-SimulatedMode
     Test-ImageClipboardMode
     Test-SettingsMode
     Test-ExclusionsMode
+    Test-EnglishUi
 }
 if (-not $SkipRealIo) { Test-RealIoMode }
 

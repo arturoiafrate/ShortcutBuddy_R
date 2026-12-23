@@ -12,7 +12,7 @@ use crate::{
     history_cache::HistoryCache,
     icons::{self, IconError},
     images, quick_actions, settings,
-    settings::{AnimationMode, HotkeyAction, Settings},
+    settings::{AnimationMode, HotkeyAction, LanguageMode, Settings},
     snippet_transfer::{self, TransferError, TransferSnippet},
     snippets::{self, Identity},
     storage::{
@@ -431,6 +431,12 @@ fn system_animations_enabled() -> bool {
     ok.is_err() || enabled.as_bool()
 }
 
+fn system_ui_is_english() -> bool {
+    // Primary language of the Windows install; only it/en ship as UI languages.
+    let lang_id = unsafe { windows::Win32::Globalization::GetSystemDefaultUILanguage() };
+    lang_id & 0x3FF == 0x09
+}
+
 pub(crate) fn animations_enabled() -> bool {
     let preference = RUNTIME
         .get()
@@ -477,6 +483,14 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         .preferences()
         .map_err(|_| "could not read ShortcutBuddy settings")?;
     let settings = Settings::load(&preferences);
+    #[cfg(debug_assertions)]
+    let language = debug_config
+        .as_ref()
+        .and_then(|config| config.language)
+        .unwrap_or_else(|| settings.language().resolve(system_ui_is_english()));
+    #[cfg(not(debug_assertions))]
+    let language = settings.language().resolve(system_ui_is_english());
+    crate::lang::set(language);
     history.set_rules(settings.clipboard_rules());
     history
         .prune_expired_now()
@@ -489,6 +503,10 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         .capture_enabled()
         .map_err(|_| "could not read ShortcutBuddy clipboard capture setting")?;
     let overlay = Overlay::new()?;
+    // Must run after the first component exists; @tr bindings re-evaluate on the change.
+    if language == crate::lang::Lang::English && slint::select_bundled_translation("en").is_err() {
+        eprintln!("bundled English translations are unavailable");
+    }
     ui::init_history(handle_history_action, handle_quick_action)?;
     ui::init_catalog_editor(
         |action, index, first, second| handle_catalog_editor_action(action, index, &first, &second),
@@ -1342,20 +1360,27 @@ fn show_tray_menu(hwnd: HWND) {
         return;
     };
     let capture_label = with_runtime(|runtime| {
-        format!(
-            "{} cattura · {}\0",
-            if runtime.capture_enabled {
-                "Disabilita"
-            } else {
-                "Abilita"
-            },
-            hotkey_label(runtime.settings.hotkey(HotkeyAction::Capture))
-        )
+        let mut label = crate::lang::tf(
+            "{} cattura · {}",
+            &[
+                crate::lang::t(if runtime.capture_enabled {
+                    "Disabilita"
+                } else {
+                    "Abilita"
+                })
+                .to_owned(),
+                hotkey_label(runtime.settings.hotkey(HotkeyAction::Capture)),
+            ],
+        );
+        label.push('\0');
+        label
     });
-    let catalog_editor: Vec<u16> = "Modifica catalogo\0".encode_utf16().collect();
+    let catalog_editor: Vec<u16> = crate::lang::t("Modifica catalogo\0")
+        .encode_utf16()
+        .collect();
     let capture: Vec<u16> = capture_label.encode_utf16().collect();
-    let settings_label: Vec<u16> = "Impostazioni…\0".encode_utf16().collect();
-    let exit: Vec<u16> = "Esci\0".encode_utf16().collect();
+    let settings_label: Vec<u16> = crate::lang::t("Impostazioni…\0").encode_utf16().collect();
+    let exit: Vec<u16> = crate::lang::t("Esci\0").encode_utf16().collect();
     unsafe {
         let _ = AppendMenuW(
             menu,
@@ -1597,8 +1622,9 @@ fn finish_settings_action() {
     }
 }
 
-const SETTINGS_SAVE_ERROR: &str =
-    "Salvataggio non riuscito. L’impostazione è rimasta al valore precedente.";
+fn settings_save_error() -> &'static str {
+    crate::lang::t("Salvataggio non riuscito. L’impostazione è rimasta al valore precedente.")
+}
 
 fn settings_count(count: usize, singular: &str, plural: &str) -> String {
     format!("{count} {}", if count == 1 { singular } else { plural })
@@ -1610,8 +1636,16 @@ fn format_settings_mib(bytes: i64) -> String {
 
 fn format_settings_limit(kind: LimitKind, value: u32) -> String {
     match kind {
-        LimitKind::RetentionDays => settings_count(value as usize, "giorno", "giorni"),
-        LimitKind::MaxEntries => settings_count(value as usize, "voce", "voci"),
+        LimitKind::RetentionDays => settings_count(
+            value as usize,
+            crate::lang::t("giorno"),
+            crate::lang::t("giorni"),
+        ),
+        LimitKind::MaxEntries => settings_count(
+            value as usize,
+            crate::lang::t("voce"),
+            crate::lang::t("voci"),
+        ),
         LimitKind::MaxHistoryMib => format!("{value} MiB"),
     }
 }
@@ -1626,26 +1660,26 @@ fn limit_preference_key(kind: LimitKind) -> &'static str {
 
 fn settings_hotkey_action_name(action: HotkeyAction) -> &'static str {
     match action {
-        HotkeyAction::Pause => "Pausa/riprendi promemoria",
-        HotkeyAction::History => "Apri gestore appunti",
-        HotkeyAction::Capture => "Attiva/disattiva cattura appunti",
+        HotkeyAction::Pause => crate::lang::t("Pausa/riprendi promemoria"),
+        HotkeyAction::History => crate::lang::t("Apri gestore appunti"),
+        HotkeyAction::Capture => crate::lang::t("Attiva/disattiva cattura appunti"),
     }
 }
 
 fn settings_hotkey_error_message(error: settings::HotkeyError) -> String {
     match error {
-        settings::HotkeyError::Conflict(other) => format!(
+        settings::HotkeyError::Conflict(other) => crate::lang::tf(
             "Combinazione già usata da «{}».",
-            settings_hotkey_action_name(other)
+            &[crate::lang::t(settings_hotkey_action_name(other)).to_owned()],
         ),
         settings::HotkeyError::MissingModifier => {
-            "Serve almeno un modificatore: Ctrl, Alt o Shift.".into()
+            crate::lang::t("Serve almeno un modificatore: Ctrl, Alt o Shift.").into()
         }
         settings::HotkeyError::UnsupportedKey => {
-            "Tasto non supportato per un tasto globale.".into()
+            crate::lang::t("Tasto non supportato per un tasto globale.").into()
         }
         settings::HotkeyError::Invalid => {
-            "Combinazione non valida: premi un modificatore e un tasto.".into()
+            crate::lang::t("Combinazione non valida: premi un modificatore e un tasto.").into()
         }
     }
 }
@@ -1677,50 +1711,53 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
     ) = if let Some(pending) = runtime.settings_pending_limit {
         let current = runtime.settings.limit_value(pending.kind);
         let title = match pending.kind {
-            LimitKind::RetentionDays => "Ridurre la conservazione?",
-            LimitKind::MaxEntries => "Ridurre il numero massimo di voci?",
-            LimitKind::MaxHistoryMib => "Ridurre la dimensione massima?",
+            LimitKind::RetentionDays => crate::lang::t("Ridurre la conservazione?"),
+            LimitKind::MaxEntries => crate::lang::t("Ridurre il numero massimo di voci?"),
+            LimitKind::MaxHistoryMib => crate::lang::t("Ridurre la dimensione massima?"),
         };
         let name = match pending.kind {
-            LimitKind::RetentionDays => "la conservazione",
-            LimitKind::MaxEntries => "il numero massimo di voci",
-            LimitKind::MaxHistoryMib => "la dimensione massima",
+            LimitKind::RetentionDays => crate::lang::t("la conservazione"),
+            LimitKind::MaxEntries => crate::lang::t("il numero massimo di voci"),
+            LimitKind::MaxHistoryMib => crate::lang::t("la dimensione massima"),
         };
         let summary = if pending.impact.removed_count > 0 {
             let count = pending.impact.removed_count;
-            let verb = if count == 1 {
-                "verrà eliminata"
-            } else {
-                "verranno eliminate"
-            };
-            let adjective = if count == 1 {
-                "non fissata"
-            } else {
-                "non fissate"
-            };
-            let noun = if count == 1 { "voce" } else { "voci" };
-            format!(
-                "Riducendo {name} da {} a {} {verb} {count} {noun} {adjective}. Le voci fissate non vengono toccate.",
+            let mut args = vec![
+                crate::lang::t(name).to_owned(),
                 format_settings_limit(pending.kind, current),
                 format_settings_limit(pending.kind, pending.value),
-            )
+            ];
+            let template = if count == 1 {
+                "Riducendo {} da {} a {} verrà eliminata 1 voce non fissata. Le voci fissate non vengono toccate."
+            } else {
+                args.push(count.to_string());
+                "Riducendo {} da {} a {} verranno eliminate {} voci non fissate. Le voci fissate non vengono toccate."
+            };
+            crate::lang::tf(template, &args)
         } else {
-            "Il nuovo limite non elimina voci, ma le voci fissate occupano già più del limite consentito.".into()
+            crate::lang::t(
+                "Il nuovo limite non elimina voci, ma le voci fissate occupano già più del limite consentito.",
+            )
+            .into()
         };
         let value = format!(
             "{} → {}",
             format_settings_limit(pending.kind, current),
             format_settings_limit(pending.kind, pending.value)
         );
-        let removed = settings_count(pending.impact.removed_count, "voce", "voci");
+        let removed = settings_count(
+            pending.impact.removed_count,
+            crate::lang::t("voce"),
+            crate::lang::t("voci"),
+        );
         let freed = format_settings_mib(pending.impact.removed_bytes);
         let warning = if pending.impact.pinned_exceeded {
-            "Le voci fissate superano già il nuovo limite: restano tutte e le nuove catture vengono ignorate finché non ne sblocchi o elimini alcune.".to_owned()
+            crate::lang::t("Le voci fissate superano già il nuovo limite: restano tutte e le nuove catture vengono ignorate finché non ne sblocchi o elimini alcune.").to_owned()
         } else {
             String::new()
         };
         let confirm_label = if pending.impact.removed_count > 0 {
-            "Applica e riduci"
+            crate::lang::t("Applica e riduci")
         } else {
             "Applica"
         };
@@ -1754,11 +1791,12 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
         overlay_scale: runtime.settings.overlay_scale_percent(),
         overlay_scale_text: format!("{}%", runtime.settings.overlay_scale_percent()),
         animations_mode: runtime.settings.animations().index(),
+        language_mode: runtime.settings.language().index(),
         capture_enabled: runtime.capture_enabled,
         capture_state: if runtime.capture_enabled {
-            "Attiva".into()
+            crate::lang::t("Attiva").into()
         } else {
-            "Disattivata".into()
+            crate::lang::t("Disattivata").into()
         },
         capture_images: runtime.settings.capture_images(),
         retention_days: runtime.settings.retention_days(),
@@ -1776,11 +1814,21 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
             LimitKind::MaxHistoryMib,
             runtime.settings.max_history_mib(),
         ),
-        history_summary: format!(
+        history_summary: crate::lang::tf(
             "Cronologia: {} · {} · {}",
-            settings_count(stats.entries, "voce", "voci"),
-            format_settings_mib(stats.bytes),
-            settings_count(stats.pinned, "fissata", "fissate")
+            &[
+                settings_count(
+                    stats.entries,
+                    crate::lang::t("voce"),
+                    crate::lang::t("voci"),
+                ),
+                format_settings_mib(stats.bytes),
+                settings_count(
+                    stats.pinned,
+                    crate::lang::t("fissata"),
+                    crate::lang::t("fissate"),
+                ),
+            ],
         ),
         pause_keys: runtime.settings.hotkey(HotkeyAction::Pause).to_vec(),
         history_keys: runtime.settings.hotkey(HotkeyAction::History).to_vec(),
@@ -1830,7 +1878,7 @@ fn save_settings_candidate(
             true
         }
         Err(_) => {
-            runtime.settings_error = SETTINGS_SAVE_ERROR.into();
+            runtime.settings_error = settings_save_error().into();
             false
         }
     }
@@ -1844,7 +1892,7 @@ enum LimitStepOutcome {
 
 fn step_settings_limit(kind: LimitKind, delta: i32) {
     let Ok(now) = crate::storage::unix_time_seconds() else {
-        with_runtime(|runtime| runtime.settings_error = SETTINGS_SAVE_ERROR.into());
+        with_runtime(|runtime| runtime.settings_error = settings_save_error().into());
         return;
     };
     let outcome = with_runtime(|runtime| {
@@ -1874,7 +1922,7 @@ fn step_settings_limit(kind: LimitKind, delta: i32) {
                 }
                 Ok(_) => {}
                 Err(_) => {
-                    runtime.settings_error = SETTINGS_SAVE_ERROR.into();
+                    runtime.settings_error = settings_save_error().into();
                     return LimitStepOutcome::Unchanged;
                 }
             }
@@ -1897,7 +1945,7 @@ fn step_settings_limit(kind: LimitKind, delta: i32) {
                 }
             }
             Err(_) => {
-                runtime.settings_error = SETTINGS_SAVE_ERROR.into();
+                runtime.settings_error = settings_save_error().into();
                 LimitStepOutcome::Unchanged
             }
         }
@@ -1914,7 +1962,7 @@ fn step_settings_limit(kind: LimitKind, delta: i32) {
 
 fn confirm_settings_limit() {
     let Ok(now) = crate::storage::unix_time_seconds() else {
-        with_runtime(|runtime| runtime.settings_error = SETTINGS_SAVE_ERROR.into());
+        with_runtime(|runtime| runtime.settings_error = settings_save_error().into());
         return;
     };
     let pending = with_runtime(|runtime| runtime.settings_pending_limit.take());
@@ -1924,7 +1972,7 @@ fn confirm_settings_limit() {
     let applied = with_runtime(|runtime| {
         let mut next = runtime.settings.clone();
         if !next.set_limit(pending.kind, pending.value) {
-            runtime.settings_error = SETTINGS_SAVE_ERROR.into();
+            runtime.settings_error = settings_save_error().into();
             return false;
         }
         match runtime.history.apply_clipboard_limit(
@@ -1942,7 +1990,7 @@ fn confirm_settings_limit() {
                 true
             }
             Err(_) => {
-                runtime.settings_error = SETTINGS_SAVE_ERROR.into();
+                runtime.settings_error = settings_save_error().into();
                 false
             }
         }
@@ -1967,7 +2015,8 @@ fn start_or_cancel_settings_recording(action: Option<HotkeyAction>) {
             runtime.settings_recording = Some(action);
             runtime.settings_capture = Some(ShortcutCapture::default());
             runtime.settings_feedback_action = Some(action);
-            runtime.settings_feedback = "Premi Ctrl, Alt o Shift più un tasto. Esc annulla.".into();
+            runtime.settings_feedback =
+                crate::lang::t("Premi Ctrl, Alt o Shift più un tasto. Esc annulla.").into();
             runtime.settings_feedback_error = false;
             runtime.settings_error.clear();
             runtime.capture_toggle = HotkeyState::default();
@@ -1998,7 +2047,8 @@ fn handle_settings_capture_key(action_index: i32, token: &str, down: bool) {
             ShortcutCaptureUpdate::Unsupported => {
                 runtime.settings_capture = Some(capture);
                 runtime.settings_feedback_action = Some(action);
-                runtime.settings_feedback = "Tasto non supportato; premi Esc per annullare.".into();
+                runtime.settings_feedback =
+                    crate::lang::t("Tasto non supportato; premi Esc per annullare.").into();
                 runtime.settings_feedback_error = true;
                 false
             }
@@ -2020,8 +2070,10 @@ fn handle_settings_capture_key(action_index: i32, token: &str, down: bool) {
                             runtime.settings_recording = None;
                             runtime.settings_capture = None;
                             runtime.settings_feedback_action = Some(action);
-                            runtime.settings_feedback =
-                                "Combinazione aggiornata. La vecchia non è più attiva.".into();
+                            runtime.settings_feedback = crate::lang::t(
+                                "Combinazione aggiornata. La vecchia non è più attiva.",
+                            )
+                            .into();
                             runtime.settings_feedback_error = false;
                             runtime.capture_toggle = HotkeyState::default();
                             runtime.history_hotkey = HotkeyState::default();
@@ -2059,8 +2111,8 @@ enum SettingsExclusionKind {
 impl SettingsExclusionKind {
     fn picker_destination(self) -> &'static str {
         match self {
-            Self::Shortcut => "Scorciatoie escluse",
-            Self::Clipboard => "Appunti esclusi",
+            Self::Shortcut => crate::lang::t("Scorciatoie escluse"),
+            Self::Clipboard => crate::lang::t("Appunti esclusi"),
         }
     }
 
@@ -2089,13 +2141,19 @@ impl SettingsExclusionKind {
 fn settings_exclusion_error_message(error: settings::ExclusionError) -> &'static str {
     match error {
         settings::ExclusionError::Empty => {
-            "Inserisci il nome di un eseguibile, per esempio app.exe."
+            crate::lang::t("Inserisci il nome di un eseguibile, per esempio app.exe.")
         }
-        settings::ExclusionError::Path => "Inserisci solo il nome del file, senza percorso.",
-        settings::ExclusionError::Extension => "Il nome deve terminare con .exe.",
-        settings::ExclusionError::TooLong => "Il nome dell’eseguibile è troppo lungo.",
-        settings::ExclusionError::Invalid => "Nome eseguibile non valido.",
-        settings::ExclusionError::Duplicate => "Applicazione già presente nell’elenco.",
+        settings::ExclusionError::Path => {
+            crate::lang::t("Inserisci solo il nome del file, senza percorso.")
+        }
+        settings::ExclusionError::Extension => crate::lang::t("Il nome deve terminare con .exe."),
+        settings::ExclusionError::TooLong => {
+            crate::lang::t("Il nome dell’eseguibile è troppo lungo.")
+        }
+        settings::ExclusionError::Invalid => crate::lang::t("Nome eseguibile non valido."),
+        settings::ExclusionError::Duplicate => {
+            crate::lang::t("Applicazione già presente nell’elenco.")
+        }
     }
 }
 
@@ -2113,7 +2171,7 @@ fn save_exclusion_list(
             kind.error_mut(runtime).clear();
         }
         Err(_) => {
-            *kind.error_mut(runtime) = SETTINGS_SAVE_ERROR.into();
+            *kind.error_mut(runtime) = settings_save_error().into();
         }
     }
 }
@@ -2168,8 +2226,8 @@ fn remove_settings_exclusion(kind: SettingsExclusionKind, index: i32) {
 
 fn choose_settings_exclusion_file(kind: SettingsExclusionKind) {
     let Some(path) = pick_file_dialog(
-        "Scegli eseguibile",
-        "Eseguibili Windows\0*.exe\0Tutti i file\0*.*\0\0",
+        crate::lang::t("Scegli eseguibile"),
+        crate::lang::t("Eseguibili Windows\0*.exe\0Tutti i file\0*.*\0\0"),
     ) else {
         return;
     };
@@ -2276,7 +2334,8 @@ fn start_settings_window_picker(kind: SettingsExclusionKind) {
     else {
         with_runtime(|runtime| {
             runtime.settings_picker = None;
-            runtime.settings_error = "Impossibile avviare la selezione della finestra.".into();
+            runtime.settings_error =
+                crate::lang::t("Impossibile avviare la selezione della finestra.").into();
         });
         return;
     };
@@ -2293,7 +2352,8 @@ fn start_settings_window_picker(kind: SettingsExclusionKind) {
         restore_settings_after_picker();
         with_runtime(|runtime| {
             runtime.settings_picker = None;
-            runtime.settings_error = "Impossibile mostrare l’avviso di selezione.".into();
+            runtime.settings_error =
+                crate::lang::t("Impossibile mostrare l’avviso di selezione.").into();
         });
         return;
     }
@@ -2313,7 +2373,8 @@ fn stop_settings_window_picker(cancel: bool, window: Option<WindowId>) -> bool {
         } else {
             with_runtime(|runtime| {
                 *kind.error_mut(runtime) =
-                    "Impossibile rilevare l’eseguibile della finestra selezionata.".into();
+                    crate::lang::t("Impossibile rilevare l’eseguibile della finestra selezionata.")
+                        .into();
             });
         }
     }
@@ -2439,7 +2500,7 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         3 => {
             if !toggle_capture() {
                 with_runtime(|runtime| {
-                    runtime.settings_error = SETTINGS_SAVE_ERROR.into();
+                    runtime.settings_error = settings_save_error().into();
                 });
             }
         }
@@ -2458,7 +2519,8 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
             let directory = with_runtime(|runtime| runtime.data_dir.clone());
             if app_open_uri(&directory).is_err() {
                 with_runtime(|runtime| {
-                    runtime.settings_error = "Impossibile aprire la cartella dati.".into();
+                    runtime.settings_error =
+                        crate::lang::t("Impossibile aprire la cartella dati.").into();
                 });
             }
         }
@@ -2520,6 +2582,29 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         29 => export_snippet_transfer(SnippetExport::Backup),
         30 => import_snippet_backup(),
         31 => export_snippet_transfer(SnippetExport::Zip),
+        32 => {
+            let Some(mode) = LanguageMode::from_index(index) else {
+                return;
+            };
+            let updated = with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                if candidate.language() == mode {
+                    return false;
+                }
+                candidate.set_language(mode);
+                save_settings_candidate(runtime, candidate, settings::LANGUAGE_KEY, mode.as_str())
+            });
+            if updated {
+                let language = mode.resolve(system_ui_is_english());
+                crate::lang::set(language);
+                let _ =
+                    slint::select_bundled_translation(if language == crate::lang::Lang::English {
+                        "en"
+                    } else {
+                        ""
+                    });
+            }
+        }
         _ => {}
     }
     if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
@@ -2530,7 +2615,7 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
 fn open_settings_link(url: &str) {
     if app_open_uri(url).is_err() {
         with_runtime(|runtime| {
-            runtime.settings_error = "Impossibile aprire il collegamento.".into();
+            runtime.settings_error = crate::lang::t("Impossibile aprire il collegamento.").into();
         });
     }
 }
@@ -2544,14 +2629,14 @@ enum SnippetExport {
 fn export_snippet_transfer(kind: SnippetExport) {
     let (title, filter, default_name, extension) = match kind {
         SnippetExport::Backup => (
-            "Esporta backup snippet",
-            "Backup snippet ShortcutBuddy\0*.json\0Tutti i file\0*.*\0\0",
+            crate::lang::t("Esporta backup snippet"),
+            crate::lang::t("Backup snippet ShortcutBuddy\0*.json\0Tutti i file\0*.*\0\0"),
             "shortcutbuddy-snippet.json",
             "json",
         ),
         SnippetExport::Zip => (
-            "Esporta snippet in ZIP",
-            "Archivio ZIP\0*.zip\0Tutti i file\0*.*\0\0",
+            crate::lang::t("Esporta snippet in ZIP"),
+            crate::lang::t("Archivio ZIP\0*.zip\0Tutti i file\0*.*\0\0"),
             "shortcutbuddy-snippet.zip",
             "zip",
         ),
@@ -2562,7 +2647,10 @@ fn export_snippet_transfer(kind: SnippetExport) {
     let snippets = match with_runtime(|runtime| runtime.history.snippets()) {
         Ok(snippets) => snippets,
         Err(_) => {
-            set_snippet_transfer_status("Impossibile leggere gli snippet salvati.", true);
+            set_snippet_transfer_status(
+                crate::lang::t("Impossibile leggere gli snippet salvati."),
+                true,
+            );
             return;
         }
     };
@@ -2575,8 +2663,13 @@ fn export_snippet_transfer(kind: SnippetExport) {
         Ok(()) => {
             let count = snippets.len();
             let message = match kind {
-                SnippetExport::Backup => format!("Backup creato: {count} snippet."),
-                SnippetExport::Zip => format!("Archivio ZIP creato: {count} file di testo."),
+                SnippetExport::Backup => {
+                    crate::lang::tf("Backup creato: {} snippet.", &[count.to_string()])
+                }
+                SnippetExport::Zip => crate::lang::tf(
+                    "Archivio ZIP creato: {} file di testo.",
+                    &[count.to_string()],
+                ),
             };
             set_snippet_transfer_status(message, false);
         }
@@ -2586,8 +2679,8 @@ fn export_snippet_transfer(kind: SnippetExport) {
 
 fn import_snippet_backup() {
     let Some(path) = pick_settings_open_file(
-        "Importa backup snippet",
-        "Backup snippet ShortcutBuddy\0*.json\0Tutti i file\0*.*\0\0",
+        crate::lang::t("Importa backup snippet"),
+        crate::lang::t("Backup snippet ShortcutBuddy\0*.json\0Tutti i file\0*.*\0\0"),
     ) else {
         return;
     };
@@ -2622,17 +2715,27 @@ fn import_snippet_backup() {
         Ok((added, skipped))
     });
     match result {
-        Ok((0, 0)) => set_snippet_transfer_status("Il backup non contiene snippet.", false),
+        Ok((0, 0)) => {
+            set_snippet_transfer_status(crate::lang::t("Il backup non contiene snippet."), false)
+        }
         Ok((0, skipped)) => set_snippet_transfer_status(
-            format!("Nessun nuovo snippet: {skipped} già presenti."),
+            crate::lang::tf(
+                "Nessun nuovo snippet: {} già presenti.",
+                &[skipped.to_string()],
+            ),
             false,
         ),
         Ok((added, skipped)) => set_snippet_transfer_status(
-            format!("Snippet importati: {added}. Già presenti saltati: {skipped}."),
+            crate::lang::tf(
+                "Snippet importati: {}. Già presenti saltati: {}.",
+                &[added.to_string(), skipped.to_string()],
+            ),
             false,
         ),
         Err(_) => set_snippet_transfer_status(
-            "Importazione non riuscita. Gli snippet esistenti non sono stati modificati.",
+            crate::lang::t(
+                "Importazione non riuscita. Gli snippet esistenti non sono stati modificati.",
+            ),
             true,
         ),
     }
@@ -2659,14 +2762,22 @@ fn set_snippet_transfer_status(message: impl Into<String>, error: bool) {
 
 fn transfer_error_message(error: TransferError) -> &'static str {
     match error {
-        TransferError::TooLarge => "Il backup supera il limite di 256 MiB.",
-        TransferError::TooMany => "Il backup contiene troppi snippet.",
-        TransferError::InvalidBackup => "Il file selezionato non è un backup di snippet valido.",
-        TransferError::UnsupportedVersion => "La versione del backup non è supportata.",
-        TransferError::InvalidSnippet => "Il backup contiene uno snippet non valido.",
-        TransferError::ReadFailed => "Impossibile leggere il file di backup.",
-        TransferError::WriteFailed => "Impossibile scrivere il file nella posizione scelta.",
-        TransferError::ArchiveFailed => "Impossibile creare l’archivio ZIP.",
+        TransferError::TooLarge => crate::lang::t("Il backup supera il limite di 256 MiB."),
+        TransferError::TooMany => crate::lang::t("Il backup contiene troppi snippet."),
+        TransferError::InvalidBackup => {
+            crate::lang::t("Il file selezionato non è un backup di snippet valido.")
+        }
+        TransferError::UnsupportedVersion => {
+            crate::lang::t("La versione del backup non è supportata.")
+        }
+        TransferError::InvalidSnippet => {
+            crate::lang::t("Il backup contiene uno snippet non valido.")
+        }
+        TransferError::ReadFailed => crate::lang::t("Impossibile leggere il file di backup."),
+        TransferError::WriteFailed => {
+            crate::lang::t("Impossibile scrivere il file nella posizione scelta.")
+        }
+        TransferError::ArchiveFailed => crate::lang::t("Impossibile creare l’archivio ZIP."),
     }
 }
 
@@ -2765,8 +2876,8 @@ fn choose_editor_profile_icon() {
         return;
     }
     let Some(path) = pick_file_dialog(
-        "Carica icona",
-        "Icone PNG o ICO\0*.png;*.ico\0Tutti i file\0*.*\0\0",
+        crate::lang::t("Carica icona"),
+        crate::lang::t("Icone PNG o ICO\0*.png;*.ico\0Tutti i file\0*.*\0\0"),
     ) else {
         return;
     };
@@ -2793,8 +2904,8 @@ fn choose_editor_profile_exe_icon() {
         return;
     }
     let Some(path) = pick_file_dialog(
-        "Scegli eseguibile",
-        "Eseguibili Windows\0*.exe\0Tutti i file\0*.*\0\0",
+        crate::lang::t("Scegli eseguibile"),
+        crate::lang::t("Eseguibili Windows\0*.exe\0Tutti i file\0*.*\0\0"),
     ) else {
         return;
     };
@@ -2829,7 +2940,8 @@ fn choose_editor_profile_exe_icon() {
             }
             Err(_) => {
                 runtime.editor_profile_icon_error =
-                    "Impossibile estrarre un'icona dall'eseguibile selezionato.".into();
+                    crate::lang::t("Impossibile estrarre un'icona dall'eseguibile selezionato.")
+                        .into();
             }
         }
     });
@@ -3239,7 +3351,7 @@ fn select_editor_profile_in_runtime(runtime: &mut Runtime, id: i64) {
     if runtime.editor_shortcut_dirty {
         set_editor_status(
             runtime,
-            "Salva le modifiche o chiudi l'editor per scartarle",
+            crate::lang::t("Salva le modifiche o chiudi l'editor per scartarle"),
             EDITOR_STATUS_WARN,
         );
         return;
@@ -3295,7 +3407,7 @@ fn select_editor_shortcut_in_runtime(runtime: &mut Runtime, shortcut: &CatalogSh
     {
         set_editor_status(
             runtime,
-            "Salva la scorciatoia o chiudi l'editor per scartare le modifiche",
+            crate::lang::t("Salva la scorciatoia o chiudi l'editor per scartare le modifiche"),
             EDITOR_STATUS_WARN,
         );
         return;
@@ -3324,7 +3436,7 @@ fn set_editor_filter(filter: &str) {
         if runtime.editor_shortcut_dirty {
             set_editor_status(
                 runtime,
-                "Salva la scorciatoia o chiudi l'editor per scartare le modifiche",
+                crate::lang::t("Salva la scorciatoia o chiudi l'editor per scartare le modifiche"),
                 EDITOR_STATUS_WARN,
             );
             return;
@@ -3358,7 +3470,7 @@ fn open_new_editor_profile() {
         if runtime.editor_shortcut_dirty {
             set_editor_status(
                 runtime,
-                "Salva le modifiche o chiudi l'editor per scartarle",
+                crate::lang::t("Salva le modifiche o chiudi l'editor per scartarle"),
                 EDITOR_STATUS_WARN,
             );
             return;
@@ -3381,7 +3493,7 @@ fn open_edit_editor_profile() {
         if runtime.editor_shortcut_dirty {
             set_editor_status(
                 runtime,
-                "Salva le modifiche o chiudi l'editor per scartarle",
+                crate::lang::t("Salva le modifiche o chiudi l'editor per scartarle"),
                 EDITOR_STATUS_WARN,
             );
             return;
@@ -3449,20 +3561,20 @@ fn validate_editor_profile_fields(
     let mut name_error = String::new();
     let mut app_error = String::new();
     if display_name.is_empty() {
-        name_error = "Inserisci un nome visualizzato.".into();
+        name_error = crate::lang::t("Inserisci un nome visualizzato.").into();
     } else if display_name.chars().any(char::is_control) {
-        name_error = "Il nome contiene caratteri non validi.".into();
+        name_error = crate::lang::t("Il nome contiene caratteri non validi.").into();
     }
     if app_name.is_empty() {
-        app_error = "Inserisci il nome del file eseguibile.".into();
+        app_error = crate::lang::t("Inserisci il nome del file eseguibile.").into();
     } else if app_name.contains(['\\', '/']) {
-        app_error = "Usa solo il nome del file, senza cartelle.".into();
+        app_error = crate::lang::t("Usa solo il nome del file, senza cartelle.").into();
     } else if app_name.chars().any(char::is_control) {
-        app_error = "Il nome contiene caratteri non validi.".into();
+        app_error = crate::lang::t("Il nome contiene caratteri non validi.").into();
     } else if profiles.iter().any(|profile| {
         Some(profile.id) != editing_id && profile.app_name.eq_ignore_ascii_case(app_name)
     }) {
-        app_error = "Esiste già un profilo con questo eseguibile.".into();
+        app_error = crate::lang::t("Esiste già un profilo con questo eseguibile.").into();
     }
     (name_error, app_error)
 }
@@ -3497,7 +3609,7 @@ fn save_editor_profile(app_name: &str, display_name: &str) {
                     if apply_profile_icon_action(&runtime.history, id, &icon_action).is_err() {
                         let _ = runtime.history.remove_catalog_profile(id);
                         runtime.editor_profile_icon_error =
-                            "Impossibile salvare l'icona del profilo.".into();
+                            crate::lang::t("Impossibile salvare l'icona del profilo.").into();
                         return;
                     }
                     runtime.editor_profile_dialog = None;
@@ -3521,14 +3633,15 @@ fn save_editor_profile(app_name: &str, display_name: &str) {
                     stop_editor_capture(runtime);
                     set_editor_status(
                         runtime,
-                        "Profilo salvato · aggiungi la prima scorciatoia",
+                        crate::lang::t("Profilo salvato · aggiungi la prima scorciatoia"),
                         EDITOR_STATUS_OK,
                     );
                 }
                 Err(_) => {
-                    runtime.editor_profile_app_error =
-                        "Impossibile salvare il profilo; l'eseguibile potrebbe esistere già."
-                            .into();
+                    runtime.editor_profile_app_error = crate::lang::t(
+                        "Impossibile salvare il profilo; l'eseguibile potrebbe esistere già.",
+                    )
+                    .into();
                 }
             },
             ProfileDialogMode::Edit(id) => {
@@ -3539,7 +3652,7 @@ fn save_editor_profile(app_name: &str, display_name: &str) {
                     Ok(true) => {
                         if apply_profile_icon_action(&runtime.history, id, &icon_action).is_err() {
                             runtime.editor_profile_icon_error =
-                                "Impossibile salvare l'icona del profilo.".into();
+                                crate::lang::t("Impossibile salvare l'icona del profilo.").into();
                             return;
                         }
                         runtime.editor_profile_dialog = None;
@@ -3548,7 +3661,11 @@ fn save_editor_profile(app_name: &str, display_name: &str) {
                         runtime.editor_profile_name_error.clear();
                         runtime.editor_profile_app_error.clear();
                         clear_editor_profile_icon_state(runtime);
-                        set_editor_status(runtime, "Profilo salvato", EDITOR_STATUS_OK);
+                        set_editor_status(
+                            runtime,
+                            crate::lang::t("Profilo salvato"),
+                            EDITOR_STATUS_OK,
+                        );
                     }
                     Ok(false) => {
                         runtime.editor_profile_dialog = None;
@@ -3559,14 +3676,15 @@ fn save_editor_profile(app_name: &str, display_name: &str) {
                         clear_editor_profile_icon_state(runtime);
                         set_editor_status(
                             runtime,
-                            "Il profilo non esiste più",
+                            crate::lang::t("Il profilo non esiste più"),
                             EDITOR_STATUS_ERROR,
                         );
                     }
                     Err(_) => {
-                        runtime.editor_profile_app_error =
-                            "Impossibile salvare il profilo; l'eseguibile potrebbe esistere già."
-                                .into();
+                        runtime.editor_profile_app_error = crate::lang::t(
+                            "Impossibile salvare il profilo; l'eseguibile potrebbe esistere già.",
+                        )
+                        .into();
                     }
                 }
             }
@@ -3725,7 +3843,7 @@ fn request_delete_editor_profile() {
         let Some(id) = runtime.editor_profile_id else {
             set_editor_status(
                 runtime,
-                "Seleziona un profilo personale da eliminare",
+                crate::lang::t("Seleziona un profilo personale da eliminare"),
                 EDITOR_STATUS_WARN,
             );
             return;
@@ -3744,7 +3862,7 @@ fn request_delete_editor_profile() {
         if runtime.editor_shortcut_dirty {
             set_editor_status(
                 runtime,
-                "Salva le modifiche o chiudi l'editor per scartarle",
+                crate::lang::t("Salva le modifiche o chiudi l'editor per scartarle"),
                 EDITOR_STATUS_WARN,
             );
             return;
@@ -3797,7 +3915,11 @@ fn confirm_delete_editor_profile() {
                 runtime.editor_filter.clear();
                 runtime.editor_delete_shortcut = false;
                 stop_editor_capture(runtime);
-                set_editor_status(runtime, "Profilo eliminato", EDITOR_STATUS_OK);
+                set_editor_status(
+                    runtime,
+                    crate::lang::t("Profilo eliminato"),
+                    EDITOR_STATUS_OK,
+                );
             }
             Ok(false) => {
                 runtime.editor_delete_profile = false;
@@ -3811,7 +3933,7 @@ fn confirm_delete_editor_profile() {
                 runtime.editor_delete_profile = false;
                 set_editor_status(
                     runtime,
-                    "Impossibile eliminare il profilo",
+                    crate::lang::t("Impossibile eliminare il profilo"),
                     EDITOR_STATUS_ERROR,
                 );
             }
@@ -3831,7 +3953,7 @@ fn open_new_editor_shortcut() {
         if runtime.editor_shortcut_dirty {
             set_editor_status(
                 runtime,
-                "Salva le modifiche o chiudi l'editor per scartarle",
+                crate::lang::t("Salva le modifiche o chiudi l'editor per scartarle"),
                 EDITOR_STATUS_WARN,
             );
             return;
@@ -3839,7 +3961,7 @@ fn open_new_editor_shortcut() {
         if runtime.editor_profile_id.is_none() {
             set_editor_status(
                 runtime,
-                "Crea un profilo prima di aggiungere scorciatoie",
+                crate::lang::t("Crea un profilo prima di aggiungere scorciatoie"),
                 EDITOR_STATUS_WARN,
             );
             return;
@@ -3856,7 +3978,7 @@ fn open_new_editor_shortcut() {
         runtime.editor_active_pane = EditorPane::Shortcuts;
         set_editor_status(
             runtime,
-            "Nuova scorciatoia · compila la descrizione e registra i tasti",
+            crate::lang::t("Nuova scorciatoia · compila la descrizione e registra i tasti"),
             EDITOR_STATUS_NORMAL,
         );
     });
@@ -3873,7 +3995,7 @@ fn close_editor_shortcut_panel() {
         if runtime.editor_shortcut_dirty {
             set_editor_status(
                 runtime,
-                "Salva le modifiche o chiudi l'editor per scartarle",
+                crate::lang::t("Salva le modifiche o chiudi l'editor per scartarle"),
                 EDITOR_STATUS_WARN,
             );
             return;
@@ -3967,26 +4089,30 @@ fn save_editor_shortcut(description: &str) {
             keys_storage.is_empty() || shortcuts::catalog_key_events(&keys_storage).is_err();
         runtime.editor_description_error = if description_invalid {
             if trimmed.is_empty() {
-                "Inserisci una descrizione.".into()
+                crate::lang::t("Inserisci una descrizione.").into()
             } else {
-                "La descrizione non può contenere caratteri di controllo.".into()
+                crate::lang::t("La descrizione non può contenere caratteri di controllo.").into()
             }
         } else {
             String::new()
         };
         runtime.editor_keys_error = if keys_invalid {
-            "Registra una combinazione di tasti.".into()
+            crate::lang::t("Registra una combinazione di tasti.").into()
         } else {
             String::new()
         };
         if description_invalid || keys_invalid {
-            set_editor_status(runtime, "Correggi i campi evidenziati", EDITOR_STATUS_ERROR);
+            set_editor_status(
+                runtime,
+                crate::lang::t("Correggi i campi evidenziati"),
+                EDITOR_STATUS_ERROR,
+            );
             return;
         }
         let Some(profile_id) = runtime.editor_profile_id else {
             set_editor_status(
                 runtime,
-                "Crea un profilo prima di aggiungere scorciatoie",
+                crate::lang::t("Crea un profilo prima di aggiungere scorciatoie"),
                 EDITOR_STATUS_ERROR,
             );
             return;
@@ -4006,13 +4132,18 @@ fn save_editor_shortcut(description: &str) {
                     runtime.editor_filter.clear();
                     runtime.editor_delete_shortcut = false;
                     stop_editor_capture(runtime);
-                    set_editor_status(runtime, "Scorciatoia salvata", EDITOR_STATUS_OK);
-                }
-                Err(_) => {
-                    runtime.editor_keys_error = "Impossibile salvare la scorciatoia.".into();
                     set_editor_status(
                         runtime,
-                        "Impossibile salvare la scorciatoia",
+                        crate::lang::t("Scorciatoia salvata"),
+                        EDITOR_STATUS_OK,
+                    );
+                }
+                Err(_) => {
+                    runtime.editor_keys_error =
+                        crate::lang::t("Impossibile salvare la scorciatoia.").into();
+                    set_editor_status(
+                        runtime,
+                        crate::lang::t("Impossibile salvare la scorciatoia"),
                         EDITOR_STATUS_ERROR,
                     );
                 }
@@ -4030,7 +4161,11 @@ fn save_editor_shortcut(description: &str) {
                     runtime.editor_description_error.clear();
                     runtime.editor_keys_error.clear();
                     stop_editor_capture(runtime);
-                    set_editor_status(runtime, "Scorciatoia salvata", EDITOR_STATUS_OK);
+                    set_editor_status(
+                        runtime,
+                        crate::lang::t("Scorciatoia salvata"),
+                        EDITOR_STATUS_OK,
+                    );
                 }
                 Ok(false) => {
                     runtime.editor_shortcut_id = None;
@@ -4040,15 +4175,16 @@ fn save_editor_shortcut(description: &str) {
                     runtime.editor_shortcut_dirty = false;
                     set_editor_status(
                         runtime,
-                        "La scorciatoia non esiste più",
+                        crate::lang::t("La scorciatoia non esiste più"),
                         EDITOR_STATUS_ERROR,
                     );
                 }
                 Err(_) => {
-                    runtime.editor_keys_error = "Impossibile salvare la scorciatoia.".into();
+                    runtime.editor_keys_error =
+                        crate::lang::t("Impossibile salvare la scorciatoia.").into();
                     set_editor_status(
                         runtime,
-                        "Impossibile salvare la scorciatoia",
+                        crate::lang::t("Impossibile salvare la scorciatoia"),
                         EDITOR_STATUS_ERROR,
                     );
                 }
@@ -4065,7 +4201,7 @@ fn request_delete_editor_shortcut() {
         if runtime.editor_new_shortcut || runtime.editor_shortcut_id.is_none() {
             set_editor_status(
                 runtime,
-                "Seleziona una scorciatoia personale da eliminare",
+                crate::lang::t("Seleziona una scorciatoia personale da eliminare"),
                 EDITOR_STATUS_WARN,
             );
             return;
@@ -4092,7 +4228,7 @@ fn request_delete_editor_shortcut() {
         if !shortcut.user_defined {
             set_editor_status(
                 runtime,
-                "Le scorciatoie predefinite non possono essere eliminate",
+                crate::lang::t("Le scorciatoie predefinite non possono essere eliminate"),
                 EDITOR_STATUS_WARN,
             );
             return;
@@ -4127,13 +4263,17 @@ fn confirm_delete_editor_shortcut() {
                 runtime.editor_description_error.clear();
                 runtime.editor_keys_error.clear();
                 stop_editor_capture(runtime);
-                set_editor_status(runtime, "Scorciatoia eliminata", EDITOR_STATUS_OK);
+                set_editor_status(
+                    runtime,
+                    crate::lang::t("Scorciatoia eliminata"),
+                    EDITOR_STATUS_OK,
+                );
             }
             Ok(false) => {
                 runtime.editor_delete_shortcut = false;
                 set_editor_status(
                     runtime,
-                    "Le scorciatoie predefinite non possono essere eliminate",
+                    crate::lang::t("Le scorciatoie predefinite non possono essere eliminate"),
                     EDITOR_STATUS_WARN,
                 );
             }
@@ -4141,7 +4281,7 @@ fn confirm_delete_editor_shortcut() {
                 runtime.editor_delete_shortcut = false;
                 set_editor_status(
                     runtime,
-                    "Impossibile eliminare la scorciatoia",
+                    crate::lang::t("Impossibile eliminare la scorciatoia"),
                     EDITOR_STATUS_ERROR,
                 );
             }
@@ -4163,7 +4303,7 @@ fn restore_editor_shortcut_keys() {
         else {
             set_editor_status(
                 runtime,
-                "Seleziona prima una scorciatoia",
+                crate::lang::t("Seleziona prima una scorciatoia"),
                 EDITOR_STATUS_WARN,
             );
             return;
@@ -4185,7 +4325,7 @@ fn restore_editor_shortcut_keys() {
         else {
             set_editor_status(
                 runtime,
-                "La scorciatoia non esiste più",
+                crate::lang::t("La scorciatoia non esiste più"),
                 EDITOR_STATUS_ERROR,
             );
             return;
@@ -4193,7 +4333,7 @@ fn restore_editor_shortcut_keys() {
         if editor_key_tokens(&shortcut.default_keys).is_empty() {
             set_editor_status(
                 runtime,
-                "Nessun tasto predefinito disponibile",
+                crate::lang::t("Nessun tasto predefinito disponibile"),
                 EDITOR_STATUS_WARN,
             );
             return;
@@ -4203,7 +4343,7 @@ fn restore_editor_shortcut_keys() {
         update_editor_shortcut_dirty(runtime);
         set_editor_status(
             runtime,
-            "Tasti predefiniti caricati nella bozza · salva per applicare",
+            crate::lang::t("Tasti predefiniti caricati nella bozza · salva per applicare"),
             EDITOR_STATUS_NORMAL,
         );
     });
@@ -4252,7 +4392,7 @@ fn toggle_editor_favorite(shortcut_id: i64) {
         Err(_) => with_runtime(|runtime| {
             set_editor_status(
                 runtime,
-                "Impossibile aggiornare i preferiti",
+                crate::lang::t("Impossibile aggiornare i preferiti"),
                 EDITOR_STATUS_ERROR,
             );
         }),
@@ -4304,16 +4444,21 @@ fn start_or_cancel_editor_capture() {
         }
         if runtime.key_capture.is_some() {
             stop_editor_capture(runtime);
-            set_editor_status(runtime, "Registrazione annullata", EDITOR_STATUS_NORMAL);
+            set_editor_status(
+                runtime,
+                crate::lang::t("Registrazione annullata"),
+                EDITOR_STATUS_NORMAL,
+            );
             return;
         }
         runtime.key_capture = Some(ShortcutCapture::default());
-        runtime.editor_capture_hint = "Premi la combinazione di tasti; Esc annulla".into();
+        runtime.editor_capture_hint =
+            crate::lang::t("Premi la combinazione di tasti; Esc annulla").into();
         runtime.editor_capture_warn = false;
         runtime.editor_keys_error.clear();
         set_editor_status(
             runtime,
-            "In ascolto… premi la combinazione; Esc annulla",
+            crate::lang::t("In ascolto… premi la combinazione; Esc annulla"),
             EDITOR_STATUS_NORMAL,
         );
     });
@@ -4328,12 +4473,16 @@ fn handle_catalog_editor_key(key: &str, down: bool) {
             ShortcutCaptureUpdate::Cancel => {
                 runtime.editor_capture_hint.clear();
                 runtime.editor_capture_warn = false;
-                set_editor_status(runtime, "Registrazione annullata", EDITOR_STATUS_NORMAL);
+                set_editor_status(
+                    runtime,
+                    crate::lang::t("Registrazione annullata"),
+                    EDITOR_STATUS_NORMAL,
+                );
             }
             ShortcutCaptureUpdate::Unsupported => {
                 runtime.key_capture = Some(capture);
                 runtime.editor_capture_hint =
-                    "Tasto non supportato; premi Esc per annullare".into();
+                    crate::lang::t("Tasto non supportato; premi Esc per annullare").into();
                 runtime.editor_capture_warn = true;
             }
             ShortcutCaptureUpdate::Complete(tokens) => {
@@ -4343,12 +4492,16 @@ fn handle_catalog_editor_key(key: &str, down: bool) {
                     update_editor_shortcut_dirty(runtime);
                     runtime.editor_capture_hint.clear();
                     runtime.editor_capture_warn = false;
-                    set_editor_status(runtime, "Combinazione registrata", EDITOR_STATUS_OK);
+                    set_editor_status(
+                        runtime,
+                        crate::lang::t("Combinazione registrata"),
+                        EDITOR_STATUS_OK,
+                    );
                 }
             }
             ShortcutCaptureUpdate::Continue => {
                 runtime.editor_capture_hint = if capture.tokens.is_empty() {
-                    "Premi la combinazione di tasti; Esc annulla".into()
+                    crate::lang::t("Premi la combinazione di tasti; Esc annulla").into()
                 } else {
                     format!("Registrazione: {}", capture.tokens.join(" + "))
                 };
@@ -4441,8 +4594,8 @@ fn editor_toggle_pane() {
         set_editor_status(
             runtime,
             match runtime.editor_active_pane {
-                EditorPane::Profiles => "Elenco attivo: profili",
-                EditorPane::Shortcuts => "Elenco attivo: scorciatoie",
+                EditorPane::Profiles => crate::lang::t("Elenco attivo: profili"),
+                EditorPane::Shortcuts => crate::lang::t("Elenco attivo: scorciatoie"),
             },
             EDITOR_STATUS_NORMAL,
         );
@@ -4508,7 +4661,7 @@ fn editor_escape() {
             if runtime.editor_shortcut_dirty {
                 set_editor_status(
                     runtime,
-                    "Salva le modifiche o chiudi l'editor per scartarle",
+                    crate::lang::t("Salva le modifiche o chiudi l'editor per scartarle"),
                     EDITOR_STATUS_WARN,
                 );
                 return;
@@ -4551,7 +4704,7 @@ fn editor_f2() {
         if runtime.editor_shortcut_dirty {
             set_editor_status(
                 runtime,
-                "Salva la scorciatoia o chiudi l'editor per scartare le modifiche",
+                crate::lang::t("Salva la scorciatoia o chiudi l'editor per scartare le modifiche"),
                 EDITOR_STATUS_WARN,
             );
             return;
@@ -4751,11 +4904,14 @@ fn refresh_catalog_editor() {
         let shortcut_filter_active = !runtime.editor_filter.trim().is_empty();
         let has_shortcuts = !shortcut_rows.is_empty();
         let (empty_title, empty_hint) = if shortcut_filter_active {
-            ("Nessuna scorciatoia trovata", "Prova con un'altra ricerca.")
+            (
+                crate::lang::t("Nessuna scorciatoia trovata"),
+                crate::lang::t("Prova con un'altra ricerca."),
+            )
         } else {
             (
-                "Nessuna scorciatoia",
-                "Aggiungine una con + Nuova scorciatoia.",
+                crate::lang::t("Nessuna scorciatoia"),
+                crate::lang::t("Aggiungine una con + Nuova scorciatoia."),
             )
         };
 
@@ -4798,15 +4954,18 @@ fn refresh_catalog_editor() {
             })
             .unwrap_or_default();
         let editor_note = if selected_shortcut.is_some() && !editor_custom {
-            "Le scorciatoie predefinite non possono essere eliminate; puoi modificarle o ripristinarne i tasti.".to_owned()
+            crate::lang::t("Le scorciatoie predefinite non possono essere eliminate; puoi modificarle o ripristinarne i tasti.").to_owned()
         } else {
             String::new()
         };
         let delete_profile_detail = selected_profile
             .map(|profile| match profile.shortcuts.len() {
-                0 => "Il profilo non contiene scorciatoie.".to_owned(),
-                1 => "Verrà rimossa anche la sua scorciatoia.".to_owned(),
-                count => format!("Verranno rimosse anche le sue {count} scorciatoie."),
+                0 => crate::lang::t("Il profilo non contiene scorciatoie.").to_owned(),
+                1 => crate::lang::t("Verrà rimossa anche la sua scorciatoia.").to_owned(),
+                count => crate::lang::tf(
+                    "Verranno rimosse anche le sue {} scorciatoie.",
+                    &[count.to_string()],
+                ),
             })
             .unwrap_or_default();
 
@@ -4825,7 +4984,7 @@ fn refresh_catalog_editor() {
                         catalog_count(favorites, "preferita", "preferite")
                     )
                 })
-                .unwrap_or_else(|| "Nessun profilo selezionato".into()),
+                .unwrap_or_else(|| crate::lang::t("Nessun profilo selezionato").into()),
             status: runtime.editor_status.clone(),
             status_tone: i32::from(runtime.editor_status_tone),
             profiles: profile_rows,
@@ -4844,9 +5003,9 @@ fn refresh_catalog_editor() {
             profile_icon: selected_profile_icon,
             profile_initial: selected_profile_initial,
             profile_kind: if selected_profile.is_some_and(|profile| profile.user_defined) {
-                "Personale".into()
+                crate::lang::t("Personale").into()
             } else {
-                "Predefinito".into()
+                crate::lang::t("Predefinito").into()
             },
             profile_custom: selected_profile.is_some_and(|profile| profile.user_defined),
             profile_deletable: selected_profile.is_some_and(|profile| profile.user_defined),
@@ -4877,19 +5036,19 @@ fn refresh_catalog_editor() {
             },
             has_editor: editor_open,
             editor_title: if runtime.editor_new_shortcut {
-                "Nuova scorciatoia".into()
+                crate::lang::t("Nuova scorciatoia").into()
             } else {
-                "Dettagli scorciatoia".into()
+                crate::lang::t("Dettagli scorciatoia").into()
             },
             editor_save_label: if runtime.editor_new_shortcut {
-                "Aggiungi (Ctrl+S)".into()
+                crate::lang::t("Aggiungi (Ctrl+S)").into()
             } else {
-                "Salva (Ctrl+S)".into()
+                crate::lang::t("Salva (Ctrl+S)").into()
             },
             editor_kind: if editor_custom {
-                "Personale".into()
+                crate::lang::t("Personale").into()
             } else {
-                "Predefinita".into()
+                crate::lang::t("Predefinita").into()
             },
             editor_custom,
             editor_existing: selected_shortcut.is_some(),
@@ -4914,16 +5073,20 @@ fn refresh_catalog_editor() {
             default_hint: if restore_enabled {
                 "I tasti attuali sono diversi da quelli predefiniti.".into()
             } else {
-                "Stai usando i tasti predefiniti.".into()
+                crate::lang::t("Stai usando i tasti predefiniti.").into()
             },
             shortcut_selected: selected_shortcut.is_some(),
             shortcut_deletable: selected_shortcut.is_some_and(|shortcut| shortcut.user_defined),
             dirty,
             editor_note,
             profile_dialog_open: runtime.editor_profile_dialog.is_some(),
+            profile_dialog_edit: matches!(
+                runtime.editor_profile_dialog,
+                Some(ProfileDialogMode::Edit(_))
+            ),
             profile_dialog_title: match runtime.editor_profile_dialog {
-                Some(ProfileDialogMode::New) => "Nuovo profilo".into(),
-                Some(ProfileDialogMode::Edit(_)) => "Modifica profilo".into(),
+                Some(ProfileDialogMode::New) => crate::lang::t("Nuovo profilo").into(),
+                Some(ProfileDialogMode::Edit(_)) => crate::lang::t("Modifica profilo").into(),
                 None => String::new(),
             },
             app_name: runtime
@@ -4950,11 +5113,11 @@ fn refresh_catalog_editor() {
                     .unwrap_or(""),
             ),
             profile_icon_status: if runtime.editor_profile_icon_preview.is_none() {
-                "Nessuna icona · verrà mostrato il fallback".into()
+                crate::lang::t("Nessuna icona · verrà mostrato il fallback").into()
             } else if runtime.editor_profile_icon_source == Some(IconSource::Uploaded) {
-                "Icona caricata (PNG/ICO)".into()
+                crate::lang::t("Icona caricata (PNG/ICO)").into()
             } else {
-                "Icona estratta dall'eseguibile".into()
+                crate::lang::t("Icona estratta dall'eseguibile").into()
             },
             profile_icon_error: runtime.editor_profile_icon_error.clone(),
             profile_icon_reset_enabled: {
@@ -5413,7 +5576,7 @@ fn toggle_capture() -> bool {
     update_tray();
     if with_runtime(|runtime| runtime.settings_visible) {
         if !saved {
-            with_runtime(|runtime| runtime.settings_error = SETTINGS_SAVE_ERROR.into());
+            with_runtime(|runtime| runtime.settings_error = settings_save_error().into());
         }
         refresh_settings_view();
     }
@@ -5615,9 +5778,9 @@ fn clear_quick_state() {
 
 fn no_quick_action_message(snippet: bool) -> String {
     if snippet {
-        "Nessuna azione rapida disponibile per questo snippet.".into()
+        crate::lang::t("Nessuna azione rapida disponibile per questo snippet.").into()
     } else {
-        "Nessuna azione rapida disponibile per questo testo.".into()
+        crate::lang::t("Nessuna azione rapida disponibile per questo testo.").into()
     }
 }
 
@@ -5737,7 +5900,8 @@ fn execute_quick_primary() {
                     Err(()) => {
                         with_runtime(|runtime| {
                             runtime.quick_pending_text = None;
-                            runtime.quick_status = "Impossibile aprire il collegamento.".into();
+                            runtime.quick_status =
+                                crate::lang::t("Impossibile aprire il collegamento.").into();
                             runtime.quick_status_error = true;
                         });
                         update_history_view();
@@ -5747,9 +5911,9 @@ fn execute_quick_primary() {
                     Ok(()) => {
                         with_runtime(|runtime| {
                             runtime.quick_pending_text = Some(text);
-                            runtime.quick_status = format!(
+                            runtime.quick_status = crate::lang::tf(
                                 "{} · copiato negli appunti · Invio incolla",
-                                action.label()
+                                &[action.label().to_owned()],
                             );
                             runtime.quick_status_error = false;
                         });
@@ -5758,7 +5922,8 @@ fn execute_quick_primary() {
                     Err(()) => {
                         with_runtime(|runtime| {
                             runtime.quick_pending_text = None;
-                            runtime.quick_status = "Impossibile scrivere negli appunti.".into();
+                            runtime.quick_status =
+                                crate::lang::t("Impossibile scrivere negli appunti.").into();
                             runtime.quick_status_error = true;
                         });
                         update_history_view();
@@ -5767,7 +5932,8 @@ fn execute_quick_primary() {
                 Err(quick_actions::Error::InvalidContent) => {
                     with_runtime(|runtime| {
                         runtime.quick_pending_text = None;
-                        runtime.quick_status = "Contenuto non valido per questa azione.".into();
+                        runtime.quick_status =
+                            crate::lang::t("Contenuto non valido per questa azione.").into();
                         runtime.quick_status_error = true;
                     });
                     update_history_view();
@@ -5775,7 +5941,8 @@ fn execute_quick_primary() {
                 Err(quick_actions::Error::TooLarge) => {
                     with_runtime(|runtime| {
                         runtime.quick_pending_text = None;
-                        runtime.quick_status = "Risultato troppo grande per gli appunti.".into();
+                        runtime.quick_status =
+                            crate::lang::t("Risultato troppo grande per gli appunti.").into();
                         runtime.quick_status_error = true;
                     });
                     update_history_view();
@@ -6032,8 +6199,8 @@ fn begin_clipboard_edit() {
 
 fn edit_text_error_message(error: clipboard::EditTextError) -> &'static str {
     match error {
-        clipboard::EditTextError::Empty => "Il testo non può essere vuoto.",
-        clipboard::EditTextError::TooLarge => "Testo troppo grande: massimo 1 MiB.",
+        clipboard::EditTextError::Empty => crate::lang::t("Il testo non può essere vuoto."),
+        clipboard::EditTextError::TooLarge => crate::lang::t("Testo troppo grande: massimo 1 MiB."),
     }
 }
 
@@ -6070,7 +6237,11 @@ fn save_clipboard_edit(content: &str) {
         schedule_writer_drain();
     } else {
         eprintln!("[clipboard] could not enqueue history update");
-        ui::set_clipboard_editor(true, content, "Impossibile salvare l'elemento.");
+        ui::set_clipboard_editor(
+            true,
+            content,
+            crate::lang::t("Impossibile salvare l'elemento."),
+        );
     }
 }
 
@@ -6098,13 +6269,19 @@ fn finish_clipboard_edit(result: Result<UpdateEntryOutcome, ()>, text: &str) {
         }
         Ok(outcome) => {
             let message: String = match outcome {
-                UpdateEntryOutcome::NotFound => "Elemento non trovato.".into(),
-                UpdateEntryOutcome::Duplicate => "Esiste già un elemento con questo testo.".into(),
-                UpdateEntryOutcome::Invalid => "Il testo non può essere vuoto.".into(),
-                UpdateEntryOutcome::TooLarge => "Testo troppo grande: massimo 1 MiB.".into(),
-                UpdateEntryOutcome::HistoryFull => format!(
+                UpdateEntryOutcome::NotFound => crate::lang::t("Elemento non trovato.").into(),
+                UpdateEntryOutcome::Duplicate => {
+                    crate::lang::t("Esiste già un elemento con questo testo.").into()
+                }
+                UpdateEntryOutcome::Invalid => {
+                    crate::lang::t("Il testo non può essere vuoto.").into()
+                }
+                UpdateEntryOutcome::TooLarge => {
+                    crate::lang::t("Testo troppo grande: massimo 1 MiB.").into()
+                }
+                UpdateEntryOutcome::HistoryFull => crate::lang::tf(
                     "La cronologia supererebbe il limite di {} MiB.",
-                    with_runtime(|runtime| runtime.settings.max_history_mib())
+                    &[with_runtime(|runtime| runtime.settings.max_history_mib()).to_string()],
                 ),
                 UpdateEntryOutcome::Updated(_) => unreachable!(),
             };
@@ -6112,7 +6289,11 @@ fn finish_clipboard_edit(result: Result<UpdateEntryOutcome, ()>, text: &str) {
         }
         Err(()) => {
             eprintln!("[clipboard] could not update history entry");
-            ui::set_clipboard_editor(true, text, "Impossibile salvare l'elemento.");
+            ui::set_clipboard_editor(
+                true,
+                text,
+                crate::lang::t("Impossibile salvare l'elemento."),
+            );
         }
     }
 }
@@ -6132,7 +6313,9 @@ fn save_snippet(title: &str, content: &str, tags: &str) {
             title,
             content,
             tags,
-            "Nome e testo sono obbligatori; testo max 1 MiB, max 32 tag da 64 byte.",
+            crate::lang::t(
+                "Nome e testo sono obbligatori; testo max 1 MiB, max 32 tag da 64 byte.",
+            ),
         );
         return;
     };
@@ -6169,7 +6352,7 @@ fn save_snippet(title: &str, content: &str, tags: &str) {
             title,
             content,
             tags,
-            "Impossibile salvare lo snippet.",
+            crate::lang::t("Impossibile salvare lo snippet."),
         );
     }
 }
@@ -6210,7 +6393,7 @@ fn finish_snippet_save(
                 &title,
                 &content,
                 &tags,
-                "Snippet non trovato.",
+                crate::lang::t("Snippet non trovato."),
             );
         }
         Err(()) => {
@@ -6221,7 +6404,7 @@ fn finish_snippet_save(
                 &title,
                 &content,
                 &tags,
-                "Impossibile salvare lo snippet.",
+                crate::lang::t("Impossibile salvare lo snippet."),
             );
         }
     }
@@ -6309,7 +6492,7 @@ fn confirm_snippet_delete() {
                 if history.delete_snippet(id).is_err() {
                     queue_writer_completion(|| {
                         eprintln!("[snippets] could not delete snippet");
-                        complete_write_failure("Impossibile eliminare lo snippet.");
+                        complete_write_failure(crate::lang::t("Impossibile eliminare lo snippet."));
                     });
                 }
             })
@@ -6320,7 +6503,7 @@ fn confirm_snippet_delete() {
         update_history_view();
     } else {
         eprintln!("[snippets] could not enqueue snippet delete");
-        complete_write_failure("Impossibile eliminare lo snippet.");
+        complete_write_failure(crate::lang::t("Impossibile eliminare lo snippet."));
     }
 }
 
@@ -6832,7 +7015,10 @@ fn image_caption(info: clipboard::ImageInfo) -> String {
 
 fn entry_row_label(entry: &crate::storage::Entry) -> String {
     match entry.image {
-        Some(info) => format!("Immagine {}×{}", info.width, info.height),
+        Some(info) => crate::lang::tf(
+            "Immagine {}×{}",
+            &[info.width.to_string(), info.height.to_string()],
+        ),
         None => history_preview(&entry.text),
     }
 }
@@ -6840,7 +7026,7 @@ fn entry_row_label(entry: &crate::storage::Entry) -> String {
 fn entry_row_detail(entry: &crate::storage::Entry) -> String {
     match entry.image {
         Some(info) => format_bytes(info.byte_len),
-        None => entry.kind.label().to_owned(),
+        None => crate::lang::t(entry.kind.label()).to_owned(),
     }
 }
 
@@ -7150,7 +7336,7 @@ fn finish_toggle_pin(id: i64, result: Result<crate::storage::TogglePinOutcome, (
         }
         Err(()) => {
             eprintln!("[clipboard] could not toggle history pin");
-            complete_write_failure("Impossibile aggiornare il fissaggio.");
+            complete_write_failure(crate::lang::t("Impossibile aggiornare il fissaggio."));
         }
     }
 }
@@ -7186,7 +7372,7 @@ fn toggle_history_pin() {
         update_history_view();
     } else {
         eprintln!("[clipboard] could not enqueue history pin");
-        complete_write_failure("Impossibile aggiornare il fissaggio.");
+        complete_write_failure(crate::lang::t("Impossibile aggiornare il fissaggio."));
     }
 }
 
@@ -7209,7 +7395,7 @@ fn delete_history_selection() {
                 if history.remove(id).is_err() {
                     queue_writer_completion(|| {
                         eprintln!("[clipboard] could not remove history entry");
-                        complete_write_failure("Impossibile rimuovere l'elemento.");
+                        complete_write_failure(crate::lang::t("Impossibile rimuovere l'elemento."));
                     });
                 }
             })
@@ -7220,7 +7406,7 @@ fn delete_history_selection() {
         update_history_view();
     } else {
         eprintln!("[clipboard] could not enqueue history delete");
-        complete_write_failure("Impossibile rimuovere l'elemento.");
+        complete_write_failure(crate::lang::t("Impossibile rimuovere l'elemento."));
     }
 }
 
@@ -7488,7 +7674,9 @@ fn handle_catalog_key(vk: u32, down: bool) -> Option<bool> {
         Some(CatalogKeyAction::ToggleFavorite) => toggle_catalog_favorite(),
         Some(CatalogKeyAction::RequestRestore) => {
             if with_runtime(|runtime| runtime.pending_catalog_restore.is_some()) {
-                ui::set_status("Restore default keys? Enter confirms · Esc cancels");
+                ui::set_status(crate::lang::t(
+                    "Ripristinare i tasti predefiniti? Invio conferma · Esc annulla",
+                ));
             }
         }
         Some(CatalogKeyAction::ConfirmRestore) => restore_catalog_default_keys(),
@@ -7643,15 +7831,15 @@ fn toggle_catalog_favorite() {
         Ok(Some(starred)) => {
             refresh_catalog_view(shortcut.id);
             ui::set_status(if starred {
-                "Favorite added · F2 toggles · F3 restores defaults"
+                crate::lang::t("Preferita aggiunta · F2 alterna · F3 ripristina i predefiniti")
             } else {
-                "Favorite removed · F2 toggles · F3 restores defaults"
+                crate::lang::t("Preferita rimossa · F2 alterna · F3 ripristina i predefiniti")
             });
         }
         Ok(None) => eprintln!("[catalog] selected shortcut no longer exists"),
         Err(error) => {
             eprintln!("[catalog] could not toggle favorite: {error}");
-            ui::set_status("Could not update favorite");
+            ui::set_status(crate::lang::t("Impossibile aggiornare il preferito"));
         }
     }
 }
@@ -7670,18 +7858,22 @@ fn restore_catalog_default_keys() {
         Ok(Some(changed)) => {
             refresh_catalog_view(pending.shortcut_id);
             ui::set_status(if changed {
-                "Default keys restored · F2 favorite · F3 restore"
+                crate::lang::t("Tasti predefiniti ripristinati · F2 preferita · F3 ripristina")
             } else {
-                "Shortcut already uses default keys · F2 favorite · F3 restore"
+                crate::lang::t(
+                    "La scorciatoia usa già i tasti predefiniti · F2 preferita · F3 ripristina",
+                )
             });
         }
         Ok(None) => {
             eprintln!("[catalog] selected shortcut no longer exists");
-            ui::set_status("Shortcut no longer exists");
+            ui::set_status(crate::lang::t("La scorciatoia non esiste più"));
         }
         Err(error) => {
             eprintln!("[catalog] could not restore default keys: {error}");
-            ui::set_status("Could not restore default keys");
+            ui::set_status(crate::lang::t(
+                "Impossibile ripristinare i tasti predefiniti",
+            ));
         }
     }
 }
@@ -7740,7 +7932,10 @@ fn refresh_catalog_view(selected_shortcut_id: i64) {
 }
 
 fn catalog_action_status(name: &str) -> String {
-    format!("{name} · F2 favorite · F3 restore defaults")
+    crate::lang::tf(
+        "{} · F2 preferita · F3 ripristina i predefiniti",
+        &[name.to_owned()],
+    )
 }
 
 fn handle_search_key(vk: u32, scan_code: u32, down: bool) -> Option<bool> {
@@ -7815,9 +8010,9 @@ fn start_search() -> bool {
             .as_ref()
             .map(|catalog| catalog_action_status(&catalog.name))
             .unwrap_or_else(|| {
-                format!(
-                    "{} · search · Enter selects · Esc clears/cancels",
-                    shortcuts::profile(profile).name
+                crate::lang::tf(
+                    "{} · ricerca · Invio seleziona · Esc pulisce/annulla",
+                    &[shortcuts::profile(profile).name.to_owned()],
                 )
             })
     });
@@ -7894,9 +8089,9 @@ fn clear_search_or_cancel() {
                 .as_ref()
                 .map(|catalog| catalog_action_status(&catalog.name))
                 .unwrap_or_else(|| {
-                    format!(
-                        "{} · Space to search · release Ctrl to cancel",
-                        shortcuts::profile(profile).name
+                    crate::lang::tf(
+                        "{} · Spazio per cercare · rilascia Ctrl per annullare",
+                        &[shortcuts::profile(profile).name.to_owned()],
                     )
                 })
         });
@@ -8254,9 +8449,9 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
             ui::set_status(&if is_catalog {
                 catalog_action_status(&profile_name)
             } else {
-                format!(
-                    "{} · Space to search · release Ctrl to cancel",
-                    profile_name
+                crate::lang::tf(
+                    "{} · Spazio per cercare · rilascia Ctrl per annullare",
+                    std::slice::from_ref(&profile_name),
                 )
             });
             show_overlay(hwnd, destination);
@@ -9446,11 +9641,11 @@ mod tests {
         );
         assert_eq!(
             preview_format(Some(clipboard::ContentKind::Code)),
-            ("Codice", true)
+            (crate::lang::t("Codice"), true)
         );
         assert_eq!(
             preview_format(Some(clipboard::ContentKind::PlainText)),
-            ("Testo", false)
+            (crate::lang::t("Testo"), false)
         );
     }
 
@@ -9553,18 +9748,24 @@ mod tests {
         assert_eq!(
             validate_editor_profile_fields("", "", &profiles, None),
             (
-                "Inserisci un nome visualizzato.".into(),
-                "Inserisci il nome del file eseguibile.".into()
+                crate::lang::t("Inserisci un nome visualizzato.").into(),
+                crate::lang::t("Inserisci il nome del file eseguibile.").into()
             )
         );
         let (name_error, app_error) =
             validate_editor_profile_fields("cartella/app.exe", "App", &profiles, None);
         assert!(name_error.is_empty());
-        assert_eq!(app_error, "Usa solo il nome del file, senza cartelle.");
+        assert_eq!(
+            app_error,
+            crate::lang::t("Usa solo il nome del file, senza cartelle.")
+        );
         let (name_error, app_error) =
             validate_editor_profile_fields("CHROME.EXE", "Altro", &profiles, None);
         assert!(name_error.is_empty());
-        assert_eq!(app_error, "Esiste già un profilo con questo eseguibile.");
+        assert_eq!(
+            app_error,
+            crate::lang::t("Esiste già un profilo con questo eseguibile.")
+        );
         assert_eq!(
             validate_editor_profile_fields("chrome.exe", "Google Chrome", &profiles, Some(1)),
             (String::new(), String::new())

@@ -131,6 +131,7 @@ pub(crate) struct SettingsView {
     pub(crate) overlay_scale: u32,
     pub(crate) overlay_scale_text: String,
     pub(crate) animations_mode: i32,
+    pub(crate) language_mode: i32,
     pub(crate) capture_enabled: bool,
     pub(crate) capture_state: String,
     pub(crate) capture_images: bool,
@@ -236,6 +237,7 @@ pub(crate) struct CatalogEditorView {
     pub(crate) dirty: bool,
     pub(crate) editor_note: String,
     pub(crate) profile_dialog_open: bool,
+    pub(crate) profile_dialog_edit: bool,
     pub(crate) profile_dialog_title: String,
     pub(crate) app_name: String,
     pub(crate) display_name: String,
@@ -265,7 +267,7 @@ pub(crate) struct HistoryView<'a> {
     pub(crate) current: usize,
     pub(crate) preview_title: &'a str,
     pub(crate) preview_content: &'a str,
-    pub(crate) preview_kind: &'a str,
+    pub(crate) preview_kind: &'static str,
     pub(crate) preview_monospace: bool,
     pub(crate) preview_image: Option<&'a slint::Image>,
     pub(crate) search_open: bool,
@@ -293,7 +295,7 @@ pub(crate) struct HistorySelectionView<'a> {
     pub(crate) entry_current: i32,
     pub(crate) preview_title: &'a str,
     pub(crate) preview_content: &'a str,
-    pub(crate) preview_kind: &'a str,
+    pub(crate) preview_kind: &'static str,
     pub(crate) preview_monospace: bool,
     pub(crate) preview_image: Option<&'a slint::Image>,
     pub(crate) search_focused: bool,
@@ -512,6 +514,7 @@ pub(crate) fn set_catalog_editor(view: CatalogEditorView) {
             editor.set_dirty(view.dirty);
             editor.set_editor_note(view.editor_note.into());
             editor.set_profile_dialog_open(view.profile_dialog_open);
+            editor.set_profile_dialog_edit(view.profile_dialog_edit);
             editor.set_profile_dialog_title(view.profile_dialog_title.into());
             editor.set_profile_name_error(view.profile_name_error.into());
             editor.set_profile_app_error(view.profile_app_error.into());
@@ -560,6 +563,7 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_overlay_scale(view.overlay_scale as i32);
             component.set_overlay_scale_text(view.overlay_scale_text.into());
             component.set_animations_mode(view.animations_mode);
+            component.set_language_mode(view.language_mode);
             component.set_capture_enabled(view.capture_enabled);
             component.set_capture_state(view.capture_state.into());
             component.set_capture_images(view.capture_images);
@@ -851,6 +855,7 @@ fn apply_history_selection(component: &ClipboardHistory, view: &HistorySelection
     component.set_preview_title(view.preview_title.into());
     component.set_preview_content(view.preview_content.into());
     component.set_preview_kind(view.preview_kind.into());
+    component.set_preview_kind_label(crate::lang::t(view.preview_kind).into());
     component.set_preview_monospace(view.preview_monospace);
     component.set_has_preview_image(view.preview_image.is_some());
     match view.preview_image {
@@ -1396,6 +1401,7 @@ pub(crate) fn debug_snapshot_history() -> serde_json::Value {
             "quick_menu_open": component.get_quick_menu_open(),
             "quick_menu_selected": component.get_quick_menu_selected(),
             "quick_actions": model_strings(&component.get_quick_actions()),
+            "preview_kind_label": component.get_preview_kind_label().to_string(),
         })
     })
 }
@@ -1419,6 +1425,7 @@ pub(crate) fn debug_snapshot_settings() -> serde_json::Value {
             "overlay_scale": component.get_overlay_scale(),
             "overlay_scale_text": component.get_overlay_scale_text().to_string(),
             "animations_mode": component.get_animations_mode(),
+            "language_mode": component.get_language_mode(),
             "capture_enabled": component.get_capture_enabled(),
             "capture_state": component.get_capture_state().to_string(),
             "capture_images": component.get_capture_images(),

@@ -14,6 +14,7 @@ pub(crate) const SHORTCUT_EXCLUSIONS_KEY: &str = "reminder_excluded_apps";
 pub(crate) const CLIPBOARD_EXCLUSIONS_KEY: &str = "clipboard_excluded_apps";
 pub(crate) const ANIMATIONS_KEY: &str = "ui_animations";
 pub(crate) const CAPTURE_IMAGES_KEY: &str = "clipboard_capture_images";
+pub(crate) const LANGUAGE_KEY: &str = "ui_language";
 
 pub(crate) const HOLD_DELAY_MIN_MS: u32 = 200;
 pub(crate) const HOLD_DELAY_MAX_MS: u32 = 1000;
@@ -136,6 +137,58 @@ impl AnimationMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum LanguageMode {
+    #[default]
+    Auto,
+    Italian,
+    English,
+}
+
+impl LanguageMode {
+    pub(crate) fn from_index(index: i32) -> Option<Self> {
+        match index {
+            0 => Some(Self::Auto),
+            1 => Some(Self::Italian),
+            2 => Some(Self::English),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn index(self) -> i32 {
+        match self {
+            Self::Auto => 0,
+            Self::Italian => 1,
+            Self::English => 2,
+        }
+    }
+
+    fn from_stored(value: &str) -> Option<Self> {
+        match value {
+            "auto" => Some(Self::Auto),
+            "it" => Some(Self::Italian),
+            "en" => Some(Self::English),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Italian => "it",
+            Self::English => "en",
+        }
+    }
+
+    pub(crate) fn resolve(self, system_is_english: bool) -> crate::lang::Lang {
+        match self {
+            Self::Auto if system_is_english => crate::lang::Lang::English,
+            Self::English => crate::lang::Lang::English,
+            _ => crate::lang::Lang::Italian,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum HotkeyError {
     Invalid,
@@ -227,6 +280,7 @@ pub(crate) struct Settings {
     clipboard_exclusions: ExcludedApps,
     animations: AnimationMode,
     capture_images: bool,
+    language: LanguageMode,
 }
 
 impl Default for Settings {
@@ -246,6 +300,7 @@ impl Default for Settings {
             clipboard_exclusions: ExcludedApps::default(),
             animations: AnimationMode::System,
             capture_images: true,
+            language: LanguageMode::Auto,
         }
     }
 }
@@ -319,6 +374,10 @@ impl Settings {
                 .get(CAPTURE_IMAGES_KEY)
                 .and_then(|value| value.parse::<bool>().ok())
                 .unwrap_or(true),
+            language: values
+                .get(LANGUAGE_KEY)
+                .and_then(|value| LanguageMode::from_stored(value))
+                .unwrap_or_default(),
         }
     }
 
@@ -469,6 +528,14 @@ impl Settings {
 
     pub(crate) fn set_capture_images(&mut self, enabled: bool) {
         self.capture_images = enabled;
+    }
+
+    pub(crate) fn language(&self) -> LanguageMode {
+        self.language
+    }
+
+    pub(crate) fn set_language(&mut self, mode: LanguageMode) {
+        self.language = mode;
     }
 }
 
@@ -851,6 +918,38 @@ mod tests {
         assert!(!AnimationMode::Off.enabled(true));
         assert!(AnimationMode::System.enabled(true));
         assert!(!AnimationMode::System.enabled(false));
+    }
+
+    #[test]
+    fn language_loads_stores_and_resolves_auto_modes() {
+        assert_eq!(
+            Settings::load(&preferences(&[(LANGUAGE_KEY, "en")])).language(),
+            LanguageMode::English
+        );
+        assert_eq!(
+            Settings::load(&preferences(&[(LANGUAGE_KEY, "it")])).language(),
+            LanguageMode::Italian
+        );
+        assert_eq!(
+            Settings::load(&preferences(&[(LANGUAGE_KEY, "bogus")])).language(),
+            LanguageMode::Auto
+        );
+        assert_eq!(Settings::default().language(), LanguageMode::Auto);
+        assert_eq!(LanguageMode::from_index(2), Some(LanguageMode::English));
+        assert_eq!(LanguageMode::from_index(3), None);
+        assert_eq!(LanguageMode::English.as_str(), "en");
+        assert_eq!(LanguageMode::Auto.resolve(true), crate::lang::Lang::English);
+        assert_eq!(
+            LanguageMode::Auto.resolve(false),
+            crate::lang::Lang::Italian
+        );
+        assert_eq!(
+            LanguageMode::Italian.resolve(true),
+            crate::lang::Lang::Italian
+        );
+        let mut settings = Settings::default();
+        settings.set_language(LanguageMode::English);
+        assert_eq!(settings.language(), LanguageMode::English);
     }
 
     #[test]

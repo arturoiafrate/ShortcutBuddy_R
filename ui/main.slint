@@ -477,7 +477,7 @@
     }
 
     export component SplashScreen inherits Window {
-        title: "ShortcutBuddy";
+        title: @tr("ShortcutBuddy");
         no-frame: true;
         always-on-top: true;
         preferred-width: 720px;
@@ -597,7 +597,7 @@
     }
 
     export component ShortcutOverlay inherits Window {
-        title: "ShortcutBuddy";
+        title: @tr("ShortcutBuddy");
         default-font-family: "Segoe UI";
         no-frame: true;
         always-on-top: true;
@@ -650,7 +650,7 @@
                 icon: "⌘";
                 icon-image: root.app-icon;
                 has-icon-image: root.has-app-icon;
-                title: "Shortcuts";
+                title: @tr("Scorciatoie");
                 subtitle: root.status;
                 pill: "LIVE";
                 pill-accent: true;
@@ -664,14 +664,14 @@
                     height: 39px;
                     opacity: root.search-reveal;
                     query: root.query;
-                    placeholder: "Search shortcuts…";
+                    placeholder: @tr("Cerca scorciatoie…");
                     focused: root.searching;
                     hint: "ESC";
                 }
             }
             if root.favorite-count > 0: VerticalLayout {
                 spacing: 7px;
-                SectionLabel { label: "FAVORITES"; }
+                SectionLabel { label: @tr("PREFERITE"); }
                 HorizontalLayout {
                     height: 92px;
                     spacing: 8px;
@@ -689,7 +689,7 @@
             }
             SectionLabel {
                 visible: root.entry-count > 0;
-                label: "ALL SHORTCUTS";
+                label: @tr("TUTTE LE SCORCIATOIE");
             }
             ScrollView {
                 visible: root.entry-count > 0;
@@ -723,8 +723,8 @@
                 }
             }
             if !root.has-entries: EmptyState {
-                title: "No shortcuts found";
-                hint: "Try another word.";
+                title: @tr("Nessuna scorciatoia trovata");
+                hint: @tr("Prova con un'altra parola.");
             }
             }
         }
@@ -732,13 +732,13 @@
             x: 0px;
             y: root.height - 32px;
             width: 100%;
-            keys: ["← → ↑ ↓", "Enter", "Space", "Esc"];
-            labels: ["Navigate", "Select", "Search", "Close search / cancel"];
+            keys: ["← → ↑ ↓", @tr("Invio"), @tr("Spazio"), "Esc"];
+            labels: [@tr("naviga"), @tr("seleziona"), @tr("cerca"), @tr("chiudi ricerca / annulla")];
         }
     }
 
     export component ClipboardHistory inherits Window {
-        title: "ShortcutBuddy — Clipboard";
+        title: @tr("ShortcutBuddy — Clipboard");
         default-font-family: "Segoe UI";
         no-frame: true;
         always-on-top: true;
@@ -765,6 +765,7 @@
         in property<string> preview-title;
         in property<string> preview-content;
         in property<string> preview-kind;
+        in property<string> preview-kind-label;
         in property<bool> preview-monospace;
         in property<image> preview-image;
         in property<bool> has-preview-image;
@@ -996,9 +997,9 @@
 
                 WindowHeader {
                     icon: "▣";
-                    title: root.snippet-mode ? "Snippet" : "Clipboard";
-                    subtitle: root.snippet-mode ? "Testi pronti da incollare" : "Elementi copiati di recente";
-                    pill: "Ctrl + Shift + V · Tab cambia vista";
+                    title: root.snippet-mode ? @tr("Snippet") : @tr("Clipboard");
+                    subtitle: root.snippet-mode ? @tr("Testi pronti da incollare") : @tr("Elementi copiati di recente");
+                    pill: @tr("Ctrl + Shift + V · Tab cambia vista");
                     pill-accent: false;
                 }
 
@@ -1008,13 +1009,13 @@
                     spacing: 8px;
                     ManagerButton {
                         width: 94px;
-                        label: "Clipboard";
+                        label: @tr("Clipboard");
                         selected: !root.snippet-mode;
                         clicked => { root.action(0, -1, "", "", ""); }
                     }
                     ManagerButton {
                         width: 86px;
-                        label: "Snippet";
+                        label: @tr("Snippet");
                         selected: root.snippet-mode;
                         clicked => { root.action(1, -1, "", "", ""); }
                     }
@@ -1038,7 +1039,7 @@
                                 width: parent.width;
                                 height: 39px;
                                 query: root.query;
-                                placeholder: root.snippet-mode ? "Cerca snippet…" : "Cerca nella cronologia…";
+                                placeholder: root.snippet-mode ? @tr("Cerca snippet…") : @tr("Cerca nella cronologia…");
                                 focused: root.search-focused;
                                 hint: root.snippet-mode ? "/" : "CTRL F";
                             }
@@ -1046,7 +1047,7 @@
                         if root.snippet-mode: ManagerButton {
                             width: 126px;
                             height: 39px;
-                            label: "+  Nuovo snippet";
+                            label: @tr("+  Nuovo snippet");
                             primary: true;
                             clicked => { root.action(2, -1, "", "", ""); }
                         }
@@ -1057,7 +1058,7 @@
                     width: root.width - 40px - 264px * root.preview-progress;
                     alignment: start;
                     spacing: 5px;
-                    SectionLabel { label: "FISSATI"; }
+                    SectionLabel { label: @tr("FISSATI"); }
                     ScrollView {
                         width: 100%;
                         height: min(pinned-entries.length * 53px, 120px);
@@ -1122,8 +1123,8 @@
                     vertical-stretch: 1;
                     spacing: 5px;
                     SectionLabel {
-                        label: root.snippet-mode ? "SNIPPET" : "RECENTI";
-                        count: "· " + root.entry-count + (root.entry-count == 1 ? " elemento" : " elementi");
+                        label: root.snippet-mode ? @tr("SNIPPET") : @tr("RECENTI");
+                        count: root.entry-count == 1 ? @tr("· %1 elemento", root.entry-count) : @tr("· %1 elementi", root.entry-count);
                     }
                     ScrollView {
                         width: 100%;
@@ -1243,13 +1244,13 @@
                     opacity: root.empty-progress;
                     width: root.width - 40px - 264px * root.preview-progress;
                     title: root.snippet-mode
-                        ? (root.query == "" ? "Non hai ancora snippet" : "Nessuno snippet trovato")
-                        : (root.query == "" ? "La cronologia è vuota" : "Nessun elemento trovato");
+                        ? (root.query == "" ? @tr("Non hai ancora snippet") : @tr("Nessuno snippet trovato"))
+                        : (root.query == "" ? @tr("La cronologia è vuota") : @tr("Nessun elemento trovato"));
                     hint: root.query == ""
                         ? (root.snippet-mode
-                            ? "Premi Ins o + Nuovo snippet per crearne uno."
-                            : "Copia un testo per ritrovarlo qui.")
-                        : "Prova con un'altra parola.";
+                            ? @tr("Premi Ins o + Nuovo snippet per crearne uno.")
+                            : @tr("Copia un testo per ritrovarlo qui."))
+                        : @tr("Prova con un'altra parola.");
                 }
         }
 
@@ -1304,7 +1305,7 @@
                                 padding-left: 6px;
                                 padding-right: 6px;
                                 Text {
-                                    text: root.preview-kind;
+                                    text: root.preview-kind-label;
                                     color: root.preview-kind-accent;
                                     font-size: 9px;
                                     font-weight: 700;
@@ -1396,7 +1397,7 @@
                                             overflow: elide;
                                         }
                                         Text {
-                                            text: "Ctrl+Invio";
+                                            text: @tr("Ctrl+Invio");
                                             color: #aeb6cc;
                                             font-size: 8px;
                                             vertical-alignment: center;
@@ -1449,7 +1450,7 @@
                                 spacing: 4px;
                                 Text {
                                     height: 14px;
-                                    text: "AZIONI RAPIDE";
+                                    text: @tr("AZIONI RAPIDE");
                                     color: #60687c;
                                     font-size: 8px;
                                     font-weight: 750;
@@ -1477,7 +1478,7 @@
                                             overflow: elide;
                                         }
                                         Text {
-                                            text: "Invio";
+                                            text: @tr("Invio");
                                             color: #aeb6cc;
                                             font-size: 8px;
                                             vertical-alignment: center;
@@ -1499,11 +1500,11 @@
             y: root.height - 32px;
             width: 100%;
             keys: root.snippet-mode
-                ? (root.delete-confirmation ? ["Invio", "Esc"] : ["↑ ↓", "Invio", "F2", "Ins", "Del", "Ctrl+Invio", "Ctrl+K", "Tab"])
-                : ["↑ ↓", "F2", "F3", "Invio", "Del", "Spazio", "Ctrl+Invio", "Ctrl+K", "Tab", "Esc"];
+                ? (root.delete-confirmation ? [@tr("Invio"), "Esc"] : ["↑ ↓", @tr("Invio"), "F2", "Ins", "Del", @tr("Ctrl+Invio"), "Ctrl+K", "Tab"])
+                : ["↑ ↓", "F2", "F3", @tr("Invio"), "Del", @tr("Spazio"), @tr("Ctrl+Invio"), "Ctrl+K", "Tab", "Esc"];
             labels: root.snippet-mode
-                ? (root.delete-confirmation ? ["conferma eliminazione", "annulla"] : ["naviga", "incolla", "modifica", "nuovo", "elimina", "azione", "menu", "Clipboard"])
-                : ["naviga", "modifica", "fissa", "ripristina", "elimina", "cerca", "azione", "menu", "Snippet", "ricerca/chiudi"];
+                ? (root.delete-confirmation ? [@tr("conferma eliminazione"), @tr("annulla")] : [@tr("naviga"), @tr("incolla"), @tr("modifica"), @tr("nuovo"), @tr("elimina"), @tr("azione"), @tr("menu"), @tr("Clipboard")])
+                : [@tr("naviga"), @tr("modifica"), @tr("fissa"), @tr("ripristina"), @tr("elimina"), @tr("cerca"), @tr("azione"), @tr("menu"), @tr("Snippet"), @tr("ricerca/chiudi")];
         }
 
         snippet-editor-overlay := Rectangle {
@@ -1549,15 +1550,15 @@
                         padding: 22px;
                         spacing: 10px;
                         Text {
-                            text: root.clipboard-editor-mode ? "Modifica elemento" : (root.snippet-title == "" ? "Nuovo snippet" : "Modifica snippet");
+                            text: root.clipboard-editor-mode ? @tr("Modifica elemento") : (root.snippet-title == "" ? @tr("Nuovo snippet") : @tr("Modifica snippet"));
                             color: #f0f2f8;
                             font-size: 17px;
                             font-weight: 650;
                         }
                         Text {
                             text: root.clipboard-editor-mode
-                                ? "Modifica il testo salvato. L'elemento resta nella posizione attuale e conserva il fissaggio."
-                                : "Aggiungi un testo e, se vuoi, uno o più hashtag.";
+                                ? @tr("Modifica il testo salvato. L'elemento resta nella posizione attuale e conserva il fissaggio.")
+                                : @tr("Aggiungi un testo e, se vuoi, uno o più hashtag.");
                             color: #8c93a8;
                             font-size: 12px;
                             wrap: word-wrap;
@@ -1569,7 +1570,7 @@
                             font-size: 11px;
                             wrap: word-wrap;
                         }
-                        Text { visible: !root.clipboard-editor-mode; text: "Nome"; color: #8c93a8; font-size: 11px; }
+                        Text { visible: !root.clipboard-editor-mode; text: @tr("Nome"); color: #8c93a8; font-size: 11px; }
                         Rectangle {
                             visible: !root.clipboard-editor-mode;
                             height: 36px;
@@ -1588,7 +1589,7 @@
                             }
                         }
                         Text {
-                            text: root.clipboard-editor-mode ? "Testo dell'elemento" : "Testo da incollare";
+                            text: root.clipboard-editor-mode ? @tr("Testo dell'elemento") : @tr("Testo da incollare");
                             color: #8c93a8;
                             font-size: 11px;
                         }
@@ -1619,7 +1620,7 @@
                         }
                         Text {
                             visible: !root.clipboard-editor-mode;
-                            text: "Tag separati da virgola (es. #lavoro, #email)";
+                            text: @tr("Tag separati da virgola (es. #lavoro, #email)");
                             color: #8c93a8;
                             font-size: 11px;
                         }
@@ -1645,15 +1646,15 @@
                             spacing: 8px;
                             ManagerButton {
                                 width: 84px;
-                                label: "Annulla";
+                                label: @tr("Annulla");
                                 quiet: true;
                                 clicked => { root.action(6, -1, "", "", ""); }
                             }
                             ManagerButton {
                                 width: 184px;
                                 label: !root.clipboard-editor-mode && root.snippet-editor-new
-                                    ? "Aggiungi snippet (Ctrl+S)"
-                                    : "Salva modifiche (Ctrl+S)";
+                                    ? @tr("Aggiungi snippet (Ctrl+S)")
+                                    : @tr("Salva modifiche (Ctrl+S)");
                                 primary: true;
                                 clicked => { root.action(5, -1, root.snippet-title, root.snippet-content, root.snippet-tags); }
                             }
@@ -1688,13 +1689,13 @@
                     padding: 22px;
                     spacing: 10px;
                     Text {
-                        text: "Eliminare lo snippet?";
+                        text: @tr("Eliminare lo snippet?");
                         color: #f0f2f8;
                         font-size: 17px;
                         font-weight: 650;
                     }
                     Text {
-                        text: "Vuoi eliminare \"" + root.delete-title + "\"? Questa azione non può essere annullata.";
+                        text: @tr("Vuoi eliminare \"%1\"? Questa azione non può essere annullata.", root.delete-title);
                         color: #8c93a8;
                         font-size: 12px;
                         wrap: word-wrap;
@@ -1705,13 +1706,13 @@
                         spacing: 8px;
                         ManagerButton {
                             width: 84px;
-                            label: "Annulla";
+                            label: @tr("Annulla");
                             quiet: true;
                             clicked => { root.action(8, -1, "", "", ""); }
                         }
                         ManagerButton {
                             width: 96px;
-                            label: "Elimina";
+                            label: @tr("Elimina");
                             danger: true;
                             clicked => { root.action(7, -1, "", "", ""); }
                         }
@@ -1793,7 +1794,7 @@
                             padding-left: 4px;
                             padding-right: 4px;
                             Text {
-                                text: "Personale";
+                                text: @tr("Personale");
                                 color: #84d9b2;
                                 font-size: 8px;
                                 font-weight: 700;
@@ -1903,7 +1904,7 @@
     }
 
     export component CatalogEditor inherits Window {
-        title: "ShortcutBuddy — Catalogo";
+        title: @tr("ShortcutBuddy — Catalogo");
         default-font-family: "Segoe UI";
         no-frame: true;
         always-on-top: true;
@@ -1965,6 +1966,7 @@
         in property<string> editor-note;
         in property<bool> profile-dialog-open;
         in property<string> profile-dialog-title;
+        in property<bool> profile-dialog-edit;
         in property<string> profile-name-error;
         in property<string> profile-app-error;
         in property<image> profile-icon-draft;
@@ -2199,7 +2201,7 @@
                     width: parent.width - 40px;
                     height: 38px;
                     icon: "▤";
-                    title: "Catalogo";
+                    title: @tr("Catalogo");
                     subtitle: root.subtitle;
                     pill: "";
                 }
@@ -2249,12 +2251,12 @@
                         width: 100%;
                         height: 34px;
                         text <=> root.profile-filter;
-                        placeholder: "Cerca profilo…";
+                        placeholder: @tr("Cerca profilo…");
                         hint: "";
                         edited(value) => { root.action(17, 0, value, ""); }
                     }
                     SectionLabel {
-                        label: "PROFILI";
+                        label: @tr("PROFILI");
                         count: root.profile-count;
                     }
                     ScrollView {
@@ -2276,7 +2278,7 @@
                     ManagerButton {
                         width: 100%;
                         height: 34px;
-                        label: "+  Nuovo profilo";
+                        label: @tr("+  Nuovo profilo");
                         primary: true;
                         clicked => { root.action(5, 0, "", ""); }
                     }
@@ -2388,7 +2390,7 @@
                                     width: parent.width;
                                     height: 36px;
                                     text <=> root.filter;
-                                    placeholder: "Cerca scorciatoie…";
+                                    placeholder: @tr("Cerca scorciatoie…");
                                     hint: "";
                                     edited(value) => { root.action(2, 0, value, ""); }
                                 }
@@ -2396,13 +2398,13 @@
                             ManagerButton {
                                 width: 148px;
                                 height: 36px;
-                                label: "+  Nuova scorciatoia";
+                                label: @tr("+  Nuova scorciatoia");
                                 primary: true;
                                 clicked => { root.action(7, 0, "", ""); }
                             }
                         }
                         SectionLabel {
-                            label: "SCORCIATOIE";
+                            label: @tr("SCORCIATOIE");
                             count: root.shortcut-count;
                         }
                         if root.has-shortcuts: ScrollView {
@@ -2431,8 +2433,8 @@
                         }
                     }
                     if !root.has-profile: EmptyState {
-                        title: "Nessun profilo";
-                        hint: "Crea un profilo per aggiungere scorciatoie.";
+                        title: @tr("Nessun profilo");
+                        hint: @tr("Crea un profilo per aggiungere scorciatoie.");
                     }
                 }
                 Rectangle {
@@ -2480,7 +2482,7 @@
                                     Text {
                                         width: 100%;
                                         height: 100%;
-                                        text: root.editor-starred ? "★ Preferita" : "☆ Preferita";
+                                        text: root.editor-starred ? @tr("★ Preferita") : @tr("☆ Preferita");
                                         color: root.editor-starred ? #f5cb79 : #8c93a8;
                                         font-size: 10px;
                                         horizontal-alignment: center;
@@ -2532,7 +2534,7 @@
                                 Rectangle { horizontal-stretch: 1; }
                                 Text {
                                     visible: root.dirty;
-                                    text: "● Non salvata";
+                                    text: @tr("● Non salvata");
                                     color: #f5cb79;
                                     font-size: 9px;
                                     font-weight: 650;
@@ -2543,7 +2545,7 @@
                                 width: 100%;
                                 spacing: 5px;
                                 Text {
-                                    text: "DESCRIZIONE";
+                                    text: @tr("DESCRIZIONE");
                                     color: #8c93a8;
                                     font-size: 10px;
                                     font-weight: 650;
@@ -2568,7 +2570,7 @@
                                 width: 100%;
                                 spacing: 5px;
                                 Text {
-                                    text: "COMBINAZIONE DI TASTI";
+                                    text: @tr("COMBINAZIONE DI TASTI");
                                     color: #8c93a8;
                                     font-size: 10px;
                                     font-weight: 650;
@@ -2595,7 +2597,7 @@
                                             label: key;
                                         }
                                         if root.key-tokens.length == 0: Text {
-                                            text: "Nessuna combinazione registrata";
+                                            text: @tr("Nessuna combinazione registrata");
                                             color: #60687c;
                                             font-size: 11px;
                                             vertical-alignment: center;
@@ -2613,7 +2615,7 @@
                                             selected: true;
                                         }
                                         if root.capture-tokens.length == 0: Text {
-                                            text: "In ascolto…";
+                                            text: @tr("In ascolto…");
                                             color: #8c93a8;
                                             font-size: 11px;
                                             vertical-alignment: center;
@@ -2634,7 +2636,7 @@
                                     ManagerButton {
                                         width: 96px;
                                         height: 28px;
-                                        label: root.capture-active ? "In ascolto…" : "Premi tasti…";
+                                        label: root.capture-active ? @tr("In ascolto…") : @tr("Premi tasti…");
                                         primary: true;
                                         clicked => { root.action(10, 0, "", ""); }
                                     }
@@ -2652,7 +2654,7 @@
                                 width: 100%;
                                 spacing: 5px;
                                 Text {
-                                    text: "PREDEFINITI";
+                                    text: @tr("PREDEFINITI");
                                     color: #8c93a8;
                                     font-size: 10px;
                                     font-weight: 650;
@@ -2670,7 +2672,7 @@
                                 ManagerButton {
                                     width: 100%;
                                     height: 28px;
-                                    label: "Ripristina predefiniti";
+                                    label: @tr("Ripristina predefiniti");
                                     enabled: root.restore-enabled;
                                     clicked => { root.action(9, 0, "", ""); }
                                 }
@@ -2694,7 +2696,7 @@
                                 if root.editor-existing: ManagerButton {
                                     width: 126px;
                                     height: 28px;
-                                    label: "Elimina scorciatoia";
+                                    label: @tr("Elimina scorciatoia");
                                     danger: true;
                                     enabled: root.shortcut-deletable;
                                     clicked => { root.action(8, 0, "", ""); }
@@ -2742,8 +2744,8 @@
             x: 0px;
             y: root.height - 32px;
             width: 100%;
-            keys: ["↑ ↓", "Tab", "Invio", "F2", "Ctrl+S", "Esc"];
-            labels: ["naviga", "cambia elenco", "modifica", "preferita", "salva", "annulla"];
+            keys: ["↑ ↓", "Tab", @tr("Invio"), "F2", "Ctrl+S", "Esc"];
+            labels: [@tr("naviga"), @tr("cambia elenco"), @tr("modifica"), @tr("preferita"), @tr("salva"), @tr("annulla")];
         }
 
         Rectangle {
@@ -2795,12 +2797,12 @@
                             font-weight: 650;
                         }
                         Text {
-                            text: "Associa un nome leggibile al file eseguibile dell'applicazione.";
+                            text: @tr("Associa un nome leggibile al file eseguibile dell'applicazione.");
                             color: #8c93a8;
                             font-size: 12px;
                             wrap: word-wrap;
                         }
-                        Text { text: "Nome visualizzato"; color: #8c93a8; font-size: 11px; }
+                        Text { text: @tr("Nome visualizzato"); color: #8c93a8; font-size: 11px; }
                         profile-name-input := CatalogInput {
                             width: 100%;
                             height: 36px;
@@ -2814,7 +2816,7 @@
                             color: #fda4af;
                             font-size: 10px;
                         }
-                        Text { text: "Nome eseguibile"; color: #8c93a8; font-size: 11px; }
+                        Text { text: @tr("Nome eseguibile"); color: #8c93a8; font-size: 11px; }
                         profile-app-input := CatalogInput {
                             width: 100%;
                             height: 36px;
@@ -2823,7 +2825,7 @@
                             edited(value) => { root.action(12, 0, value, ""); }
                         }
                         Text {
-                            text: "Nome univoco del file eseguibile, senza cartelle.";
+                            text: @tr("Nome univoco del file eseguibile, senza cartelle.");
                             color: #60687c;
                             font-size: 10px;
                         }
@@ -2873,7 +2875,7 @@
                                     alignment: center;
                                     spacing: 2px;
                                     Text {
-                                        text: "Icona app";
+                                        text: @tr("Icona app");
                                         color: #c5cada;
                                         font-size: 11px;
                                         font-weight: 600;
@@ -2893,18 +2895,18 @@
                             alignment: start;
                             ManagerButton {
                                 width: 112px;
-                                label: "Carica icona…";
+                                label: @tr("Carica icona…");
                                 primary: true;
                                 clicked => { root.action(32, 0, "", ""); }
                             }
                             ManagerButton {
                                 width: 120px;
-                                label: "Da eseguibile…";
+                                label: @tr("Da eseguibile…");
                                 clicked => { root.action(33, 0, "", ""); }
                             }
                             ManagerButton {
                                 width: 82px;
-                                label: "Ripristina";
+                                label: @tr("Ripristina");
                                 enabled: root.profile-icon-reset-enabled;
                                 clicked => { root.action(34, 0, "", ""); }
                             }
@@ -2920,22 +2922,22 @@
                             width: 100%;
                             alignment: stretch;
                             spacing: 8px;
-                            if root.profile-deletable && root.profile-dialog-title == "Modifica profilo": ManagerButton {
+                            if root.profile-deletable && root.profile-dialog-edit: ManagerButton {
                                 width: 136px;
-                                label: "Elimina profilo";
+                                label: @tr("Elimina profilo");
                                 danger: true;
                                 clicked => { root.action(4, 0, "", ""); }
                             }
                             Rectangle { horizontal-stretch: 1; }
                             ManagerButton {
                                 width: 84px;
-                                label: "Annulla";
+                                label: @tr("Annulla");
                                 quiet: true;
                                 clicked => { root.action(21, 0, "", ""); }
                             }
                             ManagerButton {
                                 width: 128px;
-                                label: "Salva profilo";
+                                label: @tr("Salva profilo");
                                 primary: true;
                                 clicked => { root.action(3, 0, root.app-name, root.display-name); }
                             }
@@ -2985,15 +2987,14 @@
                         spacing: 10px;
                         alignment: start;
                         Text {
-                            text: "Eliminare il profilo?";
+                            text: @tr("Eliminare il profilo?");
                             color: #f0f2f8;
                             font-size: 17px;
                             font-weight: 650;
                         }
                         Text {
-                            text: "Vuoi eliminare \"" + root.delete-profile-name + "\"? "
-                                + root.delete-profile-detail
-                                + " Questa azione non può essere annullata.";
+                            text: @tr("Vuoi eliminare \"%1\"? %2 Questa azione non può essere annullata.",
+                                root.delete-profile-name, root.delete-profile-detail);
                             color: #8c93a8;
                             font-size: 12px;
                             wrap: word-wrap;
@@ -3005,13 +3006,13 @@
                             spacing: 8px;
                             ManagerButton {
                                 width: 84px;
-                                label: "Annulla";
+                                label: @tr("Annulla");
                                 quiet: true;
                                 clicked => { root.action(23, 0, "", ""); }
                             }
                             ManagerButton {
                                 width: 116px;
-                                label: "Elimina profilo";
+                                label: @tr("Elimina profilo");
                                 danger: true;
                                 clicked => { root.action(22, 0, "", ""); }
                             }
@@ -3061,14 +3062,14 @@
                         spacing: 10px;
                         alignment: start;
                         Text {
-                            text: "Eliminare la scorciatoia?";
+                            text: @tr("Eliminare la scorciatoia?");
                             color: #f0f2f8;
                             font-size: 17px;
                             font-weight: 650;
                         }
                         Text {
-                            text: "Vuoi eliminare \"" + root.delete-shortcut-name
-                                + "\"? Questa azione non può essere annullata.";
+                            text: @tr("Vuoi eliminare \"%1\"? Questa azione non può essere annullata.",
+                                root.delete-shortcut-name);
                             color: #8c93a8;
                             font-size: 12px;
                             wrap: word-wrap;
@@ -3080,13 +3081,13 @@
                             spacing: 8px;
                             ManagerButton {
                                 width: 84px;
-                                label: "Annulla";
+                                label: @tr("Annulla");
                                 quiet: true;
                                 clicked => { root.action(25, 0, "", ""); }
                             }
                             ManagerButton {
                                 width: 132px;
-                                label: "Elimina scorciatoia";
+                                label: @tr("Elimina scorciatoia");
                                 danger: true;
                                 clicked => { root.action(24, 0, "", ""); }
                             }
@@ -3370,7 +3371,7 @@
                                 spacing: 5px;
                                 alignment: center;
                                 if root.recording && root.capture-tokens.length == 0: Text {
-                                    text: "Premi i tasti…";
+                                    text: @tr("Premi i tasti…");
                                     color: #60687c;
                                     font-size: 10px;
                                     vertical-alignment: center;
@@ -3400,7 +3401,7 @@
                         ManagerButton {
                             width: 78px;
                             height: 34px;
-                            label: root.recording ? "Annulla" : "Modifica";
+                            label: root.recording ? @tr("Annulla") : @tr("Modifica");
                             clicked => { root.record(); }
                         }
                     }
@@ -3525,7 +3526,7 @@
     }
 
     export component SettingsWindow inherits Window {
-        title: "ShortcutBuddy — Impostazioni";
+        title: @tr("ShortcutBuddy — Impostazioni");
         default-font-family: "Segoe UI";
         no-frame: true;
         always-on-top: true;
@@ -3542,6 +3543,7 @@
         in property<int> overlay-scale;
         in property<string> overlay-scale-text;
         in property<int> animations-mode;
+        in property<int> language-mode;
         in property<bool> capture-enabled;
         in property<string> capture-state;
         in property<bool> capture-images;
@@ -3745,7 +3747,7 @@
                     }
                     Text {
                         height: 38px;
-                        text: "Impostazioni";
+                        text: @tr("Impostazioni");
                         color: #f0f2f8;
                         font-size: 15px;
                         font-weight: 680;
@@ -3795,48 +3797,48 @@
                     SettingsTabButton {
                         width: 100%;
                         icon-glyph: "◷";
-                        title: "Generale";
-                        subtitle: "Ritardo, overlay e animazioni";
+                        title: @tr("Generale");
+                        subtitle: @tr("Ritardo, overlay e animazioni");
                         active: root.tab == 0;
                         clicked => { root.action(0, 0, "", ""); }
                     }
                     SettingsTabButton {
                         width: 100%;
                         icon-glyph: "▣";
-                        title: "Appunti";
-                        subtitle: "Conservazione e limiti";
+                        title: @tr("Appunti");
+                        subtitle: @tr("Conservazione e limiti");
                         active: root.tab == 1;
                         clicked => { root.action(0, 1, "", ""); }
                     }
                     SettingsTabButton {
                         width: 100%;
                         icon-glyph: "≡";
-                        title: "Snippet";
-                        subtitle: "Backup e archivio ZIP";
+                        title: @tr("Snippet");
+                        subtitle: @tr("Backup e archivio ZIP");
                         active: root.tab == 5;
                         clicked => { root.action(0, 5, "", ""); }
                     }
                     SettingsTabButton {
                         width: 100%;
                         icon-glyph: "⊘";
-                        title: "Esclusioni";
-                        subtitle: "Scorciatoie e appunti";
+                        title: @tr("Esclusioni");
+                        subtitle: @tr("Scorciatoie e appunti");
                         active: root.tab == 4;
                         clicked => { root.action(0, 4, "", ""); }
                     }
                     SettingsTabButton {
                         width: 100%;
                         icon-glyph: "⌨";
-                        title: "Tasti globali";
-                        subtitle: "Tre combinazioni";
+                        title: @tr("Tasti globali");
+                        subtitle: @tr("Tre combinazioni");
                         active: root.tab == 2;
                         clicked => { root.action(0, 2, "", ""); }
                     }
                     SettingsTabButton {
                         width: 100%;
                         icon-glyph: "ⓘ";
-                        title: "Informazioni";
-                        subtitle: "Versione e dati";
+                        title: @tr("Informazioni");
+                        subtitle: @tr("Versione e dati");
                         active: root.tab == 3;
                         clicked => { root.action(0, 3, "", ""); }
                     }
@@ -3885,13 +3887,13 @@
                         spacing: 10px;
                         alignment: start;
                         Text {
-                            text: "Generale";
+                            text: @tr("Generale");
                             color: #f0f2f8;
                             font-size: 17px;
                             font-weight: 650;
                         }
                         Text {
-                            text: "Ritardo, dimensione dell’overlay e animazioni dell’interfaccia.";
+                            text: @tr("Ritardo, dimensione dell’overlay e animazioni dell’interfaccia.");
                             color: #8c93a8;
                             font-size: 11px;
                         }
@@ -3916,13 +3918,13 @@
                                             alignment: center;
                                             spacing: 3px;
                                             Text {
-                                                text: "Ritardo attivazione";
+                                                text: @tr("Ritardo attivazione");
                                                 color: #dce2ff;
                                                 font-size: 12px;
                                                 font-weight: 600;
                                             }
                                             Text {
-                                                text: "Quanto tenere premuto Ctrl prima di mostrare l’overlay. Vale dal prossimo Ctrl premuto.";
+                                                text: @tr("Quanto tenere premuto Ctrl prima di mostrare l’overlay. Vale dal prossimo Ctrl premuto.");
                                                 color: #8c93a8;
                                                 font-size: 10.5px;
                                                 wrap: word-wrap;
@@ -3949,13 +3951,13 @@
                                             HorizontalLayout {
                                                 width: 100%;
                                                 Text {
-                                                    text: "200 ms";
+                                                    text: @tr("200 ms");
                                                     color: #60687c;
                                                     font-size: 9px;
                                                 }
                                                 Rectangle { horizontal-stretch: 1; }
                                                 Text {
-                                                    text: "1000 ms";
+                                                    text: @tr("1000 ms");
                                                     color: #60687c;
                                                     font-size: 9px;
                                                 }
@@ -3977,13 +3979,13 @@
                                             alignment: center;
                                             spacing: 3px;
                                             Text {
-                                                text: "Dimensione overlay";
+                                                text: @tr("Dimensione overlay");
                                                 color: #dce2ff;
                                                 font-size: 12px;
                                                 font-weight: 600;
                                             }
                                             Text {
-                                                text: "Scala insieme larghezza e altezza rispetto all’aspetto attuale. 100% mantiene 68% × 70% dello schermo utile.";
+                                                text: @tr("Scala insieme larghezza e altezza rispetto all’aspetto attuale. 100% mantiene 68% × 70% dello schermo utile.");
                                                 color: #8c93a8;
                                                 font-size: 10.5px;
                                                 wrap: word-wrap;
@@ -4039,7 +4041,7 @@
                                                     border-color: rgba(148, 166, 255, 0.333);
                                                     border-radius: 6px;
                                                     Text {
-                                                        text: "Overlay";
+                                                        text: @tr("Overlay");
                                                         color: #dce2ff;
                                                         font-size: 9px;
                                                         font-weight: 600;
@@ -4063,13 +4065,13 @@
                                             alignment: center;
                                             spacing: 3px;
                                             Text {
-                                                text: "Animazioni";
+                                                text: @tr("Animazioni");
                                                 color: #dce2ff;
                                                 font-size: 12px;
                                                 font-weight: 600;
                                             }
                                             Text {
-                                                text: "Forza le transizioni dell’interfaccia oppure segui l’impostazione «Mostra animazioni» di Windows.";
+                                                text: @tr("Forza le transizioni dell’interfaccia oppure segui l’impostazione «Mostra animazioni» di Windows.");
                                                 color: #8c93a8;
                                                 font-size: 10.5px;
                                                 wrap: word-wrap;
@@ -4085,23 +4087,78 @@
                                                 ManagerButton {
                                                     width: 78px;
                                                     height: 34px;
-                                                    label: "Attive";
+                                                    label: @tr("Attive");
                                                     selected: root.animations-mode == 0;
                                                     clicked => { root.action(23, 0, "", ""); }
                                                 }
                                                 ManagerButton {
                                                     width: 84px;
                                                     height: 34px;
-                                                    label: "Disattive";
+                                                    label: @tr("Disattive");
                                                     selected: root.animations-mode == 1;
                                                     clicked => { root.action(23, 1, "", ""); }
                                                 }
                                                 ManagerButton {
                                                     width: 126px;
                                                     height: 34px;
-                                                    label: "Segui Windows";
+                                                    label: @tr("Segui Windows");
                                                     selected: root.animations-mode == 2;
                                                     clicked => { root.action(23, 2, "", ""); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    height: 92px;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 22px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: @tr("Lingua");
+                                                color: #dce2ff;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: @tr("Testo dell’interfaccia; la scelta viene applicata subito a tutte le finestre.");
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            width: 300px;
+                                            alignment: center;
+                                            HorizontalLayout {
+                                                width: 100%;
+                                                spacing: 6px;
+                                                alignment: end;
+                                                ManagerButton {
+                                                    width: 126px;
+                                                    height: 34px;
+                                                    label: @tr("Segui Windows");
+                                                    selected: root.language-mode == 0;
+                                                    clicked => { root.action(32, 0, "", ""); }
+                                                }
+                                                ManagerButton {
+                                                    width: 84px;
+                                                    height: 34px;
+                                                    label: @tr("Italiano");
+                                                    selected: root.language-mode == 1;
+                                                    clicked => { root.action(32, 1, "", ""); }
+                                                }
+                                                ManagerButton {
+                                                    width: 84px;
+                                                    height: 34px;
+                                                    label: @tr("Inglese");
+                                                    selected: root.language-mode == 2;
+                                                    clicked => { root.action(32, 2, "", ""); }
                                                 }
                                             }
                                         }
@@ -4116,13 +4173,13 @@
                         spacing: 10px;
                         alignment: start;
                         Text {
-                            text: "Appunti";
+                            text: @tr("Appunti");
                             color: #f0f2f8;
                             font-size: 17px;
                             font-weight: 650;
                         }
                         Text {
-                            text: "Cattura, conservazione e limiti della cronologia locale.";
+                            text: @tr("Cattura, conservazione e limiti della cronologia locale.");
                             color: #8c93a8;
                             font-size: 11px;
                         }
@@ -4147,13 +4204,13 @@
                                             alignment: center;
                                             spacing: 3px;
                                             Text {
-                                                text: "Cattura appunti";
+                                                text: @tr("Cattura appunti");
                                                 color: #dce2ff;
                                                 font-size: 12px;
                                                 font-weight: 600;
                                             }
                                             Text {
-                                                text: "Stesso stato di Ctrl+Shift+F11 e del menu dell’icona. La pausa temporanea resta solo nel menu.";
+                                                text: @tr("Stesso stato di Ctrl+Shift+F11 e del menu dell’icona. La pausa temporanea resta solo nel menu.");
                                                 color: #8c93a8;
                                                 font-size: 10.5px;
                                                 wrap: word-wrap;
@@ -4192,13 +4249,13 @@
                                             alignment: center;
                                             spacing: 3px;
                                             Text {
-                                                text: "Cattura immagini";
+                                                text: @tr("Cattura immagini");
                                                 color: #dce2ff;
                                                 font-size: 12px;
                                                 font-weight: 600;
                                             }
                                             Text {
-                                                text: "Salva nella cronologia le immagini copiate quando gli appunti non contengono testo. Le immagini già salvate restano.";
+                                                text: @tr("Salva nella cronologia le immagini copiate quando gli appunti non contengono testo. Le immagini già salvate restano.");
                                                 color: #8c93a8;
                                                 font-size: 10.5px;
                                                 wrap: word-wrap;
@@ -4212,7 +4269,7 @@
                                                 spacing: 9px;
                                                 alignment: end;
                                                 Text {
-                                                    text: root.capture-images ? "Attiva" : "Disattivata";
+                                                    text: root.capture-images ? @tr("Attiva") : @tr("Disattivata");
                                                     color: root.capture-images ? #84d9b2 : #dce2ff;
                                                     font-size: 11px;
                                                     font-weight: 600;
@@ -4237,13 +4294,13 @@
                                             alignment: center;
                                             spacing: 3px;
                                             Text {
-                                                text: "Conservazione voci non fissate";
+                                                text: @tr("Conservazione voci non fissate");
                                                 color: #dce2ff;
                                                 font-size: 12px;
                                                 font-weight: 600;
                                             }
                                             Text {
-                                                text: "Giorni dall’ultima copia prima dell’eliminazione. Le voci fissate non scadono.";
+                                                text: @tr("Giorni dall’ultima copia prima dell’eliminazione. Le voci fissate non scadono.");
                                                 color: #8c93a8;
                                                 font-size: 10.5px;
                                                 wrap: word-wrap;
@@ -4271,13 +4328,13 @@
                                             alignment: center;
                                             spacing: 3px;
                                             Text {
-                                                text: "Numero massimo di voci";
+                                                text: @tr("Numero massimo di voci");
                                                 color: #dce2ff;
                                                 font-size: 12px;
                                                 font-weight: 600;
                                             }
                                             Text {
-                                                text: "Comprende le voci fissate. Se le fissate occupano tutti i posti, le nuove catture vengono ignorate.";
+                                                text: @tr("Comprende le voci fissate. Se le fissate occupano tutti i posti, le nuove catture vengono ignorate.");
                                                 color: #8c93a8;
                                                 font-size: 10.5px;
                                                 wrap: word-wrap;
@@ -4305,13 +4362,13 @@
                                             alignment: center;
                                             spacing: 3px;
                                             Text {
-                                                text: "Dimensione massima cronologia";
+                                                text: @tr("Dimensione massima cronologia");
                                                 color: #dce2ff;
                                                 font-size: 12px;
                                                 font-weight: 600;
                                             }
                                             Text {
-                                                text: "Comprende le voci fissate. Ridurla elimina le voci non fissate più vecchie dopo la conferma.";
+                                                text: @tr("Comprende le voci fissate. Ridurla elimina le voci non fissate più vecchie dopo la conferma.");
                                                 color: #8c93a8;
                                                 font-size: 10.5px;
                                                 wrap: word-wrap;
@@ -4362,13 +4419,13 @@
                         spacing: 10px;
                         alignment: start;
                         Text {
-                            text: "Esclusioni";
+                            text: @tr("Esclusioni");
                             color: #f0f2f8;
                             font-size: 17px;
                             font-weight: 650;
                         }
                         Text {
-                            text: "Scegli le applicazioni da ignorare nel promemoria delle scorciatoie e nella cattura appunti. Le due liste sono indipendenti.";
+                            text: @tr("Scegli le applicazioni da ignorare nel promemoria delle scorciatoie e nella cattura appunti. Le due liste sono indipendenti.");
                             color: #8c93a8;
                             font-size: 11px;
                         }
@@ -4404,7 +4461,7 @@
                                     spacing: 1px;
                                     Text {
                                         width: 100%;
-                                        text: "Scorciatoie escluse";
+                                        text: @tr("Scorciatoie escluse");
                                         color: #dce2ff;
                                         font-size: 13px;
                                         font-weight: 650;
@@ -4412,7 +4469,7 @@
                                     }
                                     Text {
                                         width: 100%;
-                                        text: "In queste applicazioni tenere premuto Ctrl non mostra il pannello delle scorciatoie.";
+                                        text: @tr("In queste applicazioni tenere premuto Ctrl non mostra il pannello delle scorciatoie.");
                                         color: #8c93a8;
                                         font-size: 10.5px;
                                         overflow: elide;
@@ -4442,7 +4499,7 @@
                                             horizontal-stretch: 1;
                                             height: 34px;
                                             text <=> root.shortcut-exclusion-draft;
-                                            placeholder: "Nome eseguibile (es. app.exe)";
+                                            placeholder: @tr("Nome eseguibile (es. app.exe)");
                                             invalid: root.shortcut-exclusion-error != "";
                                             edited(value) => { root.action(13, 0, value, ""); }
                                             submitted(value) => { root.action(14, 0, value, ""); }
@@ -4450,20 +4507,20 @@
                                         ManagerButton {
                                             width: 74px;
                                             height: 34px;
-                                            label: "Aggiungi";
+                                            label: @tr("Aggiungi");
                                             primary: true;
                                             clicked => { root.action(14, 0, root.shortcut-exclusion-draft, ""); }
                                         }
                                         ManagerButton {
                                             width: 138px;
                                             height: 34px;
-                                            label: "Scegli finestra…";
+                                            label: @tr("Scegli finestra…");
                                             clicked => { root.action(25, 0, "", ""); }
                                         }
                                         ManagerButton {
                                             width: 142px;
                                             height: 34px;
-                                            label: "Scegli eseguibile…";
+                                            label: @tr("Scegli eseguibile…");
                                             clicked => { root.action(15, 0, "", ""); }
                                         }
                                     }
@@ -4487,14 +4544,14 @@
                                             alignment: center;
                                             spacing: 1px;
                                             Text {
-                                                text: "Nessuna applicazione esclusa";
+                                                text: @tr("Nessuna applicazione esclusa");
                                                 color: #c6cce0;
                                                 font-size: 11px;
                                                 font-weight: 600;
                                                 horizontal-alignment: center;
                                             }
                                             Text {
-                                                text: "Le scorciatoie continuano a comparire in tutte le app.";
+                                                text: @tr("Le scorciatoie continuano a comparire in tutte le app.");
                                                 color: #8c93a8;
                                                 font-size: 10.5px;
                                                 horizontal-alignment: center;
@@ -4527,13 +4584,13 @@
                                     alignment: center;
                                     spacing: 2px;
                                     Text {
-                                        text: "Confronto per nome eseguibile";
+                                        text: @tr("Confronto per nome eseguibile");
                                         color: #c6cce0;
                                         font-size: 10px;
                                         font-weight: 600;
                                     }
                                     Text {
-                                        text: "Il confronto non distingue maiuscole e minuscole e vale per tutte le app, compreso il profilo generico. Se l’eseguibile non è riconoscibile, il pannello continua a comportarsi come oggi. Sono accettati solo nomi di file che terminano con .exe, senza percorso.";
+                                        text: @tr("Il confronto non distingue maiuscole e minuscole e vale per tutte le app, compreso il profilo generico. Se l’eseguibile non è riconoscibile, il pannello continua a comportarsi come oggi. Sono accettati solo nomi di file che terminano con .exe, senza percorso.");
                                         color: #8c93a8;
                                         font-size: 9.5px;
                                         wrap: word-wrap;
@@ -4573,7 +4630,7 @@
                                     spacing: 1px;
                                     Text {
                                         width: 100%;
-                                        text: "Appunti esclusi";
+                                        text: @tr("Appunti esclusi");
                                         color: #dce2ff;
                                         font-size: 13px;
                                         font-weight: 650;
@@ -4581,7 +4638,7 @@
                                     }
                                     Text {
                                         width: 100%;
-                                        text: "Il testo copiato da queste applicazioni non viene salvato nella cronologia.";
+                                        text: @tr("Il testo copiato da queste applicazioni non viene salvato nella cronologia.");
                                         color: #8c93a8;
                                         font-size: 10.5px;
                                         overflow: elide;
@@ -4611,7 +4668,7 @@
                                             horizontal-stretch: 1;
                                             height: 34px;
                                             text <=> root.clipboard-exclusion-draft;
-                                            placeholder: "Nome eseguibile (es. app.exe)";
+                                            placeholder: @tr("Nome eseguibile (es. app.exe)");
                                             invalid: root.clipboard-exclusion-error != "";
                                             edited(value) => { root.action(17, 0, value, ""); }
                                             submitted(value) => { root.action(18, 0, value, ""); }
@@ -4619,20 +4676,20 @@
                                         ManagerButton {
                                             width: 74px;
                                             height: 34px;
-                                            label: "Aggiungi";
+                                            label: @tr("Aggiungi");
                                             primary: true;
                                             clicked => { root.action(18, 0, root.clipboard-exclusion-draft, ""); }
                                         }
                                         ManagerButton {
                                             width: 138px;
                                             height: 34px;
-                                            label: "Scegli finestra…";
+                                            label: @tr("Scegli finestra…");
                                             clicked => { root.action(26, 0, "", ""); }
                                         }
                                         ManagerButton {
                                             width: 142px;
                                             height: 34px;
-                                            label: "Scegli eseguibile…";
+                                            label: @tr("Scegli eseguibile…");
                                             clicked => { root.action(19, 0, "", ""); }
                                         }
                                     }
@@ -4656,14 +4713,14 @@
                                             alignment: center;
                                             spacing: 1px;
                                             Text {
-                                                text: "Nessuna applicazione esclusa";
+                                                text: @tr("Nessuna applicazione esclusa");
                                                 color: #c6cce0;
                                                 font-size: 11px;
                                                 font-weight: 600;
                                                 horizontal-alignment: center;
                                             }
                                             Text {
-                                                text: "Il testo copiato viene salvato da tutte le app.";
+                                                text: @tr("Il testo copiato viene salvato da tutte le app.");
                                                 color: #8c93a8;
                                                 font-size: 10.5px;
                                                 horizontal-alignment: center;
@@ -4696,13 +4753,13 @@
                                     alignment: center;
                                     spacing: 2px;
                                     Text {
-                                        text: "Origine e voci già salvate";
+                                        text: @tr("Origine e voci già salvate");
                                         color: #c6cce0;
                                         font-size: 10px;
                                         font-weight: 600;
                                     }
                                     Text {
-                                        text: "Il programma di origine viene riconosciuto dall’eseguibile della finestra che ha copiato: alcuni programmi che usano processi di servizio possono non essere esclusi. Il testo copiato da un’app esclusa non entra nella cronologia e non aggiorna i duplicati; le voci già salvate restano. Le due liste sono indipendenti.";
+                                        text: @tr("Il programma di origine viene riconosciuto dall’eseguibile della finestra che ha copiato: alcuni programmi che usano processi di servizio possono non essere esclusi. Il testo copiato da un’app esclusa non entra nella cronologia e non aggiorna i duplicati; le voci già salvate restano. Le due liste sono indipendenti.");
                                         color: #8c93a8;
                                         font-size: 9.5px;
                                         wrap: word-wrap;
@@ -4717,13 +4774,13 @@
                         spacing: 10px;
                         alignment: start;
                         Text {
-                            text: "Snippet";
+                            text: @tr("Snippet");
                             color: #f0f2f8;
                             font-size: 17px;
                             font-weight: 650;
                         }
                         Text {
-                            text: "Esporta e importa gli snippet. I file esportati non sono cifrati: conservali in sicurezza.";
+                            text: @tr("Esporta e importa gli snippet. I file esportati non sono cifrati: conservali in sicurezza.");
                             color: #8c93a8;
                             font-size: 11px;
                         }
@@ -4739,13 +4796,13 @@
                                 spacing: 6px;
                                 alignment: start;
                                 Text {
-                                    text: "BACKUP INTERNO";
+                                    text: @tr("BACKUP INTERNO");
                                     color: #60687c;
                                     font-size: 9px;
                                     font-weight: 750;
                                 }
                                 Text {
-                                    text: "Un file JSON con titolo, tag e contenuto. L’import aggiunge gli snippet mancanti e salta quelli identici.";
+                                    text: @tr("Un file JSON con titolo, tag e contenuto. L’import aggiunge gli snippet mancanti e salta quelli identici.");
                                     color: #8c93a8;
                                     font-size: 10.5px;
                                     wrap: word-wrap;
@@ -4757,14 +4814,14 @@
                                     ManagerButton {
                                         width: 156px;
                                         height: 32px;
-                                        label: "Esporta backup…";
+                                        label: @tr("Esporta backup…");
                                         primary: true;
                                         clicked => { root.action(29, 0, "", ""); }
                                     }
                                     ManagerButton {
                                         width: 156px;
                                         height: 32px;
-                                        label: "Importa backup…";
+                                        label: @tr("Importa backup…");
                                         clicked => { root.action(30, 0, "", ""); }
                                     }
                                 }
@@ -4782,13 +4839,13 @@
                                 spacing: 6px;
                                 alignment: start;
                                 Text {
-                                    text: "ARCHIVIO ZIP";
+                                    text: @tr("ARCHIVIO ZIP");
                                     color: #60687c;
                                     font-size: 9px;
                                     font-weight: 750;
                                 }
                                 Text {
-                                    text: "Un file di testo per ogni snippet, chiamato come il titolo. I tag non vengono inclusi.";
+                                    text: @tr("Un file di testo per ogni snippet, chiamato come il titolo. I tag non vengono inclusi.");
                                     color: #8c93a8;
                                     font-size: 10.5px;
                                     wrap: word-wrap;
@@ -4796,7 +4853,7 @@
                                 ManagerButton {
                                     width: 156px;
                                     height: 32px;
-                                    label: "Esporta ZIP…";
+                                    label: @tr("Esporta ZIP…");
                                     clicked => { root.action(31, 0, "", ""); }
                                 }
                             }
@@ -4831,13 +4888,13 @@
                         spacing: 10px;
                         alignment: start;
                         Text {
-                            text: "Tasti globali";
+                            text: @tr("Tasti globali");
                             color: #f0f2f8;
                             font-size: 17px;
                             font-weight: 650;
                         }
                         Text {
-                            text: "Funzionano in qualsiasi applicazione. Premi Modifica e registra una combinazione; Esc annulla.";
+                            text: @tr("Funzionano in qualsiasi applicazione. Premi Modifica e registra una combinazione; Esc annulla.");
                             color: #8c93a8;
                             font-size: 11px;
                         }
@@ -4852,8 +4909,8 @@
                                 padding: 0px;
                                 spacing: 0px;
                                 SettingsHotkeyRow {
-                                    title: "Pausa/riprendi promemoria";
-                                    description: "Sospende o riattiva il promemoria delle scorciatoie.";
+                                    title: @tr("Pausa/riprendi promemoria");
+                                    description: @tr("Sospende o riattiva il promemoria delle scorciatoie.");
                                     keys: root.pause-keys;
                                     recording: root.recording == 0;
                                     capture-tokens: root.capture-tokens;
@@ -4863,8 +4920,8 @@
                                 }
                                 Rectangle { height: 1px; background: #ffffff0b; }
                                 SettingsHotkeyRow {
-                                    title: "Apri gestore appunti";
-                                    description: "Apre cronologia e snippet. La combinazione viene riservata e non arriva all’app attiva.";
+                                    title: @tr("Apri gestore appunti");
+                                    description: @tr("Apre cronologia e snippet. La combinazione viene riservata e non arriva all’app attiva.");
                                     keys: root.history-keys;
                                     recording: root.recording == 1;
                                     capture-tokens: root.capture-tokens;
@@ -4874,8 +4931,8 @@
                                 }
                                 Rectangle { height: 1px; background: #ffffff0b; }
                                 SettingsHotkeyRow {
-                                    title: "Attiva/disattiva cattura appunti";
-                                    description: "Stesso interruttore della sezione Appunti e del menu dell’icona.";
+                                    title: @tr("Attiva/disattiva cattura appunti");
+                                    description: @tr("Stesso interruttore della sezione Appunti e del menu dell’icona.");
                                     keys: root.capture-keys;
                                     recording: root.recording == 2;
                                     capture-tokens: root.capture-tokens;
@@ -4898,13 +4955,13 @@
                                 alignment: center;
                                 spacing: 2px;
                                 Text {
-                                    text: "Conflitti";
+                                    text: @tr("Conflitti");
                                     color: #c6cce0;
                                     font-size: 10.5px;
                                     font-weight: 600;
                                 }
                                 Text {
-                                    text: "I conflitti vengono controllati solo tra queste tre azioni. I tasti sono letti con un hook globale, quindi non è possibile sapere se un altro programma usa la stessa combinazione. La vecchia combinazione smette di essere intercettata subito.";
+                                    text: @tr("I conflitti vengono controllati solo tra queste tre azioni. I tasti sono letti con un hook globale, quindi non è possibile sapere se un altro programma usa la stessa combinazione. La vecchia combinazione smette di essere intercettata subito.");
                                     color: #8c93a8;
                                     font-size: 10px;
                                     wrap: word-wrap;
@@ -4918,13 +4975,13 @@
                         spacing: 10px;
                         alignment: start;
                         Text {
-                            text: "Informazioni";
+                            text: @tr("Informazioni");
                             color: #f0f2f8;
                             font-size: 17px;
                             font-weight: 650;
                         }
                         Text {
-                            text: "Versione installata e dove sono conservati i dati locali.";
+                            text: @tr("Versione installata e dove sono conservati i dati locali.");
                             color: #8c93a8;
                             font-size: 11px;
                         }
@@ -4943,7 +5000,7 @@
                                     spacing: 5px;
                                     alignment: start;
                                     Text {
-                                        text: "VERSIONE";
+                                        text: @tr("VERSIONE");
                                         color: #60687c;
                                         font-size: 9px;
                                         font-weight: 750;
@@ -4955,7 +5012,7 @@
                                         font-weight: 650;
                                     }
                                     Text {
-                                        text: "ShortcutBuddy_R · build di anteprima";
+                                        text: @tr("ShortcutBuddy_R · build di anteprima");
                                         color: #8c93a8;
                                         font-size: 10.5px;
                                         overflow: elide;
@@ -4965,11 +5022,11 @@
                                         spacing: 12px;
                                         alignment: start;
                                         SettingsLink {
-                                            label: "GitHub";
+                                            label: @tr("GitHub");
                                             clicked => { root.action(21, 0, "", ""); }
                                         }
                                         SettingsLink {
-                                            label: "Arturo Iafrate";
+                                            label: @tr("Arturo Iafrate");
                                             clicked => { root.action(22, 0, "", ""); }
                                         }
                                     }
@@ -4987,7 +5044,7 @@
                                     spacing: 5px;
                                     alignment: start;
                                     Text {
-                                        text: "CARTELLA DATI";
+                                        text: @tr("CARTELLA DATI");
                                         color: #60687c;
                                         font-size: 9px;
                                         font-weight: 750;
@@ -5000,13 +5057,13 @@
                                         overflow: elide;
                                     }
                                     Text {
-                                        text: "Contiene history.sqlite e history.key.";
+                                        text: @tr("Contiene history.sqlite e history.key.");
                                         color: #8c93a8;
                                         font-size: 10.5px;
                                     }
                                     ManagerButton {
                                         width: 106px;
-                                        label: "Apri cartella";
+                                        label: @tr("Apri cartella");
                                         clicked => { root.action(11, 0, "", ""); }
                                     }
                                 }
@@ -5024,19 +5081,19 @@
                                 spacing: 5px;
                                 alignment: start;
                                 Text {
-                                    text: "CIFRATURA DEI DATI";
+                                    text: @tr("CIFRATURA DEI DATI");
                                     color: #60687c;
                                     font-size: 9px;
                                     font-weight: 750;
                                 }
                                 Text {
-                                    text: "Cronologia e snippet cifrati con AES-256-GCM";
+                                    text: @tr("Cronologia e snippet cifrati con AES-256-GCM");
                                     color: #dce2ff;
                                     font-size: 13px;
                                     font-weight: 650;
                                 }
                                 Text {
-                                    text: "La chiave è in history.key, protetta da Windows per l’utente corrente. Se perdi la chiave o il profilo Windows, i dati non sono recuperabili. La cifratura è sempre attiva.";
+                                    text: @tr("La chiave è in history.key, protetta da Windows per l’utente corrente. Se perdi la chiave o il profilo Windows, i dati non sono recuperabili. La cifratura è sempre attiva.");
                                     color: #8c93a8;
                                     font-size: 10.5px;
                                     wrap: word-wrap;
@@ -5049,8 +5106,8 @@
             }
             WindowFooter {
                 width: 100%;
-                keys: ["Esc", "Salvataggio"];
-                labels: ["chiude", "immediato"];
+                keys: ["Esc", @tr("Salvataggio")];
+                labels: [@tr("chiude"), @tr("immediato")];
             }
         }
 
@@ -5119,17 +5176,17 @@
                                 spacing: 5px;
                                 alignment: center;
                                 HorizontalLayout {
-                                    Text { text: "Valore"; color: #8c93a8; font-size: 11px; }
+                                    Text { text: @tr("Valore"); color: #8c93a8; font-size: 11px; }
                                     Rectangle { horizontal-stretch: 1; }
                                     Text { text: root.limit-value; color: #dce2ff; font-size: 11px; font-weight: 600; }
                                 }
                                 HorizontalLayout {
-                                    Text { text: "Voci eliminate"; color: #8c93a8; font-size: 11px; }
+                                    Text { text: @tr("Voci eliminate"); color: #8c93a8; font-size: 11px; }
                                     Rectangle { horizontal-stretch: 1; }
                                     Text { text: root.limit-removed; color: #dce2ff; font-size: 11px; font-weight: 600; }
                                 }
                                 HorizontalLayout {
-                                    Text { text: "Spazio liberato"; color: #8c93a8; font-size: 11px; }
+                                    Text { text: @tr("Spazio liberato"); color: #8c93a8; font-size: 11px; }
                                     Rectangle { horizontal-stretch: 1; }
                                     Text { text: root.limit-freed; color: #dce2ff; font-size: 11px; font-weight: 600; }
                                 }
@@ -5160,7 +5217,7 @@
                             spacing: 8px;
                             ManagerButton {
                                 width: 84px;
-                                label: "Annulla";
+                                label: @tr("Annulla");
                                 quiet: true;
                                 clicked => { root.action(10, 0, "", ""); }
                             }
@@ -5178,7 +5235,7 @@
     }
 
     export component WindowPickerPrompt inherits Window {
-        title: "ShortcutBuddy — Scegli finestra";
+        title: @tr("ShortcutBuddy — Scegli finestra");
         default-font-family: "Segoe UI";
         no-frame: true;
         always-on-top: true;
@@ -5226,13 +5283,13 @@
                     alignment: center;
                     spacing: 3px;
                     Text {
-                        text: "Scegli una finestra";
+                        text: @tr("Scegli una finestra");
                         color: #f0f2f8;
                         font-size: 13px;
                         font-weight: 650;
                     }
                     Text {
-                        text: "Fai clic sulla finestra dell’app da escludere per «" + root.destination + "». Esc o clic destro annullano.";
+                        text: @tr("Fai clic sulla finestra dell’app da escludere per «%1». Esc o clic destro annullano.", root.destination);
                         color: #9da8c8;
                         font-size: 11px;
                         wrap: word-wrap;

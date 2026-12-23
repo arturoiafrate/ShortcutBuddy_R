@@ -1,0 +1,599 @@
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Lang {
+    Italian,
+    English,
+}
+
+static ENGLISH: AtomicBool = AtomicBool::new(false);
+static EN: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+
+pub(crate) fn set(lang: Lang) {
+    ENGLISH.store(lang == Lang::English, Ordering::Relaxed);
+}
+
+pub(crate) fn is_english() -> bool {
+    ENGLISH.load(Ordering::Relaxed)
+}
+
+/// Translates a fixed Italian UI string; unknown strings fall back to Italian.
+pub(crate) fn t(text: &'static str) -> &'static str {
+    translate(text, is_english())
+}
+
+fn translate(text: &'static str, english: bool) -> &'static str {
+    if !english {
+        return text;
+    }
+    EN.get_or_init(|| {
+        let mut map = HashMap::with_capacity(EN_PAIRS.len());
+        for (it, en) in EN_PAIRS {
+            map.insert(*it, *en);
+        }
+        map
+    })
+    .get(text)
+    .copied()
+    .unwrap_or(text)
+}
+
+/// Translates a `{}`-placeholder template and substitutes the arguments in order.
+pub(crate) fn tf(template: &'static str, args: &[String]) -> String {
+    let parts: Vec<&str> = t(template).split("{}").collect();
+    let mut out = String::from(parts.first().copied().unwrap_or_default());
+    for (index, part) in parts.iter().skip(1).enumerate() {
+        if let Some(arg) = args.get(index) {
+            out.push_str(arg);
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+const EN_PAIRS: &[(&str, &str)] = &[
+    // Tray and window titles
+    ("Modifica catalogo\0", "Edit catalog\0"),
+    ("Impostazioni…\0", "Settings…\0"),
+    ("Esci\0", "Exit\0"),
+    ("{} cattura · {}", "{} capture · {}"),
+    ("Disabilita", "Disable"),
+    ("Abilita", "Enable"),
+    ("Pausa/riprendi promemoria", "Pause/resume reminder"),
+    ("Apri gestore appunti", "Open clipboard manager"),
+    (
+        "Attiva/disattiva cattura appunti",
+        "Toggle clipboard capture",
+    ),
+    (
+        "Salvataggio non riuscito. L’impostazione è rimasta al valore precedente.",
+        "Saving failed. The setting kept its previous value.",
+    ),
+    // Hotkey recording
+    (
+        "Combinazione già usata da «{}».",
+        "Combination already used by “{}”.",
+    ),
+    (
+        "Serve almeno un modificatore: Ctrl, Alt o Shift.",
+        "At least one modifier is required: Ctrl, Alt or Shift.",
+    ),
+    (
+        "Tasto non supportato per un tasto globale.",
+        "Key not supported for a global hotkey.",
+    ),
+    (
+        "Combinazione non valida: premi un modificatore e un tasto.",
+        "Invalid combination: press a modifier and a key.",
+    ),
+    (
+        "Premi Ctrl, Alt o Shift più un tasto. Esc annulla.",
+        "Press Ctrl, Alt or Shift plus a key. Esc cancels.",
+    ),
+    (
+        "Tasto non supportato; premi Esc per annullare.",
+        "Key not supported; press Esc to cancel.",
+    ),
+    (
+        "Tasto non supportato; premi Esc per annullare",
+        "Key not supported; press Esc to cancel",
+    ),
+    (
+        "Combinazione aggiornata. La vecchia non è più attiva.",
+        "Combination updated. The old one is no longer active.",
+    ),
+    // Limit confirmation dialog
+    ("Ridurre la conservazione?", "Reduce retention?"),
+    (
+        "Ridurre il numero massimo di voci?",
+        "Reduce the maximum entry count?",
+    ),
+    ("Ridurre la dimensione massima?", "Reduce the maximum size?"),
+    ("la conservazione", "the retention"),
+    ("il numero massimo di voci", "the maximum entry count"),
+    ("la dimensione massima", "the maximum size"),
+    (
+        "Riducendo {} da {} a {} verrà eliminata 1 voce non fissata. Le voci fissate non vengono toccate.",
+        "Reducing {} from {} to {} will remove 1 unpinned entry. Pinned entries are never touched.",
+    ),
+    (
+        "Riducendo {} da {} a {} verranno eliminate {} voci non fissate. Le voci fissate non vengono toccate.",
+        "Reducing {} from {} to {} will remove {} unpinned entries. Pinned entries are never touched.",
+    ),
+    ("voce", "entry"),
+    ("voci", "entries"),
+    ("fissata", "pinned"),
+    ("fissate", "pinned"),
+    ("Cronologia: {} · {} · {}", "History: {} · {} · {}"),
+    ("giorno", "day"),
+    ("giorni", "days"),
+    ("snippet", "snippets"),
+    (
+        "Il nuovo limite non elimina voci, ma le voci fissate occupano già più del limite consentito.",
+        "The new limit removes no entries, but pinned entries already exceed the allowed limit.",
+    ),
+    (
+        "Le voci fissate superano già il nuovo limite: restano tutte e le nuove catture vengono ignorate finché non ne sblocchi o elimini alcune.",
+        "Pinned entries already exceed the new limit: they all remain, and new captures are ignored until you unpin or delete some.",
+    ),
+    ("Applica e riduci", "Apply and reduce"),
+    // Exclusions
+    ("Scorciatoie escluse", "Excluded shortcuts"),
+    ("Appunti esclusi", "Excluded clipboard"),
+    (
+        "Inserisci il nome di un eseguibile, per esempio app.exe.",
+        "Enter an executable name, for example app.exe.",
+    ),
+    (
+        "Inserisci solo il nome del file, senza percorso.",
+        "Enter only the file name, without a path.",
+    ),
+    (
+        "Il nome deve terminare con .exe.",
+        "The name must end with .exe.",
+    ),
+    (
+        "Il nome dell’eseguibile è troppo lungo.",
+        "The executable name is too long.",
+    ),
+    ("Nome eseguibile non valido.", "Invalid executable name."),
+    (
+        "Applicazione già presente nell’elenco.",
+        "Application is already in the list.",
+    ),
+    // File dialogs
+    ("Scegli eseguibile", "Choose executable"),
+    (
+        "Eseguibili Windows\0*.exe\0Tutti i file\0*.*\0\0",
+        "Windows executables\0*.exe\0All files\0*.*\0\0",
+    ),
+    ("Carica icona", "Load icon"),
+    (
+        "Icone PNG o ICO\0*.png;*.ico\0Tutti i file\0*.*\0\0",
+        "PNG or ICO icons\0*.png;*.ico\0All files\0*.*\0\0",
+    ),
+    ("Esporta backup snippet", "Export snippet backup"),
+    (
+        "Backup snippet ShortcutBuddy\0*.json\0Tutti i file\0*.*\0\0",
+        "ShortcutBuddy snippet backup\0*.json\0All files\0*.*\0\0",
+    ),
+    ("Esporta snippet in ZIP", "Export snippets to ZIP"),
+    (
+        "Archivio ZIP\0*.zip\0Tutti i file\0*.*\0\0",
+        "ZIP archive\0*.zip\0All files\0*.*\0\0",
+    ),
+    ("Importa backup snippet", "Import snippet backup"),
+    // Picker and links
+    (
+        "Impossibile avviare la selezione della finestra.",
+        "Could not start the window picker.",
+    ),
+    (
+        "Impossibile mostrare l’avviso di selezione.",
+        "Could not show the picker prompt.",
+    ),
+    (
+        "Impossibile rilevare l’eseguibile della finestra selezionata.",
+        "Could not detect the executable of the selected window.",
+    ),
+    (
+        "Impossibile aprire la cartella dati.",
+        "Could not open the data folder.",
+    ),
+    (
+        "Impossibile aprire il collegamento.",
+        "Could not open the link.",
+    ),
+    // Snippet transfer
+    (
+        "Impossibile leggere gli snippet salvati.",
+        "Could not read the saved snippets.",
+    ),
+    ("Backup creato: {} snippet.", "Backup created: {} snippets."),
+    (
+        "Archivio ZIP creato: {} file di testo.",
+        "ZIP archive created: {} text files.",
+    ),
+    (
+        "Il backup non contiene snippet.",
+        "The backup contains no snippets.",
+    ),
+    (
+        "Nessun nuovo snippet: {} già presenti.",
+        "No new snippets: {} already present.",
+    ),
+    (
+        "Snippet importati: {}. Già presenti saltati: {}.",
+        "Snippets imported: {}. Skipped existing: {}.",
+    ),
+    (
+        "Importazione non riuscita. Gli snippet esistenti non sono stati modificati.",
+        "Import failed. Existing snippets were not modified.",
+    ),
+    (
+        "Il backup supera il limite di 256 MiB.",
+        "The backup exceeds the 256 MiB limit.",
+    ),
+    (
+        "Il backup contiene troppi snippet.",
+        "The backup contains too many snippets.",
+    ),
+    (
+        "Il file selezionato non è un backup di snippet valido.",
+        "The selected file is not a valid snippet backup.",
+    ),
+    (
+        "La versione del backup non è supportata.",
+        "The backup version is not supported.",
+    ),
+    (
+        "Il backup contiene uno snippet non valido.",
+        "The backup contains an invalid snippet.",
+    ),
+    (
+        "Impossibile leggere il file di backup.",
+        "Could not read the backup file.",
+    ),
+    (
+        "Impossibile scrivere il file nella posizione scelta.",
+        "Could not write the file to the chosen location.",
+    ),
+    (
+        "Impossibile creare l’archivio ZIP.",
+        "Could not create the ZIP archive.",
+    ),
+    (
+        "Impossibile estrarre un'icona dall'eseguibile selezionato.",
+        "Could not extract an icon from the selected executable.",
+    ),
+    // Editors
+    (
+        "Salva le modifiche o chiudi l'editor per scartarle",
+        "Save the changes or close the editor to discard them",
+    ),
+    (
+        "Salva la scorciatoia o chiudi l'editor per scartare le modifiche",
+        "Save the shortcut or close the editor to discard the changes",
+    ),
+    ("Inserisci un nome visualizzato.", "Enter a display name."),
+    (
+        "Il nome contiene caratteri non validi.",
+        "The name contains invalid characters.",
+    ),
+    (
+        "Inserisci il nome del file eseguibile.",
+        "Enter the executable file name.",
+    ),
+    (
+        "Usa solo il nome del file, senza cartelle.",
+        "Use only the file name, without folders.",
+    ),
+    (
+        "Esiste già un profilo con questo eseguibile.",
+        "A profile with this executable already exists.",
+    ),
+    (
+        "Impossibile salvare l'icona del profilo.",
+        "Could not save the profile icon.",
+    ),
+    (
+        "Profilo salvato · aggiungi la prima scorciatoia",
+        "Profile saved · add the first shortcut",
+    ),
+    (
+        "Impossibile salvare il profilo; l'eseguibile potrebbe esistere già.",
+        "Could not save the profile; the executable may already exist.",
+    ),
+    ("Profilo salvato", "Profile saved"),
+    ("Il profilo non esiste più", "The profile no longer exists"),
+    (
+        "Seleziona un profilo personale da eliminare",
+        "Select a personal profile to delete",
+    ),
+    ("Profilo eliminato", "Profile deleted"),
+    (
+        "Impossibile eliminare il profilo",
+        "Could not delete the profile",
+    ),
+    (
+        "Crea un profilo prima di aggiungere scorciatoie",
+        "Create a profile before adding shortcuts",
+    ),
+    (
+        "Nuova scorciatoia · compila la descrizione e registra i tasti",
+        "New shortcut · fill the description and record the keys",
+    ),
+    ("Inserisci una descrizione.", "Enter a description."),
+    (
+        "La descrizione non può contenere caratteri di controllo.",
+        "The description cannot contain control characters.",
+    ),
+    (
+        "Registra una combinazione di tasti.",
+        "Record a key combination.",
+    ),
+    ("Correggi i campi evidenziati", "Fix the highlighted fields"),
+    ("Scorciatoia salvata", "Shortcut saved"),
+    (
+        "Impossibile salvare la scorciatoia.",
+        "Could not save the shortcut.",
+    ),
+    (
+        "Impossibile salvare la scorciatoia",
+        "Could not save the shortcut",
+    ),
+    (
+        "La scorciatoia non esiste più",
+        "The shortcut no longer exists",
+    ),
+    (
+        "Seleziona una scorciatoia personale da eliminare",
+        "Select a personal shortcut to delete",
+    ),
+    (
+        "Le scorciatoie predefinite non possono essere eliminate",
+        "Default shortcuts cannot be deleted",
+    ),
+    ("Scorciatoia eliminata", "Shortcut deleted"),
+    (
+        "Impossibile eliminare la scorciatoia",
+        "Could not delete the shortcut",
+    ),
+    ("Seleziona prima una scorciatoia", "Select a shortcut first"),
+    (
+        "Nessun tasto predefinito disponibile",
+        "No default keys available",
+    ),
+    (
+        "Tasti predefiniti caricati nella bozza · salva per applicare",
+        "Default keys loaded into the draft · save to apply",
+    ),
+    (
+        "Impossibile aggiornare i preferiti",
+        "Could not update favorites",
+    ),
+    ("Registrazione annullata", "Recording cancelled"),
+    (
+        "Premi la combinazione di tasti; Esc annulla",
+        "Press the key combination; Esc cancels",
+    ),
+    (
+        "In ascolto… premi la combinazione; Esc annulla",
+        "Listening… press the combination; Esc cancels",
+    ),
+    ("Combinazione registrata", "Combination recorded"),
+    ("Elenco attivo: profili", "Active list: profiles"),
+    ("Elenco attivo: scorciatoie", "Active list: shortcuts"),
+    ("Nessuna scorciatoia trovata", "No shortcuts found"),
+    ("Prova con un'altra ricerca.", "Try another search."),
+    ("Nessuna scorciatoia", "No shortcuts"),
+    (
+        "Aggiungine una con + Nuova scorciatoia.",
+        "Add one with + New shortcut.",
+    ),
+    (
+        "Le scorciatoie predefinite non possono essere eliminate; puoi modificarle o ripristinarne i tasti.",
+        "Default shortcuts cannot be deleted; you can edit them or restore their keys.",
+    ),
+    (
+        "Il profilo non contiene scorciatoie.",
+        "The profile contains no shortcuts.",
+    ),
+    (
+        "Verrà rimossa anche la sua scorciatoia.",
+        "Its shortcut will also be removed.",
+    ),
+    (
+        "Verranno rimosse anche le sue {} scorciatoie.",
+        "Its {} shortcuts will also be removed.",
+    ),
+    ("Nessun profilo selezionato", "No profile selected"),
+    ("Nuova scorciatoia", "New shortcut"),
+    ("Dettagli scorciatoia", "Shortcut details"),
+    ("Aggiungi (Ctrl+S)", "Add (Ctrl+S)"),
+    ("Salva (Ctrl+S)", "Save (Ctrl+S)"),
+    (
+        "Stai usando i tasti predefiniti.",
+        "You are using the default keys.",
+    ),
+    ("Nuovo profilo", "New profile"),
+    ("Modifica profilo", "Edit profile"),
+    (
+        "Nessuna icona · verrà mostrato il fallback",
+        "No icon · the fallback will be shown",
+    ),
+    ("Icona caricata (PNG/ICO)", "Icon loaded (PNG/ICO)"),
+    (
+        "Icona estratta dall'eseguibile",
+        "Icon extracted from the executable",
+    ),
+    // Overlay status lines
+    (
+        "Ripristinare i tasti predefiniti? Invio conferma · Esc annulla",
+        "Restore default keys? Enter confirms · Esc cancels",
+    ),
+    (
+        "Preferita aggiunta · F2 alterna · F3 ripristina i predefiniti",
+        "Favorite added · F2 toggles · F3 restores defaults",
+    ),
+    (
+        "Preferita rimossa · F2 alterna · F3 ripristina i predefiniti",
+        "Favorite removed · F2 toggles · F3 restores defaults",
+    ),
+    (
+        "Impossibile aggiornare il preferito",
+        "Could not update the favorite",
+    ),
+    (
+        "Tasti predefiniti ripristinati · F2 preferita · F3 ripristina",
+        "Default keys restored · F2 favorite · F3 restore",
+    ),
+    (
+        "La scorciatoia usa già i tasti predefiniti · F2 preferita · F3 ripristina",
+        "Shortcut already uses default keys · F2 favorite · F3 restore",
+    ),
+    (
+        "Impossibile ripristinare i tasti predefiniti",
+        "Could not restore default keys",
+    ),
+    (
+        "{} · ricerca · Invio seleziona · Esc pulisce/annulla",
+        "{} · search · Enter selects · Esc clears/cancels",
+    ),
+    (
+        "{} · Spazio per cercare · rilascia Ctrl per annullare",
+        "{} · Space to search · release Ctrl to cancel",
+    ),
+    (
+        "{} · F2 preferita · F3 ripristina i predefiniti",
+        "{} · F2 favorite · F3 restore defaults",
+    ),
+    (
+        "{} · copiato negli appunti · Invio incolla",
+        "{} · copied to the clipboard · Enter pastes",
+    ),
+    // Quick actions and entry editor
+    ("Apri nel browser", "Open in the browser"),
+    ("Scrivi email", "Write email"),
+    ("Formatta JSON", "Format JSON"),
+    ("Formatta XML/HTML", "Format XML/HTML"),
+    ("Pulisci codice", "Tidy code"),
+    (
+        "Nessuna azione rapida disponibile per questo snippet.",
+        "No quick action is available for this snippet.",
+    ),
+    (
+        "Nessuna azione rapida disponibile per questo testo.",
+        "No quick action is available for this text.",
+    ),
+    (
+        "Impossibile scrivere negli appunti.",
+        "Could not write to the clipboard.",
+    ),
+    (
+        "Contenuto non valido per questa azione.",
+        "Invalid content for this action.",
+    ),
+    (
+        "Risultato troppo grande per gli appunti.",
+        "Result is too large for the clipboard.",
+    ),
+    (
+        "Il testo non può essere vuoto.",
+        "The text cannot be empty.",
+    ),
+    (
+        "Testo troppo grande: massimo 1 MiB.",
+        "Text too large: maximum 1 MiB.",
+    ),
+    (
+        "Impossibile salvare l'elemento.",
+        "Could not save the entry.",
+    ),
+    ("Elemento non trovato.", "Entry not found."),
+    (
+        "Esiste già un elemento con questo testo.",
+        "An entry with this text already exists.",
+    ),
+    (
+        "La cronologia supererebbe il limite di {} MiB.",
+        "The history would exceed the {} MiB limit.",
+    ),
+    (
+        "Nome e testo sono obbligatori; testo max 1 MiB, max 32 tag da 64 byte.",
+        "Name and text are required; text max 1 MiB, max 32 tags of 64 bytes.",
+    ),
+    (
+        "Impossibile salvare lo snippet.",
+        "Could not save the snippet.",
+    ),
+    ("Snippet non trovato.", "Snippet not found."),
+    (
+        "Impossibile eliminare lo snippet.",
+        "Could not delete the snippet.",
+    ),
+    (
+        "Impossibile aggiornare il fissaggio.",
+        "Could not update the pin.",
+    ),
+    (
+        "Impossibile rimuovere l'elemento.",
+        "Could not remove the entry.",
+    ),
+    // Clipboard entry rows and kinds
+    ("Immagine {}×{}", "Image {}×{}"),
+    ("Codice", "Code"),
+    ("Testo", "Text"),
+    ("Personale", "Personal"),
+    ("Predefinito", "Default"),
+    ("Predefinita", "Default"),
+    ("Link", "Link"),
+    ("Email", "Email"),
+    ("JSON", "JSON"),
+    ("XML/HTML", "XML/HTML"),
+    // Icon dialog errors
+    ("Scegli un file PNG o ICO.", "Choose a PNG or ICO file."),
+    (
+        "Impossibile leggere l'icona selezionata.",
+        "Could not read the selected icon.",
+    ),
+    (
+        "Icona troppo grande: massimo 1024×1024.",
+        "Icon too large: maximum 1024×1024.",
+    ),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn translate_maps_known_keys_and_falls_back_to_italian() {
+        assert_eq!(translate("Esci\0", false), "Esci\0");
+        assert_eq!(translate("Esci\0", true), "Exit\0");
+        assert_eq!(translate("Testo inesistente", true), "Testo inesistente");
+    }
+
+    #[test]
+    fn english_pairs_have_unique_keys_and_positional_placeholder_consistency() {
+        let mut seen = std::collections::HashSet::new();
+        for (it, en) in EN_PAIRS {
+            assert!(seen.insert(it), "duplicate key: {it}");
+            assert_eq!(
+                it.matches("{}").count(),
+                en.matches("{}").count(),
+                "placeholder mismatch: {it}"
+            );
+        }
+    }
+
+    #[test]
+    fn tf_substitutes_arguments_in_order() {
+        let out = tf("Immagine {}×{}", &["800".to_owned(), "600".to_owned()]);
+        assert_eq!(out, "Immagine 800×600");
+        let out = tf("Immagine {}×{}", &["800".to_owned()]);
+        assert_eq!(out, "Immagine 800×");
+    }
+}

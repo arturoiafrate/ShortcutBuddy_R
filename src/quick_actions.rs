@@ -13,13 +13,13 @@ pub(crate) enum Action {
 }
 
 impl Action {
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::OpenLink => "Apri nel browser",
-            Self::ComposeEmail => "Scrivi email",
-            Self::FormatJson => "Formatta JSON",
-            Self::FormatXml => "Formatta XML/HTML",
-            Self::TidyCode => "Pulisci codice",
+            Self::OpenLink => crate::lang::t("Apri nel browser"),
+            Self::ComposeEmail => crate::lang::t("Scrivi email"),
+            Self::FormatJson => crate::lang::t("Formatta JSON"),
+            Self::FormatXml => crate::lang::t("Formatta XML/HTML"),
+            Self::TidyCode => crate::lang::t("Pulisci codice"),
         }
     }
 }
@@ -720,11 +720,14 @@ mod tests {
         assert_eq!(primary_for(ContentKind::Xml), Some(Action::FormatXml));
         assert_eq!(primary_for(ContentKind::Code), Some(Action::TidyCode));
         assert_eq!(primary_for(ContentKind::PlainText), None);
-        assert_eq!(Action::OpenLink.label(), "Apri nel browser");
-        assert_eq!(Action::ComposeEmail.label(), "Scrivi email");
-        assert_eq!(Action::FormatJson.label(), "Formatta JSON");
-        assert_eq!(Action::FormatXml.label(), "Formatta XML/HTML");
-        assert_eq!(Action::TidyCode.label(), "Pulisci codice");
+        assert_eq!(Action::OpenLink.label(), crate::lang::t("Apri nel browser"));
+        assert_eq!(Action::ComposeEmail.label(), crate::lang::t("Scrivi email"));
+        assert_eq!(Action::FormatJson.label(), crate::lang::t("Formatta JSON"));
+        assert_eq!(
+            Action::FormatXml.label(),
+            crate::lang::t("Formatta XML/HTML")
+        );
+        assert_eq!(Action::TidyCode.label(), crate::lang::t("Pulisci codice"));
     }
 
     #[test]
