@@ -35,13 +35,20 @@ pub(crate) fn parse_latest_release(body: &str, current_version: &str) -> Result<
 
 #[cfg(windows)]
 pub(crate) fn check_latest_release() -> Result<CheckResult, ()> {
-    let mut response = ureq::get(LATEST_RELEASE_API)
-        .header("Accept", "application/vnd.github+json")
-        .header("User-Agent", "ShortcutBuddy")
-        .config()
+    let config = ureq::config::Config::builder()
         .https_only(true)
         .timeout_global(Some(Duration::from_secs(8)))
-        .build()
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .build(),
+        )
+        .build();
+    let agent = config.new_agent();
+    let mut response = agent
+        .get(LATEST_RELEASE_API)
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "ShortcutBuddy")
         .call()
         .map_err(|_| ())?;
     let body = response

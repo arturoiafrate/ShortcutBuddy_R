@@ -4,9 +4,10 @@
 
 - Add an optional automatic update check in Settings → Informazioni. It is off
   by default; when enabled, it checks at startup and every six hours. Manual
-  checks remain available. Requests run in the background with an eight-second
-  timeout and a bounded response; the app reports the latest version and opens
-  the portable release page without downloading or installing anything. A UI
+  checks remain available. Requests run in the background with Windows native
+  TLS, an eight-second timeout and a bounded response; the app reports the
+  latest version and opens the portable release page without downloading or
+  installing anything. A UI
   watchdog also clears a stuck check and allows a retry.
 - Mark the Windows US keyboard-layout and mixed-DPI checks as complete, and
   correct the README milestone status. Add a tag-triggered GitHub Actions
