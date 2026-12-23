@@ -10,6 +10,15 @@ const LATEST_RELEASE_API: &str =
 pub(crate) enum CheckResult {
     UpToDate,
     Available(String),
+    NoRelease,
+}
+
+fn status_error(status: u16) -> Result<CheckResult, ()> {
+    if status == 404 {
+        Ok(CheckResult::NoRelease)
+    } else {
+        Err(())
+    }
 }
 
 fn version_parts(value: &str) -> Option<(u64, u64, u64)> {
@@ -45,12 +54,16 @@ pub(crate) fn check_latest_release() -> Result<CheckResult, ()> {
         )
         .build();
     let agent = config.new_agent();
-    let mut response = agent
+    let mut response = match agent
         .get(LATEST_RELEASE_API)
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", "ShortcutBuddy")
         .call()
-        .map_err(|_| ())?;
+    {
+        Ok(response) => response,
+        Err(ureq::Error::StatusCode(status)) => return status_error(status),
+        Err(_) => return Err(()),
+    };
     let body = response
         .body_mut()
         .with_config()
@@ -91,5 +104,12 @@ mod tests {
             parse_latest_release(r#"{"name":"v2.0.0"}"#, "1.2.3"),
             Err(())
         );
+    }
+
+    #[test]
+    fn missing_latest_release_is_not_a_network_failure() {
+        assert_eq!(status_error(404), Ok(CheckResult::NoRelease));
+        assert_eq!(status_error(403), Err(()));
+        assert_eq!(status_error(500), Err(()));
     }
 }

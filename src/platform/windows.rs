@@ -1907,6 +1907,9 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
                 Some(Ok(update::CheckResult::UpToDate)) => {
                     crate::lang::t("ShortcutBuddy è aggiornato.").into()
                 }
+                Some(Ok(update::CheckResult::NoRelease)) => {
+                    crate::lang::t("Non è ancora disponibile una release.").into()
+                }
                 Some(Ok(update::CheckResult::Available(version))) => crate::lang::tf(
                     "È disponibile la versione {}.",
                     std::slice::from_ref(version),

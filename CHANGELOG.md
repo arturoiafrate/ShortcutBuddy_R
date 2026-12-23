@@ -7,8 +7,9 @@
   checks remain available. Requests run in the background with Windows native
   TLS, an eight-second timeout and a bounded response; the app reports the
   latest version and opens the portable release page without downloading or
-  installing anything. A UI
-  watchdog also clears a stuck check and allows a retry.
+  installing anything. A UI watchdog also clears a stuck check and allows a
+  retry. If GitHub has no latest release yet, the app reports that instead of
+  a failed check.
 - Mark the Windows US keyboard-layout and mixed-DPI checks as complete, and
   correct the README milestone status. Add a tag-triggered GitHub Actions
   workflow that provides a portable Windows x64 ZIP as a downloadable artifact
