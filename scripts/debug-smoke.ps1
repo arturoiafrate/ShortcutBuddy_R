@@ -1118,6 +1118,7 @@ function Test-SettingsMode {
         Assert-True ($s.runtime.hold_delay_ms -eq 300 -and $s.runtime.overlay_scale_percent -eq 100) 'default reminder settings active'
         Assert-True ($s.runtime.retention_days -eq 30 -and $s.runtime.max_entries -eq 500 -and $s.runtime.max_history_mib -eq 10) 'default clipboard settings active'
         Assert-True ($s.runtime.animations -eq 'system' -and $s.runtime.capture_images -eq $true) 'animations follow Windows and image capture defaults on'
+        Assert-True ($s.runtime.auto_update_check -eq $false) 'automatic update checks are off by default'
         Assert-True (($s.runtime.hotkeys.pause -join '+') -eq 'Ctrl+Shift+F12') 'default pause hotkey active'
 
         Invoke-Action $app 'open-settings' | Out-Null
@@ -1125,7 +1126,18 @@ function Test-SettingsMode {
         Assert-True ($s.runtime.settings_visible -eq $true -and $s.runtime.monitor -eq 'paused') 'settings opens from the tray action and pauses the reminder'
         Assert-True ($s.settings.hold_delay_text -eq '300 ms' -and $s.settings.overlay_scale_text -eq '100%') 'settings view exposes initial values'
         Assert-True ($s.settings.animations_mode -eq 2 -and $s.settings.capture_images -eq $true) 'settings view exposes animation and image capture defaults'
+        Assert-True ($s.settings.auto_update_check -eq $false) 'settings exposes automatic update checks as off'
         Assert-True ($s.settings.history_summary -like 'Cronologia: 0 voci*') 'settings view summarizes empty history'
+        Invoke-Action $app 'settings-tab' @{ index = 3 } | Out-Null
+        Invoke-Action $app 'settings-check-updates' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.settings.update_available -eq $true -and $s.settings.update_status -eq 'È disponibile la versione v999.0.0.') 'manual update check reports a newer version without network access'
+        Invoke-Action $app 'settings-open-releases' | Out-Null
+        Assert-True ((Get-State $app).debug.opened -contains 'https://github.com/arturoiafrate/ShortcutBuddy_R/releases/latest') 'update action opens the portable release page'
+        Invoke-Action $app 'settings-toggle-auto-update' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.auto_update_check -eq $true -and $s.settings.auto_update_check -eq $true) 'automatic update checks can be enabled and start a check'
+        Assert-True ($s.settings.update_available -eq $true -and $s.runtime.update_checking -eq $false) 'automatic update check completes in the background'
 
         Invoke-Action $app 'settings-set-delay' @{ index = 650 } | Out-Null
         $s = Get-State $app
@@ -1272,10 +1284,12 @@ function Test-SettingsMode {
         Assert-True (($s.runtime.hotkeys.pause -join '+') -eq 'Ctrl+Alt+P') 'custom hotkey persists across restart'
         Assert-True ($s.runtime.max_entries -eq 50 -and $s.runtime.retention_days -eq 30 -and $s.runtime.max_history_mib -eq 10) 'clipboard limit persists across restart'
         Assert-True ($s.runtime.animations -eq 'off' -and $s.runtime.animations_enabled -eq $false -and $s.runtime.capture_images -eq $false) 'animation and image preferences persist across restart'
+        Assert-True ($s.runtime.auto_update_check -eq $true) 'automatic update preference persists across restart'
         Invoke-Action $app 'open-settings' | Out-Null
         $s = Get-State $app
         Assert-True ($s.settings.max_entries_text -eq '50 voci' -and $s.settings.history_summary -like 'Cronologia: 50 voci*') 'reopened settings shows persisted values'
         Assert-True ($s.settings.animations_mode -eq 1 -and $s.settings.capture_images -eq $false) 'reopened settings shows persisted animation and image choices'
+        Assert-True ($s.settings.auto_update_check -eq $true) 'reopened settings shows persisted automatic update choice'
     } finally {
         Stop-DebugApp $app
         if (-not $KeepData) {

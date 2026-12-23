@@ -166,6 +166,10 @@ pub(crate) struct SettingsView {
     pub(crate) limit_confirm_label: String,
     pub(crate) version: String,
     pub(crate) data_dir: String,
+    pub(crate) auto_update_check: bool,
+    pub(crate) update_status: String,
+    pub(crate) update_available: bool,
+    pub(crate) update_checking: bool,
     pub(crate) transfer_status: String,
     pub(crate) transfer_status_error: bool,
 }
@@ -598,6 +602,10 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_limit_confirm_label(view.limit_confirm_label.into());
             component.set_version(view.version.into());
             component.set_data_dir(view.data_dir.into());
+            component.set_auto_update_check(view.auto_update_check);
+            component.set_update_status(view.update_status.into());
+            component.set_update_available(view.update_available);
+            component.set_update_checking(view.update_checking);
             component.set_transfer_status(view.transfer_status.into());
             component.set_transfer_status_error(view.transfer_status_error);
         }
@@ -1460,6 +1468,10 @@ pub(crate) fn debug_snapshot_settings() -> serde_json::Value {
             "limit_confirm_label": component.get_limit_confirm_label().to_string(),
             "version": component.get_version().to_string(),
             "data_dir": component.get_data_dir().to_string(),
+            "auto_update_check": component.get_auto_update_check(),
+            "update_status": component.get_update_status().to_string(),
+            "update_available": component.get_update_available(),
+            "update_checking": component.get_update_checking(),
         })
     })
 }

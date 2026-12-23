@@ -3578,6 +3578,10 @@
         in property<string> limit-confirm-label;
         in property<string> version;
         in property<string> data-dir;
+        in property<bool> auto-update-check;
+        in property<string> update-status;
+        in property<bool> update-available;
+        in property<bool> update-checking;
         in property<string> transfer-status;
         in property<bool> transfer-status-error;
 
@@ -3603,6 +3607,7 @@
             : root.tab == 2 ? 425px
             : root.tab == 4 ? root.exclusions-height
             : root.tab == 5 ? (360px + (root.transfer-status != "" ? 52px : 0px))
+            : root.tab == 3 ? 470px
             : 315px;
 
         changed recording => {
@@ -5097,6 +5102,68 @@
                                     color: #8c93a8;
                                     font-size: 10.5px;
                                     wrap: word-wrap;
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 154px;
+                            background: #ffffff04;
+                            border-width: 1px;
+                            border-color: #292e3d;
+                            border-radius: 12px;
+                            VerticalLayout {
+                                padding: 13px;
+                                spacing: 7px;
+                                alignment: start;
+                                Text {
+                                    text: @tr("AGGIORNAMENTI");
+                                    color: #60687c;
+                                    font-size: 9px;
+                                    font-weight: 750;
+                                }
+                                Text {
+                                    text: @tr("Cerca all’avvio e ogni 6 ore. Non scarica né installa aggiornamenti.");
+                                    color: #8c93a8;
+                                    font-size: 10.5px;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    width: 100%;
+                                    spacing: 8px;
+                                    alignment: start;
+                                    SettingsSwitch {
+                                        checked: root.auto-update-check;
+                                        toggled => { root.action(33, 0, "", ""); }
+                                    }
+                                    Text {
+                                        text: @tr("Controlla automaticamente");
+                                        color: #dce2ff;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    ManagerButton {
+                                        width: 132px;
+                                        height: 30px;
+                                        label: root.update-checking ? @tr("Controllo…") : @tr("Controlla ora");
+                                        clicked => { root.action(34, 0, "", ""); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    width: 100%;
+                                    spacing: 12px;
+                                    alignment: start;
+                                    Text {
+                                        text: root.update-status;
+                                        color: root.update-available ? #84d9b2 : #8c93a8;
+                                        font-size: 10.5px;
+                                        vertical-alignment: center;
+                                    }
+                                    if root.update-available: SettingsLink {
+                                        label: @tr("Scarica");
+                                        clicked => { root.action(35, 0, "", ""); }
+                                    }
                                 }
                             }
                         }

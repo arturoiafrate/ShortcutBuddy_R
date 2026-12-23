@@ -15,6 +15,7 @@ pub(crate) const CLIPBOARD_EXCLUSIONS_KEY: &str = "clipboard_excluded_apps";
 pub(crate) const ANIMATIONS_KEY: &str = "ui_animations";
 pub(crate) const CAPTURE_IMAGES_KEY: &str = "clipboard_capture_images";
 pub(crate) const LANGUAGE_KEY: &str = "ui_language";
+pub(crate) const AUTO_UPDATE_CHECK_KEY: &str = "update_check_automatically";
 
 pub(crate) const HOLD_DELAY_MIN_MS: u32 = 200;
 pub(crate) const HOLD_DELAY_MAX_MS: u32 = 1000;
@@ -281,6 +282,7 @@ pub(crate) struct Settings {
     animations: AnimationMode,
     capture_images: bool,
     language: LanguageMode,
+    auto_update_check: bool,
 }
 
 impl Default for Settings {
@@ -301,6 +303,7 @@ impl Default for Settings {
             animations: AnimationMode::System,
             capture_images: true,
             language: LanguageMode::Auto,
+            auto_update_check: false,
         }
     }
 }
@@ -378,6 +381,10 @@ impl Settings {
                 .get(LANGUAGE_KEY)
                 .and_then(|value| LanguageMode::from_stored(value))
                 .unwrap_or_default(),
+            auto_update_check: values
+                .get(AUTO_UPDATE_CHECK_KEY)
+                .and_then(|value| value.parse::<bool>().ok())
+                .unwrap_or(false),
         }
     }
 
@@ -536,6 +543,14 @@ impl Settings {
 
     pub(crate) fn set_language(&mut self, mode: LanguageMode) {
         self.language = mode;
+    }
+
+    pub(crate) fn auto_update_check(&self) -> bool {
+        self.auto_update_check
+    }
+
+    pub(crate) fn set_auto_update_check(&mut self, enabled: bool) {
+        self.auto_update_check = enabled;
     }
 }
 
@@ -963,5 +978,21 @@ mod tests {
         settings.set_animations(AnimationMode::Off);
         assert!(!settings.capture_images());
         assert_eq!(settings.animations(), AnimationMode::Off);
+    }
+
+    #[test]
+    fn automatic_update_check_defaults_off_and_parses_booleans() {
+        assert!(!Settings::default().auto_update_check());
+        assert!(!Settings::load(&preferences(&[])).auto_update_check());
+        assert!(
+            !Settings::load(&preferences(&[(AUTO_UPDATE_CHECK_KEY, "false")])).auto_update_check()
+        );
+        assert!(
+            Settings::load(&preferences(&[(AUTO_UPDATE_CHECK_KEY, "true")])).auto_update_check()
+        );
+
+        let mut settings = Settings::default();
+        settings.set_auto_update_check(true);
+        assert!(settings.auto_update_check());
     }
 }

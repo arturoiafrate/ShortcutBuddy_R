@@ -29,6 +29,8 @@ mod storage;
 #[cfg(windows)]
 mod ui;
 #[cfg(any(windows, test))]
+mod update;
+#[cfg(any(windows, test))]
 mod writer;
 
 #[cfg(windows)]

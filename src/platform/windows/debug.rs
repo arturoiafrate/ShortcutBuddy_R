@@ -976,6 +976,9 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "settings-open-linkedin" => handle_settings_action(22, 0, "", ""),
         "settings-set-animations" => handle_settings_action(23, index, "", ""),
         "settings-set-language" => handle_settings_action(32, index, "", ""),
+        "settings-toggle-auto-update" => handle_settings_action(33, 0, "", ""),
+        "settings-check-updates" => handle_settings_action(34, 0, "", ""),
+        "settings-open-releases" => handle_settings_action(35, 0, "", ""),
         "settings-toggle-images" => handle_settings_action(24, 0, "", ""),
         "settings-pick-shortcut-window" => handle_settings_action(25, 0, "", ""),
         "settings-pick-clipboard-window" => handle_settings_action(26, 0, "", ""),
@@ -1162,20 +1165,25 @@ fn snapshot() -> Value {
             },
         })
     });
-    let (animations, capture_images, settings_picker) = with_runtime(|runtime| {
-        (
-            runtime.settings.animations().as_str(),
-            runtime.settings.capture_images(),
-            runtime.settings_picker.map(|kind| match kind {
-                SettingsExclusionKind::Shortcut => "shortcut",
-                SettingsExclusionKind::Clipboard => "clipboard",
-            }),
-        )
-    });
+    let (animations, capture_images, settings_picker, auto_update_check, update_checking) =
+        with_runtime(|runtime| {
+            (
+                runtime.settings.animations().as_str(),
+                runtime.settings.capture_images(),
+                runtime.settings_picker.map(|kind| match kind {
+                    SettingsExclusionKind::Shortcut => "shortcut",
+                    SettingsExclusionKind::Clipboard => "clipboard",
+                }),
+                runtime.settings.auto_update_check(),
+                runtime.update_checking,
+            )
+        });
     if let Some(object) = runtime_state.as_object_mut() {
         object.insert("animations".into(), json!(animations));
         object.insert("animations_enabled".into(), json!(animations_enabled()));
         object.insert("capture_images".into(), json!(capture_images));
+        object.insert("auto_update_check".into(), json!(auto_update_check));
+        object.insert("update_checking".into(), json!(update_checking));
         object.insert("settings_picker".into(), json!(settings_picker));
     }
     let debug_state = with_runtime(|runtime| {

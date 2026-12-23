@@ -71,6 +71,16 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "Salvataggio non riuscito. L’impostazione è rimasta al valore precedente.",
         "Saving failed. The setting kept its previous value.",
     ),
+    ("Controllo aggiornamenti in corso…", "Checking for updates…"),
+    (
+        "ShortcutBuddy è aggiornato.",
+        "ShortcutBuddy is up to date.",
+    ),
+    ("È disponibile la versione {}.", "Version {} is available."),
+    (
+        "Controllo aggiornamenti non riuscito. Riprova più tardi.",
+        "Update check failed. Try again later.",
+    ),
     // Hotkey recording
     (
         "Combinazione già usata da «{}».",

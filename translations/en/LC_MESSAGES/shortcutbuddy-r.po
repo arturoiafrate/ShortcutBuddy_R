@@ -565,6 +565,24 @@ msgstr "History and snippets encrypted with AES-256-GCM"
 msgid "La chiave è in history.key, protetta da Windows per l’utente corrente. Se perdi la chiave o il profilo Windows, i dati non sono recuperabili. La cifratura è sempre attiva."
 msgstr "The key is in history.key, protected by Windows for the current user. If you lose the key or the Windows profile, the data is unrecoverable. Encryption is always on."
 
+msgid "AGGIORNAMENTI"
+msgstr "UPDATES"
+
+msgid "Cerca all’avvio e ogni 6 ore. Non scarica né installa aggiornamenti."
+msgstr "Checks at startup and every 6 hours. It does not download or install updates."
+
+msgid "Controlla automaticamente"
+msgstr "Check automatically"
+
+msgid "Controllo…"
+msgstr "Checking…"
+
+msgid "Controlla ora"
+msgstr "Check now"
+
+msgid "Scarica"
+msgstr "Download"
+
 msgid "Salvataggio"
 msgstr "Saving"
 

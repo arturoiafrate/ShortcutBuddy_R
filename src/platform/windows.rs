@@ -19,6 +19,7 @@ use crate::{
         CatalogProfile, CatalogShortcut, History, IconSource, SavedCapture, Snippet,
         UpdateEntryOutcome, encrypted_schema_version,
     },
+    update,
     writer::Writer,
 };
 use std::{
@@ -70,8 +71,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_UP,
 };
 use windows::Win32::UI::Shell::{
-    ExtractIconExW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW, Shell_NotifyIconW, ShellExecuteW,
+    ExtractIconExW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
@@ -148,6 +149,9 @@ struct Runtime {
     settings_picker: Option<SettingsExclusionKind>,
     settings_transfer_status: String,
     settings_transfer_status_error: bool,
+    update_checking: bool,
+    update_result: Option<Result<update::CheckResult, ()>>,
+    update_notified_version: Option<String>,
     own_clipboard_sequence: Option<u32>,
     history_visible: bool,
     history_activating: bool,
@@ -408,6 +412,7 @@ thread_local! {
     static DELIVERY_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HISTORY_PASTE_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HISTORY_FOCUS_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
+    static UPDATE_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static WRITER_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
@@ -567,6 +572,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             settings_picker: None,
             settings_transfer_status: String::new(),
             settings_transfer_status_error: false,
+            update_checking: false,
+            update_result: None,
+            update_notified_version: None,
             own_clipboard_sequence: None,
             history_visible: false,
             history_activating: false,
@@ -643,6 +651,10 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(debug_assertions)]
         if let Some(config) = debug_config {
             debug::start(config)?;
+            if with_runtime(|runtime| runtime.settings.auto_update_check()) {
+                start_auto_update_timer();
+                start_update_check(true);
+            }
         }
     } else {
         BOOT_TIMER.with(|timer| {
@@ -662,6 +674,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     BOOT_TIMER.with(|timer| timer.borrow().stop());
     DELIVERY_TIMER.with(|timer| timer.borrow().stop());
     HISTORY_PASTE_TIMER.with(|timer| timer.borrow().stop());
+    UPDATE_TIMER.with(|timer| timer.borrow().stop());
     WRITER_TIMER.with(|timer| timer.borrow().stop());
     writer_completions()
         .lock()
@@ -808,6 +821,10 @@ fn initialize() {
         with_runtime(|runtime| {
             let _ = runtime.monitor.resume();
         });
+        if with_runtime(|runtime| runtime.settings.auto_update_check()) {
+            start_auto_update_timer();
+            start_update_check(true);
+        }
         update_tray();
         ui::hide_splash();
     }
@@ -1061,6 +1078,28 @@ fn update_tray() {
                 format!("ShortcutBuddy · paused · {capture}")
             };
             let data = tray_data(tray.hwnd, tray.icon, &tip);
+            let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+        }
+    });
+}
+
+fn show_update_notification(version: &str) {
+    let title = crate::lang::t("Aggiornamento disponibile");
+    let message = crate::lang::tf(
+        "È disponibile la versione {}. Apri Impostazioni > Informazioni per scaricarla.",
+        &[version.to_owned()],
+    );
+    TRAY.with(|tray| {
+        if let Some(tray) = tray.borrow().as_ref() {
+            let mut data = tray_data(tray.hwnd, tray.icon, "");
+            data.uFlags |= NIF_INFO;
+            data.dwInfoFlags = NIIF_INFO;
+            for (slot, unit) in data.szInfoTitle.iter_mut().zip(title.encode_utf16()) {
+                *slot = unit;
+            }
+            for (slot, unit) in data.szInfo.iter_mut().zip(message.encode_utf16()) {
+                *slot = unit;
+            }
             let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
         }
     });
@@ -1856,7 +1895,108 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
         data_dir: runtime.data_dir.clone(),
         transfer_status: runtime.settings_transfer_status.clone(),
         transfer_status_error: runtime.settings_transfer_status_error,
+        auto_update_check: runtime.settings.auto_update_check(),
+        update_status: if runtime.update_checking {
+            crate::lang::t("Controllo aggiornamenti in corso…").into()
+        } else {
+            match &runtime.update_result {
+                Some(Ok(update::CheckResult::UpToDate)) => {
+                    crate::lang::t("ShortcutBuddy è aggiornato.").into()
+                }
+                Some(Ok(update::CheckResult::Available(version))) => crate::lang::tf(
+                    "È disponibile la versione {}.",
+                    std::slice::from_ref(version),
+                ),
+                Some(Err(())) => {
+                    crate::lang::t("Controllo aggiornamenti non riuscito. Riprova più tardi.")
+                        .into()
+                }
+                None => String::new(),
+            }
+        },
+        update_available: runtime
+            .update_result
+            .as_ref()
+            .is_some_and(|result| matches!(result, Ok(update::CheckResult::Available(_)))),
+        update_checking: runtime.update_checking,
     }
+}
+
+fn finish_update_check(result: Result<update::CheckResult, ()>, automatic: bool) {
+    let notify = with_runtime(|runtime| {
+        runtime.update_checking = false;
+        let notify = if automatic {
+            match &result {
+                Ok(update::CheckResult::Available(version))
+                    if runtime.update_notified_version.as_ref() != Some(version) =>
+                {
+                    runtime.update_notified_version = Some(version.clone());
+                    Some(version.clone())
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        runtime.update_result = Some(result);
+        notify
+    });
+    refresh_settings_view();
+    if let Some(version) = notify {
+        show_update_notification(&version);
+    }
+}
+
+fn start_update_check(automatic: bool) {
+    let started = with_runtime(|runtime| {
+        if runtime.update_checking {
+            return false;
+        }
+        runtime.update_checking = true;
+        true
+    });
+    if !started {
+        return;
+    }
+    refresh_settings_view();
+
+    #[cfg(debug_assertions)]
+    if with_runtime(|runtime| runtime.debug.is_some()) {
+        finish_update_check(
+            update::parse_latest_release(r#"{"tag_name":"v999.0.0"}"#, env!("CARGO_PKG_VERSION")),
+            automatic,
+        );
+        return;
+    }
+
+    if std::thread::Builder::new()
+        .name("shortcutbuddy-update-check".into())
+        .spawn(move || {
+            let result = update::check_latest_release();
+            let _ = slint::invoke_from_event_loop(move || finish_update_check(result, automatic));
+        })
+        .is_err()
+    {
+        finish_update_check(Err(()), automatic);
+    }
+}
+
+fn check_updates_timer() {
+    if with_runtime(|runtime| runtime.settings.auto_update_check()) {
+        start_update_check(true);
+    } else {
+        UPDATE_TIMER.with(|timer| timer.borrow().stop());
+    }
+}
+
+fn start_auto_update_timer() {
+    UPDATE_TIMER.with(|timer| {
+        timer.borrow_mut().start(
+            slint::TimerMode::Repeated,
+            update::CHECK_INTERVAL,
+            check_updates_timer,
+        );
+    });
 }
 
 fn clear_settings_feedback(runtime: &mut Runtime) {
@@ -2605,6 +2745,26 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
                     });
             }
         }
+        33 => {
+            let enabled = with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                let enabled = !candidate.auto_update_check();
+                candidate.set_auto_update_check(enabled);
+                let value = enabled.to_string();
+                save_settings_candidate(runtime, candidate, settings::AUTO_UPDATE_CHECK_KEY, &value)
+                    .then_some(enabled)
+            });
+            if let Some(enabled) = enabled {
+                if enabled {
+                    start_auto_update_timer();
+                    start_update_check(true);
+                } else {
+                    UPDATE_TIMER.with(|timer| timer.borrow().stop());
+                }
+            }
+        }
+        34 => start_update_check(false),
+        35 => open_settings_link(update::RELEASES_URL),
         _ => {}
     }
     if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
