@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add a configurable Buddybar command window with compact and expanded modes,
+  clipboard and snippet search, installed-app search from Start Menu shortcuts
+  and registered Windows apps, plus actions for the clipboard manager, snippets,
+  shortcut catalog and Settings. Clipboard results
+  restore only to the clipboard; snippet delivery uses the captured original
+  window and is cancelled after a focus change. The Buddybar hotkey defaults to
+  `Ctrl+\`, and its enabled state, search sources and close-after-execution
+  behavior are configurable in Settings. The Buddybar layout follows the
+  command-bar mock; the feature remains in progress on its dedicated branch.
+
 ## 1.0.0 - 2026-12-23
 
 - Add an optional automatic update check in Settings → Informazioni. It is off

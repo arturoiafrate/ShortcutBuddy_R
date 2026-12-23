@@ -479,6 +479,22 @@ fn run_command(request: Value) -> Value {
             reset_target_log();
             ok_with(Value::Null)
         }
+        "open-buddybar" => {
+            open_buddybar();
+            ok_with(snapshot())
+        }
+        "buddybar-query" => {
+            handle_buddybar_action(1, 0, request["query"].as_str().unwrap_or("").into());
+            ok_with(snapshot())
+        }
+        "buddybar-select" => {
+            handle_buddybar_action(2, request["index"].as_i64().unwrap_or(0) as i32, "".into());
+            ok_with(snapshot())
+        }
+        "buddybar-close" => {
+            close_buddybar();
+            ok_with(snapshot())
+        }
         other => json!({"ok": false, "error": format!("unknown cmd: {other}")}),
     };
     flush_writer_for_debug();
@@ -953,6 +969,15 @@ fn run_action(request: &Value) -> Result<Value, String> {
     let text2 = request["text2"].as_str().unwrap_or("");
     match name {
         "open-history" => open_history(),
+        "open-buddybar" => open_buddybar(),
+        "buddybar-query" => handle_buddybar_action(1, 0, text.into()),
+        "buddybar-select" => handle_buddybar_action(2, index, "".into()),
+        "buddybar-close" => close_buddybar(),
+        "settings-toggle-buddybar-mode" => handle_settings_action(37, index, "", ""),
+        "settings-toggle-buddybar" => handle_settings_action(36, 0, "", ""),
+        "settings-toggle-buddybar-content" => handle_settings_action(38, 0, "", ""),
+        "settings-toggle-buddybar-apps" => handle_settings_action(39, 0, "", ""),
+        "settings-toggle-buddybar-close" => handle_settings_action(40, 0, "", ""),
         "open-catalog-editor" => open_catalog_editor(),
         "open-settings" => open_settings(),
         "settings-tab" => handle_settings_action(0, index, "", ""),
@@ -1095,6 +1120,14 @@ fn snapshot() -> Value {
             "capture_enabled": runtime.capture_enabled,
             "capture_paused": runtime.capture_paused,
             "history_visible": runtime.history_visible,
+            "buddybar_visible": runtime.buddybar_visible,
+            "buddybar_query": runtime.buddybar_query,
+            "buddybar_result_count": runtime.buddybar_targets.len(),
+            "buddybar_enabled": runtime.settings.buddybar_enabled(),
+            "buddybar_mode": runtime.settings.buddybar_mode().as_str(),
+            "buddybar_search_content": runtime.settings.buddybar_search_content(),
+            "buddybar_search_apps": runtime.settings.buddybar_search_apps(),
+            "buddybar_close_after_execution": runtime.settings.buddybar_close_after_execution(),
             "history_destination": runtime.history_destination.map(|window| window.0),
             "snippet_editor_visible": runtime.snippet_editor_visible,
             "clipboard_editor_visible": matches!(
@@ -1121,6 +1154,7 @@ fn snapshot() -> Value {
                 "pause": runtime.settings.hotkey(HotkeyAction::Pause),
                 "history": runtime.settings.hotkey(HotkeyAction::History),
                 "capture": runtime.settings.hotkey(HotkeyAction::Capture),
+                "buddybar": runtime.settings.hotkey(HotkeyAction::Buddybar),
             },
             "shortcut_exclusions": runtime.settings.shortcut_exclusions().names(),
             "clipboard_exclusions": runtime.settings.clipboard_exclusions().names(),

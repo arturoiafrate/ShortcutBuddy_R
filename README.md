@@ -29,6 +29,30 @@ In a catalog overlay, F2 toggles the selected shortcut's favorite and updates
 the favorites row. F3 starts a default-key restore; press Enter to confirm or
 Esc to cancel.
 
+## Buddybar (work in progress)
+
+Press **Ctrl+\** to open Buddybar on the monitor of the active app. Type to
+search ShortcutBuddy actions, clipboard history, snippets and installed apps;
+use ↑/↓ to select, Enter to execute, or Esc to close. Expanded mode shows
+results immediately; compact mode waits until you type. Buddybar is enabled
+by default. Settings → Buddybar controls the mode, search sources and whether
+it closes after execution; Settings → Tasti globali changes its hotkey.
+
+Actions open Clipboard, the snippet list, the shortcut catalog or Settings.
+Choosing a clipboard result restores it **without pasting**; choosing a snippet
+pastes to the original window only if that destination is still valid. App
+results come from Start Menu shortcuts and registered Windows apps; selecting
+one launches it. Windows shell icons are shown when available. The UI design
+reference is `prototypes/ui-prototype.html` (Barra comandi).
+
+**Continuation:** This feature remains on `feature/command-bar-mock`; do not
+merge it into `main` yet. The simulated debug smoke suite covers search,
+selection, clipboard-only restore, snippet delivery and cancellation after a
+focus change. Before finishing the feature, verify the physical hotkey with
+IT/US layouts, focus and placement across monitors and mixed DPI, installed
+app discovery/launch and icon fallbacks with real apps, and visual rendering
+on a Windows desktop. Further Buddybar work can continue on this same branch.
+
 Clipboard capture is off on first launch. Press **Ctrl+Shift+F11**, use the
 tray menu or toggle it in Settings to enable or disable it; that choice
 persists across restarts. ShortcutBuddy stores text history locally in
@@ -296,7 +320,11 @@ with `cmd`:
 | `close-window` | optional `id` | destroys the destination, as when the user closes it |
 | `clipboard-set` | `text`, or `image` (`width`, `height`, optional `seed`, `header_only`, `dib_only`) | simulates an external copy through the normal capture rules; `image` stages a synthetic PNG, `header_only` skips encoding for size-cap checks and `dib_only` writes only `CF_DIB` in `--real-io` |
 | `clipboard-get` | — | reads the simulated (or real) clipboard and reports `text`, `kind` (`text`/`image`/`empty`) and image metadata (`width`, `height`, `bytes`) |
-| `action` | `name`, optional `index`/`text`/`text2` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-catalog-editor`, `open-settings`, `settings-set-delay`, `settings-set-scale`, `settings-set-animations` (`index` 0 on, 1 off, 2 Windows), `settings-set-language` (`index` 0 auto, 1 Italian, 2 English), `settings-tab`, `settings-toggle-capture`, `settings-toggle-images`, `settings-toggle-auto-update`, `settings-check-updates`, `settings-open-releases`, `settings-pick-shortcut-window`, `settings-pick-clipboard-window`, `settings-finish-window-pick` (with `index` as a simulated window id), `settings-cancel-window-pick`, `settings-retention-step`, `settings-max-entries-step`, `settings-max-history-step`, `settings-start-record`, `settings-record-key` (with `text` as the key token and `text2` = `down`/`up`), `settings-confirm-limit`, `settings-cancel-limit`, `settings-open-folder`, `settings-close`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `editor-upload-icon`, `editor-extract-icon`, `editor-reset-icon`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute`. The icon actions stage synthetic PNGs in simulated mode and never read personal files. Update checks use a synthetic newer release in simulated mode. |
+| `action` | `name`, optional `index`/`text`/`text2` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-buddybar`, `open-catalog-editor`, `open-settings`, `settings-set-delay`, `settings-set-scale`, `settings-set-animations` (`index` 0 on, 1 off, 2 Windows), `settings-set-language` (`index` 0 auto, 1 Italian, 2 English), `settings-tab`, `settings-toggle-capture`, `settings-toggle-images`, `settings-toggle-auto-update`, `settings-toggle-buddybar`, `settings-toggle-buddybar-mode` (`index` 0 compact, 1 expanded), `settings-toggle-buddybar-content`, `settings-toggle-buddybar-apps`, `settings-toggle-buddybar-close`, `settings-check-updates`, `settings-open-releases`, `settings-pick-shortcut-window`, `settings-pick-clipboard-window`, `settings-finish-window-pick` (with `index` as a simulated window id), `settings-cancel-window-pick`, `settings-retention-step`, `settings-max-entries-step`, `settings-max-history-step`, `settings-start-record`, `settings-record-key` (with `text` as the key token and `text2` = `down`/`up`), `settings-confirm-limit`, `settings-cancel-limit`, `settings-open-folder`, `settings-close`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `editor-upload-icon`, `editor-extract-icon`, `editor-reset-icon`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute`. The icon actions stage synthetic PNGs in simulated mode and never read personal files. Update checks use a synthetic newer release in simulated mode. |
+| `open-buddybar` | none | opens the command bar using synthetic app entries in simulated mode |
+| `buddybar-query` | `text` | updates Buddybar's clipboard, snippet, app, and catalog search results |
+| `buddybar-select` | `index` | executes the selected simulated result |
+| `buddybar-close` | none | closes Buddybar |
 | `wait` | `ms` | lets real timers (configured preview delay, 10 ms delivery) run |
 | `target-reset` | — | clears the `--real-io` target log |
 | `quit` | — | exits the app cleanly |

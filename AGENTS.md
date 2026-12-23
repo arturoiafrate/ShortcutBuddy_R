@@ -11,6 +11,8 @@ Follow these steps in order for every feature:
 3. Define the acceptance tests before designing the solution. Cover the main flow, failures and cancellation where applicable. Identify which checks need a real desktop.
 4. Only then choose the architecture and write the code. Run the tests and record any checks that still need manual verification.
 
+Use a dedicated branch for each feature and keep `main` stable. Start from the latest `main`, merge the feature after its checks pass, and use a pull request when useful for review and CI. A pull request is optional for solo work; do not create separate branches for small changes within the same feature.
+
 ## Code and dependency rules
 
 - Follow Clean Architecture: keep application rules independent of UI, storage and operating-system APIs. Use names that describe behavior and give each module a clear responsibility.
@@ -103,6 +105,12 @@ implemented: PNG is stored encrypted at rest and restored as registered `PNG`
 plus a 24-bit `CF_DIB` fallback, with the same limits, pin and exclusion rules
 as text. Profile export/import is deferred. File lists, sync and plugins are
 outside the first Windows release.
+
+**Buddybar in progress:** Continue on `feature/command-bar-mock`; do not
+merge into `main` until the user confirms the feature is complete. The current
+UI follows `prototypes/ui-prototype.html`; README.md documents its behavior
+and remaining desktop acceptance checks. Keep subsequent Buddybar changes on
+the same branch.
 
 ## Development checks
 

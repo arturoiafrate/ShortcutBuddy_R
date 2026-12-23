@@ -32,6 +32,7 @@ thread_local! {
         const { RefCell::new(None) };
     static SETTINGS: RefCell<Option<SettingsWindow>> =
         const { RefCell::new(None) };
+    static BUDDYBAR: RefCell<Option<BuddybarWindow>> = const { RefCell::new(None) };
     static PICKER_PROMPT: RefCell<Option<WindowPickerPrompt>> =
         const { RefCell::new(None) };
     static ICON_CACHE: RefCell<HashMap<(i64, i64), slint::Image>> =
@@ -145,6 +146,12 @@ pub(crate) struct SettingsView {
     pub(crate) pause_keys: Vec<String>,
     pub(crate) history_keys: Vec<String>,
     pub(crate) capture_keys: Vec<String>,
+    pub(crate) buddybar_keys: Vec<String>,
+    pub(crate) buddybar_enabled: bool,
+    pub(crate) buddybar_mode: i32,
+    pub(crate) buddybar_search_content: bool,
+    pub(crate) buddybar_search_apps: bool,
+    pub(crate) buddybar_close_after_execution: bool,
     pub(crate) shortcut_exclusions: Vec<String>,
     pub(crate) clipboard_exclusions: Vec<String>,
     pub(crate) shortcut_exclusion_draft: String,
@@ -172,6 +179,17 @@ pub(crate) struct SettingsView {
     pub(crate) update_checking: bool,
     pub(crate) transfer_status: String,
     pub(crate) transfer_status_error: bool,
+}
+
+pub(crate) struct BuddybarRowView {
+    pub(crate) title: String,
+    pub(crate) detail: String,
+    pub(crate) target: i32,
+    pub(crate) kind: i32,
+    pub(crate) section: String,
+    pub(crate) section_start: bool,
+    pub(crate) icon: Option<slint::Image>,
+    pub(crate) glyph: String,
 }
 
 pub(crate) struct CatalogProfileRowView {
@@ -549,6 +567,97 @@ pub(crate) fn init_settings(
     Ok(())
 }
 
+pub(crate) fn init_buddybar(
+    on_action: impl FnMut(i32, i32, slint::SharedString) + 'static,
+) -> Result<(), slint::PlatformError> {
+    let component = BuddybarWindow::new()?;
+    apply_motion_preferences!(component);
+    component.on_action(on_action);
+    BUDDYBAR.with(|buddybar| *buddybar.borrow_mut() = Some(component));
+    Ok(())
+}
+
+pub(crate) fn set_buddybar(query: &str, rows: &[BuddybarRowView], selected: usize, compact: bool) {
+    BUDDYBAR.with(|buddybar| {
+        if let Some(component) = buddybar.borrow().as_ref() {
+            let results_height = 10
+                + rows
+                    .iter()
+                    .map(|row| 54 + if row.section_start { 14 } else { 0 })
+                    .sum::<i32>();
+            let selected_y = 10
+                + rows
+                    .iter()
+                    .take(selected)
+                    .map(|row| 54 + if row.section_start { 14 } else { 0 })
+                    .sum::<i32>();
+            component.set_query(query.into());
+            component.set_results(ModelRc::from(Rc::new(VecModel::from(
+                rows.iter()
+                    .map(|row| BuddybarRow {
+                        title: row.title.as_str().into(),
+                        detail: row.detail.as_str().into(),
+                        target: row.target,
+                        kind: row.kind,
+                        section: row.section.as_str().into(),
+                        section_start: row.section_start,
+                        icon: row.icon.clone().unwrap_or_default(),
+                        has_icon: row.icon.is_some(),
+                        glyph: row.glyph.as_str().into(),
+                    })
+                    .collect::<Vec<_>>(),
+            ))));
+            component.set_selected(selected as i32);
+            component.set_results_height(results_height);
+            component.set_selected_y(selected_y);
+            component.set_compact(compact);
+        }
+    });
+}
+
+pub(crate) fn show_buddybar() -> bool {
+    if is_headless() {
+        return true;
+    }
+    BUDDYBAR.with(|buddybar| {
+        buddybar.borrow().as_ref().is_some_and(|component| {
+            apply_motion_preferences!(component);
+            component.window().show().is_ok()
+        })
+    })
+}
+
+pub(crate) fn hide_buddybar() {
+    if is_headless() {
+        return;
+    }
+    BUDDYBAR.with(|buddybar| {
+        if let Some(component) = buddybar.borrow().as_ref() {
+            let _ = component.window().hide();
+        }
+    });
+}
+
+pub(crate) fn focus_buddybar_search() {
+    BUDDYBAR.with(|buddybar| {
+        if let Some(component) = buddybar.borrow().as_ref() {
+            component.invoke_focus_search();
+        }
+    });
+}
+
+pub(crate) fn buddybar_hwnd() -> Option<isize> {
+    BUDDYBAR.with(|buddybar| {
+        buddybar.borrow().as_ref().and_then(|component| {
+            let handle = component.window().window_handle();
+            match handle.window_handle().ok()?.as_raw() {
+                raw_window_handle::RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+                _ => None,
+            }
+        })
+    })
+}
+
 pub(crate) fn set_settings(view: SettingsView) {
     SETTINGS.with(|settings| {
         if let Some(component) = settings.borrow().as_ref() {
@@ -581,6 +690,12 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_pause_keys(string_model(&view.pause_keys));
             component.set_history_keys(string_model(&view.history_keys));
             component.set_capture_keys(string_model(&view.capture_keys));
+            component.set_buddybar_keys(string_model(&view.buddybar_keys));
+            component.set_buddybar_enabled(view.buddybar_enabled);
+            component.set_buddybar_mode(view.buddybar_mode);
+            component.set_buddybar_search_content(view.buddybar_search_content);
+            component.set_buddybar_search_apps(view.buddybar_search_apps);
+            component.set_buddybar_close_after_execution(view.buddybar_close_after_execution);
             component.set_shortcut_exclusions(string_model(&view.shortcut_exclusions));
             component.set_clipboard_exclusions(string_model(&view.clipboard_exclusions));
             component.set_shortcut_exclusion_draft(view.shortcut_exclusion_draft.into());

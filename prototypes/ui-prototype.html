@@ -1449,6 +1449,111 @@
     .exclusion-remove:hover { border-color: #f43f5e33; color: #fda4af; background: #f43f5e12; }
     .exclusion-remove:focus-visible { outline: 2px solid #8296ff88; outline-offset: 2px; }
 
+    .command-stage { min-height: 620px; height: min(78vh, 720px); }
+    .command-desktop {
+      display: grid;
+      width: min(940px, calc(100% - 32px));
+      height: 100%;
+      min-height: 0;
+      place-items: center;
+      border: 1px solid #ffffff12;
+      border-radius: 16px;
+      background:
+        radial-gradient(ellipse at 50% 30%, #26345d 0, transparent 48%),
+        linear-gradient(135deg, #18212b, #10151d 55%, #202035);
+    }
+    .command-window {
+      width: min(620px, calc(100% - 28px));
+      max-height: calc(100% - 28px);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border: 1px solid #ffffff25;
+      border-radius: 15px;
+      background: #11141df5;
+      box-shadow: 0 24px 80px #000a, 0 0 0 1px #0005;
+      backdrop-filter: blur(20px);
+    }
+    .command-window.compact:not(.has-query) .command-results { display: none; }
+    .command-input {
+      display: flex;
+      height: 66px;
+      align-items: center;
+      gap: 12px;
+      padding: 0 18px;
+      border-bottom: 1px solid #ffffff0e;
+    }
+    .command-input > span { color: var(--accent); font-size: 22px; }
+    .command-input input {
+      width: 100%;
+      border: 0;
+      outline: 0;
+      color: var(--text);
+      background: transparent;
+      font-size: 17px;
+    }
+    .command-input input::placeholder { color: var(--faint); }
+    .command-shortcut { display: flex; flex: 0 0 auto; gap: 4px; }
+    .command-results { display: grid; min-height: 0; gap: 4px; padding: 10px; overflow: auto; }
+    .command-label {
+      padding: 8px 8px 3px;
+      color: var(--faint);
+      font-size: 9px;
+      font-weight: 750;
+      letter-spacing: .12em;
+    }
+    .command-result {
+      display: flex;
+      min-height: 46px;
+      align-items: center;
+      gap: 11px;
+      padding: 6px 9px;
+      border: 1px solid transparent;
+      border-radius: 9px;
+      color: #c5cada;
+      background: transparent;
+    }
+    .command-result.selected {
+      border-color: #94a6ff45;
+      color: var(--text);
+      background: linear-gradient(90deg, #7188fa22, #7188fa0b);
+    }
+    .command-app-icon {
+      display: grid;
+      width: 30px;
+      height: 30px;
+      flex: 0 0 auto;
+      place-items: center;
+      border: 1px solid #ffffff1a;
+      border-radius: 8px;
+      color: white;
+      font-size: 15px;
+      font-weight: 700;
+      box-shadow: inset 0 0 0 1px #ffffff08;
+    }
+    .command-app-icon.clipboard { color: #b7c5ff; background: #596cbb; }
+    .command-app-icon.snippet { color: #b5f0d2; background: #267c5c; }
+    .command-app-icon.catalog { color: #ffe1a6; background: #9c6a2c; }
+    .command-app-icon.settings { color: #d3d8e8; background: #596173; }
+    .command-app-icon.chrome { background: radial-gradient(circle, #f8d64e 0 24%, #3b9c68 26% 48%, #4285f4 50% 73%, #dc4c42 75%); }
+    .command-app-icon.explorer { color: #ffe092; background: linear-gradient(160deg, #69b8ec 0 42%, #f3c45f 43%); }
+    .command-app-icon.notepad { color: #d5eeff; background: #3574aa; }
+    .command-result-copy { min-width: 0; flex: 1; }
+    .command-result-copy strong { display: block; overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+    .command-result-copy small { display: block; margin-top: 2px; color: var(--faint); font-size: 10px; }
+    .command-result kbd { color: #9ba4bd; }
+    .command-foot {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      padding: 10px 15px;
+      border-top: 1px solid #ffffff0b;
+      color: #858ca0;
+      background: #ffffff03;
+      font-size: 10px;
+    }
+    .command-foot b { color: #c2c8da; font-weight: 550; }
+
     .toast {
       position: absolute;
       right: 18px;
@@ -1553,6 +1658,7 @@
           <button class="nav-item active" data-page="shortcuts"><span class="nav-icon">⌘</span> Scorciatoie</button>
           <button class="nav-item" data-page="clipboard"><span class="nav-icon">▣</span> Clipboard</button>
           <button class="nav-item" data-page="catalog"><span class="nav-icon">▤</span> Catalogo</button>
+          <button class="nav-item" data-page="command"><span class="nav-icon">⌕</span> Barra comandi</button>
           <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span> Impostazioni</button>
         </nav>
       </div>
@@ -1862,9 +1968,73 @@ ORDER BY created_at DESC;'>
           <p class="prototype-note">Interazione demo: scegli un profilo, filtra e seleziona una scorciatoia per modificarla nel pannello. <b>F2</b> gestisce i preferiti, <b>Ctrl+S</b> salva, <b>Premi tasti…</b> registra una combinazione da tastiera. Nel dialog profilo puoi caricare un’icona PNG/ICO o simulare l’estrazione da un eseguibile: l’icona resta una bozza finché non premi <b>Salva profilo</b>. I profili e le scorciatoie predefiniti non possono essere eliminati.</p>
         </section>
 
+        <section class="page" id="command">
+          <div class="intro">
+            <div class="eyebrow">04 — Barra comandi</div>
+            <h1>Azioni e app, da un solo posto.</h1>
+            <p>Una barra rapida per cercare funzioni e contenuti di ShortcutBuddy e avviare le app installate.</p>
+          </div>
+          <div class="preview-stage command-stage">
+            <div class="stage-caption"><span class="live-dot"></span> Anteprima command bar · desktop dimostrativo</div>
+            <div class="command-desktop">
+              <section class="command-window" id="command-window" aria-label="Anteprima barra comandi">
+                <label class="command-input">
+                  <span aria-hidden="true">⌕</span>
+                  <input type="search" id="command-search" placeholder="Cerca azioni, contenuti o app…" aria-label="Cerca azioni, contenuti o app">
+                  <span class="command-shortcut"><kbd>Ctrl</kbd><kbd>\</kbd></span>
+                </label>
+                <div class="command-results">
+                  <div class="command-label">SHORTCUTBUDDY</div>
+                  <div class="command-result selected">
+                    <span class="command-app-icon clipboard" aria-hidden="true">▣</span>
+                    <span class="command-result-copy"><strong>Apri Clipboard</strong><small>Vai alla cronologia degli appunti</small></span>
+                    <kbd>Invio</kbd>
+                  </div>
+                  <div class="command-result">
+                    <span class="command-app-icon snippet" aria-hidden="true">✎</span>
+                    <span class="command-result-copy"><strong>Cerca snippet</strong><small>Testi salvati e pronti da incollare</small></span>
+                  </div>
+                  <div class="command-result">
+                    <span class="command-app-icon catalog" aria-hidden="true">▤</span>
+                    <span class="command-result-copy"><strong>Apri catalogo scorciatoie</strong><small>Profili e combinazioni</small></span>
+                  </div>
+                  <div class="command-result">
+                    <span class="command-app-icon settings" aria-hidden="true">⚙</span>
+                    <span class="command-result-copy"><strong>Apri impostazioni</strong><small>Preferenze di ShortcutBuddy</small></span>
+                  </div>
+                  <div class="command-label">CONTENUTI</div>
+                  <div class="command-result">
+                    <span class="command-app-icon snippet" aria-hidden="true">✎</span>
+                    <span class="command-result-copy"><strong>Firma email</strong><small>Snippet · aggiornato di recente</small></span>
+                  </div>
+                  <div class="command-result">
+                    <span class="command-app-icon clipboard" aria-hidden="true">▣</span>
+                    <span class="command-result-copy"><strong>https://doc.rust-lang.org/</strong><small>Clipboard · copiato oggi</small></span>
+                  </div>
+                  <div class="command-label">APP INSTALLATE</div>
+                  <div class="command-result">
+                    <span class="command-app-icon chrome" aria-hidden="true">●</span>
+                    <span class="command-result-copy"><strong>Google Chrome</strong><small>Applicazione installata</small></span>
+                  </div>
+                  <div class="command-result">
+                    <span class="command-app-icon explorer" aria-hidden="true">▰</span>
+                    <span class="command-result-copy"><strong>Esplora file</strong><small>Applicazione installata</small></span>
+                  </div>
+                  <div class="command-result">
+                    <span class="command-app-icon notepad" aria-hidden="true">▤</span>
+                    <span class="command-result-copy"><strong>Blocco note</strong><small>Applicazione installata</small></span>
+                  </div>
+                </div>
+                <footer class="command-foot"><span><b>↑ ↓</b> seleziona</span><span><b>Invio</b> apri</span><span><b>Esc</b> chiudi</span></footer>
+              </section>
+            </div>
+          </div>
+          <p class="prototype-note">Mock grafico con dati dimostrativi: la barra mostra nome e icona per ogni app. La ricerca e l’avvio delle app non sono collegati al sistema.</p>
+        </section>
+
         <section class="page" id="settings">
           <div class="intro">
-            <div class="eyebrow">04 — Impostazioni</div>
+            <div class="eyebrow">05 — Impostazioni</div>
             <h1>Preferenze, applicate subito.</h1>
             <p>Una finestra unica dal menu dell’icona di sistema: generale, appunti, esclusioni, tasti globali e informazioni. Nessun pulsante Salva.</p>
           </div>
@@ -1893,7 +2063,11 @@ ORDER BY created_at DESC;'>
                   </button>
                   <button class="settings-nav-item" type="button" data-settings-tab="keys">
                     <span class="settings-nav-icon" aria-hidden="true">⌨</span>
-                    <span><strong>Tasti globali</strong><small>Tre combinazioni</small></span>
+                    <span><strong>Tasti globali</strong><small>Quattro combinazioni</small></span>
+                  </button>
+                  <button class="settings-nav-item" type="button" data-settings-tab="buddybar">
+                    <span class="settings-nav-icon" aria-hidden="true">⌕</span>
+                    <span><strong>Buddybar</strong><small>Ricerca rapida e risultati</small></span>
                   </button>
                   <button class="settings-nav-item" type="button" data-settings-tab="about">
                     <span class="settings-nav-icon" aria-hidden="true">ⓘ</span>
@@ -1947,6 +2121,61 @@ ORDER BY created_at DESC;'>
                             <button class="settings-segment active" type="button" data-animations-mode="system" aria-pressed="true">Segui Windows</button>
                           </div>
                         </div>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section class="settings-pane" id="settings-buddybar" aria-labelledby="settings-buddybar-title">
+                    <header class="settings-pane-head">
+                      <h3 id="settings-buddybar-title">Buddybar</h3>
+                      <p>Configura richiamo, risultati e comportamento della barra comandi.</p>
+                    </header>
+                    <div class="settings-group">
+                      <div class="setting-row">
+                        <div class="setting-copy">
+                          <strong>Attiva Buddybar</strong>
+                          <p>Abilita la barra e la relativa scorciatoia globale.</p>
+                        </div>
+                        <input type="checkbox" checked aria-label="Attiva Buddybar">
+                      </div>
+                      <div class="setting-row">
+                        <div class="setting-copy">
+                          <strong>Modalità</strong>
+                          <p>Compatta apre solo la barra; i risultati compaiono mentre scrivi.</p>
+                        </div>
+                        <div class="setting-control">
+                          <div class="settings-segments" role="group" aria-label="Modalità Buddybar">
+                            <button class="settings-segment" type="button" data-buddybar-mode="compact" aria-pressed="false">Compatta</button>
+                            <button class="settings-segment active" type="button" data-buddybar-mode="expanded" aria-pressed="true">Estesa</button>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <div class="setting-copy">
+                          <strong>Chiudi dopo l’esecuzione</strong>
+                          <p>Chiude Buddybar dopo aver avviato un’app o aperto un contenuto.</p>
+                        </div>
+                        <input type="checkbox" checked aria-label="Chiudi Buddybar dopo l’esecuzione">
+                      </div>
+                    </div>
+                    <header class="settings-pane-head" style="margin-top:18px">
+                      <h3>Risultati</h3>
+                      <p>Scegli le fonti che Buddybar può cercare.</p>
+                    </header>
+                    <div class="settings-group">
+                      <div class="setting-row">
+                        <div class="setting-copy">
+                          <strong>Azioni e contenuti ShortcutBuddy</strong>
+                          <p>Funzioni dell’app, clipboard, snippet e catalogo scorciatoie.</p>
+                        </div>
+                        <input type="checkbox" checked aria-label="Cerca azioni e contenuti ShortcutBuddy">
+                      </div>
+                      <div class="setting-row">
+                        <div class="setting-copy">
+                          <strong>App installate</strong>
+                          <p>Mostra icona e nome delle app disponibili e consente di avviarle.</p>
+                        </div>
+                        <input type="checkbox" checked aria-label="Cerca e avvia app installate">
                       </div>
                     </div>
                   </section>
@@ -2130,10 +2359,21 @@ ORDER BY created_at DESC;'>
                           <button class="editor-button" type="button" data-record="capture">Modifica</button>
                         </div>
                       </div>
+                      <div class="setting-row hotkey-item" data-hotkey="command">
+                        <div class="setting-copy">
+                          <strong>Apri Buddybar</strong>
+                          <p>Apre Buddybar in qualsiasi applicazione. Esc annulla la registrazione.</p>
+                          <p class="hotkey-feedback" id="hotkey-command-feedback" role="status"></p>
+                        </div>
+                        <div class="setting-control hotkey-control">
+                          <div class="key-box settings-key-box" id="hotkey-command-keys" aria-live="polite"></div>
+                          <button class="editor-button" type="button" data-record="command">Modifica</button>
+                        </div>
+                      </div>
                     </div>
                     <div class="settings-note">
                       <strong>Conflitti</strong><br>
-                      I conflitti vengono controllati solo tra queste tre azioni. I tasti sono letti con un hook globale, quindi non è possibile sapere se un altro programma usa la stessa combinazione. La vecchia combinazione smette di essere intercettata subito.
+                      ShortcutBuddy controlla i conflitti tra le proprie combinazioni, compresa quella di Buddybar. Non può sapere se un altro programma usa la stessa combinazione.
                     </div>
                   </section>
 
@@ -4173,6 +4413,7 @@ ORDER BY created_at DESC;'>
       delay: 300,
       scale: 100,
       animations: "system",
+      buddybarMode: "expanded",
       capture: false,
       captureImages: true,
       retention: 30,
@@ -4181,16 +4422,18 @@ ORDER BY created_at DESC;'>
       hotkeys: {
         pause: ["Ctrl", "Shift", "F12"],
         history: ["Ctrl", "Shift", "V"],
-        capture: ["Ctrl", "Shift", "F11"]
+        capture: ["Ctrl", "Shift", "F11"],
+        command: ["Ctrl", "\\"]
       },
       shortcutExclusions: ["registrazione-demo.exe"],
       clipboardExclusions: ["banca-demo.exe", "password-demo.exe"]
     };
-    const settingsHotkeyActions = ["pause", "history", "capture"];
+    const settingsHotkeyActions = ["pause", "history", "capture", "command"];
     const settingsHotkeyNames = {
       pause: "Pausa/riprendi promemoria",
       history: "Apri gestore appunti",
-      capture: "Attiva/disattiva cattura appunti"
+      capture: "Attiva/disattiva cattura appunti",
+      command: "Apri barra comandi"
     };
     const settingsEntries = [];
     for (let index = 0; index < 26; index += 1) {
@@ -4220,6 +4463,9 @@ ORDER BY created_at DESC;'>
     const settingsDelayInput = document.querySelector("#setting-delay");
     const settingsScaleInput = document.querySelector("#setting-scale");
     const settingsAnimationButtons = [...document.querySelectorAll("[data-animations-mode]")];
+    const buddybarModeButtons = [...document.querySelectorAll("[data-buddybar-mode]")];
+    const commandWindow = document.querySelector("#command-window");
+    const commandSearch = document.querySelector("#command-search");
     const settingsCaptureToggle = document.querySelector("#setting-capture");
     const settingsCaptureImagesToggle = document.querySelector("#setting-capture-images");
     const settingsFailToggle = document.querySelector("#settings-fail-toggle");
@@ -4492,6 +4738,23 @@ ORDER BY created_at DESC;'>
       settingsTrySave(() => { settingsState.animations = button.dataset.animationsMode; });
     }));
 
+    function renderBuddybarMode() {
+      const hasQuery = Boolean(commandSearch.value.trim());
+      commandWindow.classList.toggle("compact", settingsState.buddybarMode === "compact");
+      commandWindow.classList.toggle("has-query", hasQuery);
+      buddybarModeButtons.forEach(button => {
+        const active = button.dataset.buddybarMode === settingsState.buddybarMode;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+    }
+
+    buddybarModeButtons.forEach(button => button.addEventListener("click", () => {
+      settingsState.buddybarMode = button.dataset.buddybarMode;
+      renderBuddybarMode();
+    }));
+    commandSearch.addEventListener("input", renderBuddybarMode);
+
     settingsCaptureToggle.addEventListener("click", () => {
       settingsTrySave(() => { settingsState.capture = !settingsState.capture; });
     });
@@ -4713,6 +4976,7 @@ ORDER BY created_at DESC;'>
     }, true);
 
     renderSettings();
+    renderBuddybarMode();
 
     renderCatalog();
     const initialCatalogShortcut = currentCatalogProfile()?.shortcuts.find(item => item.id === catalogSelectedShortcutId);

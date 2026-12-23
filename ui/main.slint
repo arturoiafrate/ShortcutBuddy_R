@@ -42,6 +42,18 @@
         selected: bool,
     }
 
+    export struct BuddybarRow {
+        title: string,
+        detail: string,
+        target: int,
+        kind: int,
+        section: string,
+        section-start: bool,
+        icon: image,
+        has-icon: bool,
+        glyph: string,
+    }
+
     component ManagerButton inherits Rectangle {
         in property<string> label;
         in property<bool> selected;
@@ -3163,17 +3175,17 @@
             1.0
         );
         Rectangle {
-            x: 0px;
+            x: 8px;
             y: 9px;
-            width: 100%;
+            width: root.width - 16px;
             height: 4px;
             border-radius: 2px;
             background: #292e3d;
         }
         Rectangle {
-            x: 0px;
+            x: 8px;
             y: 9px;
-            width: root.width * root.ratio;
+            width: (root.width - 16px) * root.ratio;
             height: 4px;
             border-radius: 2px;
             background: #8296ff;
@@ -3557,6 +3569,12 @@
         in property<[string]> pause-keys;
         in property<[string]> history-keys;
         in property<[string]> capture-keys;
+        in property<[string]> buddybar-keys;
+        in property<bool> buddybar-enabled;
+        in property<int> buddybar-mode;
+        in property<bool> buddybar-search-content;
+        in property<bool> buddybar-search-apps;
+        in property<bool> buddybar-close-after-execution;
         in property<[string]> shortcut-exclusions;
         in property<[string]> clipboard-exclusions;
         in-out property<string> shortcut-exclusion-draft;
@@ -3604,9 +3622,10 @@
             + (root.clipboard-exclusion-error != "" ? 24px : 0px);
         property<length> pane-height: root.tab == 0 ? 395px
             : root.tab == 1 ? 503px
-            : root.tab == 2 ? 425px
+            : root.tab == 2 ? 515px
             : root.tab == 4 ? root.exclusions-height
             : root.tab == 5 ? (360px + (root.transfer-status != "" ? 52px : 0px))
+            : root.tab == 6 ? 500px
             : root.tab == 3 ? 470px
             : 315px;
 
@@ -3835,9 +3854,17 @@
                         width: 100%;
                         icon-glyph: "⌨";
                         title: @tr("Tasti globali");
-                        subtitle: @tr("Tre combinazioni");
+                        subtitle: @tr("Quattro combinazioni");
                         active: root.tab == 2;
                         clicked => { root.action(0, 2, "", ""); }
+                    }
+                    SettingsTabButton {
+                        width: 100%;
+                        icon-glyph: "⌕";
+                        title: @tr("Buddybar");
+                        subtitle: @tr("Ricerca rapida e risultati");
+                        active: root.tab == 6;
+                        clicked => { root.action(0, 6, "", ""); }
                     }
                     SettingsTabButton {
                         width: 100%;
@@ -4905,7 +4932,7 @@
                         }
                         Rectangle {
                             width: 100%;
-                            height: 284px;
+                            height: 379px;
                             background: #ffffff03;
                             border-width: 1px;
                             border-color: #292e3d;
@@ -4945,6 +4972,17 @@
                                     feedback-error: root.feedback-error;
                                     record => { root.action(7, 2, "", ""); }
                                 }
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                                SettingsHotkeyRow {
+                                    title: @tr("Apri Buddybar");
+                                    description: @tr("Apre Buddybar in qualsiasi applicazione.");
+                                    keys: root.buddybar-keys;
+                                    recording: root.recording == 3;
+                                    capture-tokens: root.capture-tokens;
+                                    feedback: root.feedback-action == 3 ? root.feedback-text : "";
+                                    feedback-error: root.feedback-error;
+                                    record => { root.action(7, 3, "", ""); }
+                                }
                             }
                         }
                         Rectangle {
@@ -4966,10 +5004,242 @@
                                     font-weight: 600;
                                 }
                                 Text {
-                                    text: @tr("I conflitti vengono controllati solo tra queste tre azioni. I tasti sono letti con un hook globale, quindi non è possibile sapere se un altro programma usa la stessa combinazione. La vecchia combinazione smette di essere intercettata subito.");
+                                    text: @tr("ShortcutBuddy controlla i conflitti tra le proprie combinazioni. Non può sapere se un altro programma usa la stessa combinazione.");
                                     color: #8c93a8;
                                     font-size: 10px;
                                     wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.tab == 6: VerticalLayout {
+                        width: 100%;
+                        spacing: 10px;
+                        alignment: start;
+                        Text {
+                            text: @tr("Buddybar");
+                            color: #f0f2f8;
+                            font-size: 17px;
+                            font-weight: 650;
+                        }
+                        Text {
+                            text: @tr("Configura richiamo, risultati e comportamento della barra comandi.");
+                            color: #8c93a8;
+                            font-size: 11px;
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 211px;
+                            background: #ffffff03;
+                            border-width: 1px;
+                            border-color: #292e3d;
+                            border-radius: 12px;
+                            VerticalLayout {
+                                padding: 0px;
+                                spacing: 0px;
+                                Rectangle {
+                                    height: 68px;
+                                    HorizontalLayout {
+                                        height: 100%;
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 16px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: @tr("Attiva Buddybar");
+                                                color: #dce2ff;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: @tr("Abilita la barra e la relativa scorciatoia globale.");
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            vertical-stretch: 1;
+                                            alignment: center;
+                                            SettingsSwitch {
+                                                checked: root.buddybar-enabled;
+                                                toggled => { root.action(36, 0, "", ""); }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                                Rectangle {
+                                    height: 78px;
+                                    HorizontalLayout {
+                                        height: 100%;
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 16px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: @tr("Modalità");
+                                                color: #dce2ff;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: @tr("Compatta mostra i risultati solo dopo che inizi a scrivere.");
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            vertical-stretch: 1;
+                                            alignment: center;
+                                            HorizontalLayout {
+                                                width: 190px;
+                                                spacing: 6px;
+                                                alignment: end;
+                                                ManagerButton {
+                                                    width: 86px;
+                                                    height: 34px;
+                                                    label: @tr("Compatta");
+                                                    selected: root.buddybar-mode == 0;
+                                                    clicked => { root.action(37, 0, "", ""); }
+                                                }
+                                                ManagerButton {
+                                                    width: 78px;
+                                                    height: 34px;
+                                                    label: @tr("Estesa");
+                                                    selected: root.buddybar-mode == 1;
+                                                    clicked => { root.action(37, 1, "", ""); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                                Rectangle {
+                                    height: 65px;
+                                    HorizontalLayout {
+                                        height: 100%;
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 16px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: @tr("Chiudi dopo l’esecuzione");
+                                                color: #dce2ff;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: @tr("Chiude Buddybar dopo aver eseguito un risultato.");
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            vertical-stretch: 1;
+                                            alignment: center;
+                                            SettingsSwitch {
+                                                checked: root.buddybar-close-after-execution;
+                                                toggled => { root.action(40, 0, "", ""); }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                            }
+                        }
+                        Text {
+                            text: @tr("Azioni disponibili");
+                            color: #8c93a8;
+                            font-size: 10px;
+                            font-weight: 650;
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 141px;
+                            background: #ffffff03;
+                            border-width: 1px;
+                            border-color: #292e3d;
+                            border-radius: 12px;
+                            VerticalLayout {
+                                padding: 0px;
+                                spacing: 0px;
+                                Rectangle {
+                                    height: 70px;
+                                    HorizontalLayout {
+                                        height: 100%;
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 16px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: @tr("App installate");
+                                                color: #dce2ff;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: @tr("Mostra icona e nome e consente di avviarle.");
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            vertical-stretch: 1;
+                                            alignment: center;
+                                            SettingsSwitch {
+                                                checked: root.buddybar-search-apps;
+                                                toggled => { root.action(39, 0, "", ""); }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                                Rectangle {
+                                    height: 70px;
+                                    HorizontalLayout {
+                                        height: 100%;
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 16px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: @tr("Azioni e contenuti ShortcutBuddy");
+                                                color: #dce2ff;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: @tr("Clipboard, snippet e funzioni dell’app.");
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            vertical-stretch: 1;
+                                            alignment: center;
+                                            SettingsSwitch {
+                                                checked: root.buddybar-search-content;
+                                                toggled => { root.action(38, 0, "", ""); }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -5298,6 +5568,251 @@
                     }
                 }
             }
+        }
+    }
+
+    export component BuddybarWindow inherits Window {
+        title: "ShortcutBuddy Buddybar";
+        default-font-family: "Segoe UI";
+        no-frame: true;
+        always-on-top: true;
+        preferred-width: 620px;
+        preferred-height: root.compact && root.query == "" ? 70px : 560px;
+        min-width: 480px;
+        min-height: 70px;
+        background: #11141d;
+
+        in-out property<string> query;
+        in property<[BuddybarRow]> results;
+        in property<int> selected;
+        in property<int> results-height;
+        in property<int> selected-y;
+        in property<bool> compact;
+        callback action(int, int, string);
+        public function focus_search() {
+            search-input.focus();
+        }
+
+        changed visible => {
+            if (root.visible) {
+                root.focus_search();
+            }
+        }
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: #11141d;
+            border-width: 1px;
+            border-color: #ffffff25;
+            border-radius: 20px;
+            clip: true;
+        VerticalLayout {
+            padding: 1px;
+            spacing: 0px;
+            Rectangle {
+                height: 66px;
+                background: #10141e;
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    spacing: 12px;
+                    Text {
+                        text: "⌕";
+                        color: #9eafff;
+                        font-family: "Segoe UI Symbol";
+                        font-size: 22px;
+                        vertical-alignment: center;
+                    }
+                    search-input := TextInput {
+                        horizontal-stretch: 1;
+                        text <=> root.query;
+                        color: #f0f2f8;
+                        font-size: 17px;
+                        single-line: true;
+                        vertical-alignment: center;
+                        selection-background-color: #3d3d5c;
+                        selection-foreground-color: #ffffff;
+                        edited => { root.action(1, 0, self.text); }
+                        accepted => { root.action(2, root.selected, ""); }
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) {
+                                root.action(0, 0, "");
+                                accept
+                            } else if (event.text == Key.UpArrow) {
+                                root.action(3, 0, "");
+                                accept
+                            } else if (event.text == Key.DownArrow) {
+                                root.action(4, 0, "");
+                                accept
+                            } else {
+                                reject
+                            }
+                        }
+                    }
+                }
+                Text {
+                    x: 54px;
+                    y: 0px;
+                    width: 440px;
+                    height: 66px;
+                    visible: root.query == "";
+                    text: @tr("Cerca azioni, contenuti o app…");
+                    color: #60687c;
+                    font-size: 17px;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    width: 100%;
+                    height: 1px;
+                    background: #ffffff0e;
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                width: 100%;
+                background: transparent;
+                clip: true;
+                if root.results.length == 0: Text {
+                    x: 16px;
+                    y: 14px;
+                    text: root.query == "" ? @tr("Inizia a scrivere per cercare.") : @tr("Nessun risultato.");
+                    color: #8c93a8;
+                    font-size: 11px;
+                }
+                ScrollView {
+                    width: 100%;
+                    height: 100%;
+                    content-height: root.results-height * 1px;
+                    content-y: min(0px, self.height - root.selected-y * 1px - 48px);
+                    VerticalLayout {
+                        width: 100%;
+                        height: root.results-height * 1px;
+                        padding-top: 10px;
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 0px;
+                        for row[index] in root.results: Rectangle {
+                            width: 100%;
+                            height: row.section-start ? 68px : 54px;
+                            if row.section-start: Text {
+                                x: 8px;
+                                y: 0px;
+                                height: 14px;
+                                text: row.section;
+                                color: #777f96;
+                                font-size: 9px;
+                                font-weight: 750;
+                            }
+                            Rectangle {
+                                x: 0px;
+                                y: row.section-start ? 16px : 0px;
+                                width: parent.width;
+                                height: 48px;
+                                background: index == root.selected ? @linear-gradient(90deg, #7188fa22 0%, #7188fa0b 100%) : transparent;
+                                border-width: 1px;
+                                border-color: index == root.selected ? #94a6ff45 : transparent;
+                                border-radius: 12px;
+                                HorizontalLayout {
+                                    width: 100%;
+                                    height: 100%;
+                                    padding-left: 11px;
+                                    padding-right: 11px;
+                                    spacing: 11px;
+                                    VerticalLayout {
+                                        width: 30px;
+                                        vertical-stretch: 1;
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 30px;
+                                            height: 30px;
+                                            background: row.kind == 3 ? #283550 : (row.kind == 1 || row.glyph == "✎" ? #267c5c : (row.glyph == "▤" ? #9c6a2c : (row.glyph == "⚙" ? #596173 : #596cbb)));
+                                            border-width: 1px;
+                                            border-color: #ffffff1a;
+                                            border-radius: 10px;
+                                            Text {
+                                                width: 100%;
+                                                height: 100%;
+                                                text: row.has-icon ? "" : row.glyph;
+                                                font-family: "Segoe UI Symbol";
+                                                color: #e2e8ff;
+                                                font-size: 15px;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                            if row.has-icon: Image {
+                                            width: 100%;
+                                            height: 100%;
+                                            source: row.icon;
+                                            image-fit: contain;
+                                            }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        vertical-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text {
+                                            width: 100%;
+                                            text: row.title;
+                                            color: #e6e9f2;
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            width: 100%;
+                                            text: row.detail;
+                                            color: #8c93a8;
+                                            font-size: 10px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    if index == root.selected: VerticalLayout {
+                                        width: 39px;
+                                        vertical-stretch: 1;
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 39px;
+                                            height: 23px;
+                                            background: #ffffff08;
+                                            border-width: 1px;
+                                            border-color: #ffffff22;
+                                            border-radius: 7px;
+                                            Text { text: @tr("Invio"); color: #9ba4bd; font-size: 10px; horizontal-alignment: center; vertical-alignment: center; }
+                                        }
+                                    }
+                                }
+                                TouchArea {
+                                    width: 100%;
+                                    height: 100%;
+                                    clicked => { root.action(2, index, ""); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                visible: !root.compact || root.query != "";
+                height: 42px;
+                width: 100%;
+                background: #202537;
+                Rectangle { width: 100%; height: 1px; background: #94a6ff45; }
+                HorizontalLayout {
+                    width: 100%;
+                    height: 100%;
+                    padding-left: 18px;
+                    spacing: 20px;
+                    alignment: start;
+                    Text { text: @tr("↑ ↓ seleziona"); color: #c2c8da; font-size: 11px; vertical-alignment: center; }
+                    Text { text: @tr("Invio apri"); color: #c2c8da; font-size: 11px; vertical-alignment: center; }
+                    Text { text: @tr("Esc chiudi"); color: #c2c8da; font-size: 11px; vertical-alignment: center; }
+                }
+            }
+        }
         }
     }
 

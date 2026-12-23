@@ -532,6 +532,78 @@ msgstr "Conflicts"
 msgid "I conflitti vengono controllati solo tra queste tre azioni. I tasti sono letti con un hook globale, quindi non è possibile sapere se un altro programma usa la stessa combinazione. La vecchia combinazione smette di essere intercettata subito."
 msgstr "Conflicts are checked only among these three actions. Keys are read with a global hook, so it is impossible to know whether another program uses the same combination. The old combination stops being intercepted immediately."
 
+msgid "Quattro combinazioni"
+msgstr "Four shortcuts"
+
+msgid "ShortcutBuddy controlla i conflitti tra le proprie combinazioni. Non può sapere se un altro programma usa la stessa combinazione."
+msgstr "ShortcutBuddy checks for conflicts among its own shortcuts. It cannot know if another program uses the same shortcut."
+
+msgid "Buddybar"
+msgstr "Buddybar"
+
+msgid "Ricerca rapida e risultati"
+msgstr "Quick search and results"
+
+msgid "Apri Buddybar"
+msgstr "Open Buddybar"
+
+msgid "Azioni disponibili"
+msgstr "Available actions"
+
+msgid "Apri Clipboard"
+msgstr "Open Clipboard"
+
+msgid "Cerca snippet"
+msgstr "Search snippets"
+
+msgid "Testi salvati e pronti da incollare"
+msgstr "Saved text ready to paste"
+
+msgid "Profili e combinazioni"
+msgstr "Profiles and shortcuts"
+
+msgid "↑ ↓ seleziona"
+msgstr "↑ ↓ select"
+
+msgid "Invio apri"
+msgstr "Enter open"
+
+msgid "Esc chiudi"
+msgstr "Esc close"
+
+msgid "Vai alla cronologia degli appunti"
+msgstr "Open clipboard history"
+
+msgid "Apri impostazioni"
+msgstr "Open settings"
+
+msgid "Preferenze di ShortcutBuddy"
+msgstr "ShortcutBuddy preferences"
+
+msgid "Apre Buddybar in qualsiasi applicazione."
+msgstr "Opens Buddybar in any application."
+
+msgid "Inizia a scrivere per cercare."
+msgstr "Start typing to search."
+
+msgid "Nessun risultato."
+msgstr "No results."
+
+msgid "Invio seleziona · Esc chiude · Ctrl+K apre il catalogo"
+msgstr "Enter selects · Esc closes · Ctrl+K opens the catalog"
+
+msgid "App di test"
+msgstr "Test app"
+
+msgid "Menu Start"
+msgstr "Start menu"
+
+msgid "Microsoft Store"
+msgstr "Microsoft Store"
+
+msgid "Apri catalogo scorciatoie"
+msgstr "Open shortcut catalog"
+
 msgid "Versione installata e dove sono conservati i dati locali."
 msgstr "Installed version and where local data is kept."
 

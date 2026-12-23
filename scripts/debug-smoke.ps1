@@ -1120,7 +1120,31 @@ function Test-SettingsMode {
         Assert-True ($s.runtime.animations -eq 'system' -and $s.runtime.capture_images -eq $true) 'animations follow Windows and image capture defaults on'
         Assert-True ($s.runtime.auto_update_check -eq $false) 'automatic update checks are off by default'
         Assert-True (($s.runtime.hotkeys.pause -join '+') -eq 'Ctrl+Shift+F12') 'default pause hotkey active'
+        Assert-True (($s.runtime.hotkeys.buddybar -join '+') -eq 'Ctrl+\') 'default Buddybar hotkey active'
 
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_visible -eq $true -and $s.runtime.buddybar_result_count -ge 4) 'expanded Buddybar shows actions and synthetic app results'
+        Invoke-Action $app 'buddybar-query' @{ text = 'Blocco' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_visible -eq $false -and $s.debug.opened -contains 'debug-app:notepad') 'selecting an installed app launches it and closes Buddybar'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = 'Cerca snippet' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) 'Buddybar finds the snippet action'
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        Assert-True ((Get-State $app).runtime.history_visible -eq $true) 'snippet action opens the manager'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-close' | Out-Null
+        Invoke-Action $app 'settings-toggle-buddybar-mode' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_mode -eq 'compact' -and $s.runtime.buddybar_result_count -eq 0) 'compact Buddybar hides results before typing'
+        Invoke-Action $app 'buddybar-query' @{ text = 'catalogo' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1) 'compact Buddybar reveals matching results while typing'
+        Invoke-Action $app 'buddybar-close' | Out-Null
+        Invoke-Action $app 'settings-toggle-buddybar-mode' @{ index = 1 } | Out-Null
         Invoke-Action $app 'open-settings' | Out-Null
         $s = Get-State $app
         Assert-True ($s.runtime.settings_visible -eq $true -and $s.runtime.monitor -eq 'paused') 'settings opens from the tray action and pauses the reminder'
@@ -1522,6 +1546,65 @@ function Test-RealIoMode {
     }
 }
 
+function Test-BuddybarMode {
+    Write-Host "== Buddybar debug mode =="
+    $dataDir = New-DebugDataDir 'buddybar'
+    $app = Start-DebugApp $dataDir
+    try {
+        Invoke-Command $app 'foreground' @{ exe = 'notepad.exe' } | Out-Null
+        Invoke-Action $app 'settings-toggle-buddybar' | Out-Null
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_visible -eq $false) 'disabled Buddybar ignores its open request'
+        Invoke-Action $app 'settings-toggle-buddybar' | Out-Null
+        Invoke-Action $app 'toggle-capture' | Out-Null
+        Invoke-Command $app 'clipboard-set' @{ text = 'Buddybar clipboard sample' } | Out-Null
+        Wait-Ms 100
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = 'blocco note' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -gt 0) 'Buddybar app search returns the simulated installed app'
+        Invoke-Action $app 'buddybar-query' @{ text = 'Buddybar clipboard sample' } | Out-Null
+        $before = (Get-State $app).debug.delivered.Count
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.clipboard -eq 'Buddybar clipboard sample') 'Buddybar restores a clipboard item'
+        Assert-True ($s.debug.delivered.Count -eq $before) 'Buddybar clipboard restore does not auto-paste'
+
+        Invoke-Action $app 'open-history' | Out-Null
+        Invoke-Action $app 'history-mode-snippet' @{ index = 1 } | Out-Null
+        Invoke-Action $app 'snippet-new' | Out-Null
+        Send-Text $app 'Buddybar snippet' 'snippet-title' | Out-Null
+        Send-Text $app 'Snippet body' 'snippet-content' | Out-Null
+        Invoke-Action $app 'snippet-save' @{ text = 'Buddybar snippet'; text2 = 'Snippet body' } | Out-Null
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = 'Buddybar snippet' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        Wait-Ms 100
+        $s = Get-State $app
+        Assert-True ($s.debug.delivered.Count -eq ($before + 1)) 'Buddybar delivers a selected snippet once'
+        Assert-True ($s.debug.delivered[-1].destination -eq $s.debug.foreground) 'Buddybar snippet delivery targets the original window'
+        Assert-True ($s.debug.clipboard -eq 'Snippet body') 'Buddybar snippet delivery writes the snippet content'
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = 'Buddybar snippet' } | Out-Null
+        Invoke-Command $app 'foreground' @{ exe = 'other.exe' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.delivered.Count -eq ($before + 1) -and $s.runtime.buddybar_visible -eq $false) 'Buddybar cancels snippet delivery after a focus change'
+
+        $quit = Invoke-Command $app 'quit'
+        Assert-True ($quit.ok -eq $true) 'Buddybar app quits'
+        Assert-True ($app.Process.WaitForExit(5000)) 'Buddybar app exits'
+        $app = $null
+    } finally {
+        Stop-DebugApp $app
+        try { Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue } catch {}
+        if ($app) {
+            try { Remove-Item -Force $app.ErrorLog, ($app.ErrorLog + '.stdout') -ErrorAction SilentlyContinue } catch {}
+        }
+    }
+}
+
 function Test-EnglishUi {
     Write-Host "== English UI (simulated) =="
     $dataDir = New-DebugDataDir 'en'
@@ -1575,6 +1658,7 @@ if (-not $SkipSimulated) {
     Test-SimulatedMode
     Test-ImageClipboardMode
     Test-SettingsMode
+    Test-BuddybarMode
     Test-ExclusionsMode
     Test-EnglishUi
 }

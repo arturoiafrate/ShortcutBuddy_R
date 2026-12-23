@@ -2,8 +2,8 @@ use crate::{
     app::{self, Action, Key, MonitorState, Session, WindowId},
     shortcuts::{self, Key as ShortcutKey, KeyEvent, NamedKey},
     ui::{
-        self, CatalogEditorView, CatalogProfileRowView, CatalogShortcutRowView, Overlay,
-        SettingsView,
+        self, BuddybarRowView, CatalogEditorView, CatalogProfileRowView, CatalogShortcutRowView,
+        Overlay, SettingsView,
     },
 };
 use crate::{
@@ -30,6 +30,7 @@ use std::{
     io::Read,
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
+    process::Command,
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
@@ -45,6 +46,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
 };
+use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
     GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
@@ -72,7 +74,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{
     ExtractIconExW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW, ShellExecuteW,
+    NIM_MODIFY, NOTIFYICONDATAW, SHFILEINFOW, SHGFI_ICON, SHGFI_SMALLICON, SHGetFileInfoW,
+    Shell_NotifyIconW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
@@ -127,6 +130,14 @@ struct Runtime {
     capture_enabled: bool,
     capture_paused: bool,
     capture_toggle: HotkeyState,
+    buddybar_hotkey: HotkeyState,
+    buddybar_visible: bool,
+    buddybar_query: String,
+    buddybar_selected: usize,
+    buddybar_targets: Vec<BuddybarTarget>,
+    buddybar_apps: Vec<InstalledApp>,
+    buddybar_apps_loaded: bool,
+    buddybar_apps_loading: bool,
     history_hotkey: HotkeyState,
     pause_hotkey: HotkeyState,
     history_tab: HotkeyState,
@@ -222,6 +233,25 @@ struct Runtime {
     key_capture: Option<ShortcutCapture>,
     #[cfg(debug_assertions)]
     debug: Option<debug::Runtime>,
+}
+
+#[derive(Clone)]
+enum BuddybarTarget {
+    Clipboard(i64),
+    Snippet(i64),
+    Application(String),
+    Catalog,
+    History,
+    SnippetSearch,
+    Settings,
+}
+
+struct InstalledApp {
+    name: String,
+    launch: String,
+    source: String,
+    icon: Option<(Vec<u8>, u32, u32)>,
+    icon_loaded: bool,
 }
 
 #[derive(Default)]
@@ -413,6 +443,7 @@ thread_local! {
     static DELIVERY_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HISTORY_PASTE_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HISTORY_FOCUS_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
+    static BUDDYBAR_FOCUS_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static UPDATE_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static UPDATE_TIMEOUT_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static WRITER_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
@@ -515,6 +546,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("bundled English translations are unavailable");
     }
     ui::init_history(handle_history_action, handle_quick_action)?;
+    ui::init_buddybar(handle_buddybar_action)?;
     ui::init_catalog_editor(
         |action, index, first, second| handle_catalog_editor_action(action, index, &first, &second),
         || {
@@ -552,6 +584,14 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             capture_enabled,
             capture_paused: false,
             capture_toggle: HotkeyState::default(),
+            buddybar_hotkey: HotkeyState::default(),
+            buddybar_visible: false,
+            buddybar_query: String::new(),
+            buddybar_selected: 0,
+            buddybar_targets: Vec::new(),
+            buddybar_apps: Vec::new(),
+            buddybar_apps_loaded: false,
+            buddybar_apps_loading: false,
             history_hotkey: HotkeyState::default(),
             pause_hotkey: HotkeyState::default(),
             history_tab: HotkeyState::default(),
@@ -1706,6 +1746,7 @@ fn settings_hotkey_action_name(action: HotkeyAction) -> &'static str {
         HotkeyAction::Pause => crate::lang::t("Pausa/riprendi promemoria"),
         HotkeyAction::History => crate::lang::t("Apri gestore appunti"),
         HotkeyAction::Capture => crate::lang::t("Attiva/disattiva cattura appunti"),
+        HotkeyAction::Buddybar => crate::lang::t("Apri Buddybar"),
     }
 }
 
@@ -1876,6 +1917,12 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
         pause_keys: runtime.settings.hotkey(HotkeyAction::Pause).to_vec(),
         history_keys: runtime.settings.hotkey(HotkeyAction::History).to_vec(),
         capture_keys: runtime.settings.hotkey(HotkeyAction::Capture).to_vec(),
+        buddybar_keys: runtime.settings.hotkey(HotkeyAction::Buddybar).to_vec(),
+        buddybar_enabled: runtime.settings.buddybar_enabled(),
+        buddybar_mode: runtime.settings.buddybar_mode().index(),
+        buddybar_search_content: runtime.settings.buddybar_search_content(),
+        buddybar_search_apps: runtime.settings.buddybar_search_apps(),
+        buddybar_close_after_execution: runtime.settings.buddybar_close_after_execution(),
         shortcut_exclusions: runtime.settings.shortcut_exclusions().names().to_vec(),
         clipboard_exclusions: runtime.settings.clipboard_exclusions().names().to_vec(),
         shortcut_exclusion_draft: runtime.settings_shortcut_exclusion_draft.clone(),
@@ -2619,7 +2666,7 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
     match action {
         0 => {
             let tab = index;
-            if !(0..=5).contains(&tab) {
+            if !(0..=6).contains(&tab) {
                 return;
             }
             with_runtime(|runtime| {
@@ -2793,6 +2840,73 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         }
         34 => start_update_check(false),
         35 => open_settings_link(update::RELEASES_URL),
+        36 => {
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                let enabled = !candidate.buddybar_enabled();
+                candidate.set_buddybar_enabled(enabled);
+                save_settings_candidate(
+                    runtime,
+                    candidate,
+                    settings::BUDDYBAR_ENABLED_KEY,
+                    &enabled.to_string(),
+                );
+            });
+        }
+        37 => {
+            let Some(mode) = settings::BuddybarMode::from_index(index) else {
+                return;
+            };
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                candidate.set_buddybar_mode(mode);
+                save_settings_candidate(
+                    runtime,
+                    candidate,
+                    settings::BUDDYBAR_MODE_KEY,
+                    mode.as_str(),
+                );
+            });
+        }
+        38 => {
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                let enabled = !candidate.buddybar_search_content();
+                candidate.set_buddybar_search_content(enabled);
+                save_settings_candidate(
+                    runtime,
+                    candidate,
+                    settings::BUDDYBAR_SEARCH_CONTENT_KEY,
+                    &enabled.to_string(),
+                );
+            });
+        }
+        39 => {
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                let enabled = !candidate.buddybar_search_apps();
+                candidate.set_buddybar_search_apps(enabled);
+                save_settings_candidate(
+                    runtime,
+                    candidate,
+                    settings::BUDDYBAR_SEARCH_APPS_KEY,
+                    &enabled.to_string(),
+                );
+            });
+        }
+        40 => {
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                let enabled = !candidate.buddybar_close_after_execution();
+                candidate.set_buddybar_close_after_execution(enabled);
+                save_settings_candidate(
+                    runtime,
+                    candidate,
+                    settings::BUDDYBAR_CLOSE_AFTER_EXECUTION_KEY,
+                    &enabled.to_string(),
+                );
+            });
+        }
         _ => {}
     }
     if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
@@ -5587,6 +5701,16 @@ fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> boo
             return true;
         }
     }
+    if with_runtime(|runtime| runtime.settings.buddybar_enabled())
+        && let Some((swallow, open)) = global_hotkey_step(HotkeyAction::Buddybar, vk, down)
+    {
+        if open {
+            on_ui_thread(open_buddybar);
+        }
+        if swallow {
+            return true;
+        }
+    }
     if let Some((swallow, open)) = global_hotkey_step(HotkeyAction::History, vk, down) {
         if open {
             capture_history_destination(app_foreground());
@@ -5809,7 +5933,8 @@ fn open_history() {
             let snippets = runtime.history.snippets()?;
             runtime.cache = HistoryCache::new(entries, snippets);
             runtime.cache_loaded = true;
-        } else if let Ok(now) = crate::storage::unix_time_seconds() {
+        }
+        if let Ok(now) = crate::storage::unix_time_seconds() {
             let retention = runtime.settings.clipboard_rules().retention_seconds;
             runtime
                 .cache
@@ -5859,6 +5984,546 @@ fn open_history() {
         schedule_history_focus();
     } else {
         with_runtime(|runtime| runtime.history_activating = false);
+    }
+}
+
+fn open_buddybar() {
+    if !with_runtime(|runtime| runtime.settings.buddybar_enabled()) {
+        return;
+    }
+    if with_runtime(|runtime| runtime.buddybar_visible) {
+        close_buddybar();
+        return;
+    }
+    if with_runtime(|runtime| runtime.history_visible) {
+        close_history();
+    }
+    capture_history_destination(app_foreground());
+    if app_is_virtual() && !with_runtime(|runtime| runtime.buddybar_apps_loaded) {
+        with_runtime(|runtime| {
+            runtime.buddybar_apps = vec![InstalledApp {
+                name: "Blocco note".into(),
+                launch: "debug-app:notepad".into(),
+                source: "App di test".into(),
+                icon: None,
+                icon_loaded: true,
+            }];
+            runtime.buddybar_apps_loaded = true;
+        });
+    }
+    let start_app_scan = with_runtime(|runtime| {
+        if runtime.buddybar_apps_loaded || runtime.buddybar_apps_loading {
+            false
+        } else {
+            runtime.buddybar_apps_loading = true;
+            true
+        }
+    });
+    if start_app_scan
+        && std::thread::Builder::new()
+            .name("buddybar-app-discovery".into())
+            .spawn(|| {
+                let apps = installed_apps();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let visible = with_runtime(|runtime| {
+                        runtime.buddybar_apps = apps;
+                        runtime.buddybar_apps_loaded = true;
+                        runtime.buddybar_apps_loading = false;
+                        runtime.buddybar_visible
+                    });
+                    if visible {
+                        refresh_buddybar_view();
+                    }
+                });
+            })
+            .is_err()
+    {
+        with_runtime(|runtime| runtime.buddybar_apps_loading = false);
+    }
+    let loaded = with_runtime(|runtime| {
+        if !runtime.cache_loaded {
+            runtime.cache =
+                HistoryCache::new(runtime.history.entries()?, runtime.history.snippets()?);
+            runtime.cache_loaded = true;
+        } else if let Ok(now) = crate::storage::unix_time_seconds() {
+            let retention = runtime.settings.clipboard_rules().retention_seconds;
+            runtime
+                .cache
+                .prune_expired(clipboard::expiration_cutoff(now, retention));
+        }
+        runtime.buddybar_visible = true;
+        runtime.buddybar_query.clear();
+        runtime.buddybar_selected = 0;
+        runtime.buddybar_targets.clear();
+        let action = runtime.session.cancel();
+        Ok::<_, rusqlite::Error>((action, runtime.overlay_hwnd))
+    });
+    let (action, overlay_hwnd) = match loaded {
+        Ok(state) => state,
+        Err(_) => {
+            eprintln!("[buddybar] could not load search data");
+            return;
+        }
+    };
+    dispatch(action, overlay_hwnd);
+    refresh_buddybar_view();
+    if !ui::show_buddybar() {
+        close_buddybar();
+        eprintln!("[buddybar] could not open command bar");
+    } else if let Some(hwnd) = ui::buddybar_hwnd() {
+        let hwnd = HWND(hwnd as *mut _);
+        position_buddybar(hwnd, with_runtime(|runtime| runtime.history_destination));
+        set_window_icon(hwnd);
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+            let _ = SetFocus(Some(hwnd));
+        }
+        BUDDYBAR_FOCUS_TIMER.with(|timer| {
+            timer.borrow_mut().start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(120),
+                || {
+                    if with_runtime(|runtime| runtime.buddybar_visible) {
+                        ui::focus_buddybar_search();
+                    }
+                },
+            );
+        });
+    }
+}
+
+fn position_buddybar(hwnd: HWND, destination: Option<WindowId>) {
+    let Some(destination) = destination else {
+        return;
+    };
+    let monitor =
+        unsafe { MonitorFromWindow(HWND(destination.0 as *mut _), MONITOR_DEFAULTTONEAREST) };
+    if monitor.0.is_null() {
+        return;
+    }
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let mut rect = RECT::default();
+    if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool()
+        || unsafe { GetWindowRect(hwnd, &mut rect) }.is_err()
+    {
+        return;
+    }
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    let work = info.rcWork;
+    let x = work.left + ((work.right - work.left) - width) / 2;
+    let y = work.top + ((work.bottom - work.top) / 5).max(0);
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            x,
+            y,
+            width,
+            height,
+            SWP_NOACTIVATE,
+        );
+    }
+}
+
+fn close_buddybar() {
+    with_runtime(|runtime| {
+        runtime.buddybar_visible = false;
+        runtime.buddybar_query.clear();
+        runtime.buddybar_targets.clear();
+        runtime.buddybar_selected = 0;
+        runtime.history_destination = None;
+    });
+    ui::hide_buddybar();
+}
+
+fn refresh_buddybar_view() {
+    let (query, selected, compact, rows) = with_runtime(|runtime| {
+        let query = runtime.buddybar_query.clone();
+        let mut rows = Vec::new();
+        let mut targets = Vec::new();
+        let compact = runtime.settings.buddybar_mode() == settings::BuddybarMode::Compact;
+        if !compact || !query.trim().is_empty() {
+            for (name, detail, glyph, target) in [
+                (
+                    "Apri Clipboard",
+                    "Vai alla cronologia degli appunti",
+                    "▣",
+                    BuddybarTarget::History,
+                ),
+                (
+                    "Cerca snippet",
+                    "Testi salvati e pronti da incollare",
+                    "✎",
+                    BuddybarTarget::SnippetSearch,
+                ),
+                (
+                    "Apri catalogo scorciatoie",
+                    "Profili e combinazioni",
+                    "▤",
+                    BuddybarTarget::Catalog,
+                ),
+                (
+                    "Apri impostazioni",
+                    "Preferenze di ShortcutBuddy",
+                    "⚙",
+                    BuddybarTarget::Settings,
+                ),
+            ] {
+                if query.trim().is_empty()
+                    || format!("{name} {detail}")
+                        .to_lowercase()
+                        .contains(&query.trim().to_lowercase())
+                {
+                    targets.push(target);
+                    rows.push(BuddybarRowView {
+                        title: crate::lang::t(name).into(),
+                        detail: crate::lang::t(detail).into(),
+                        target: (targets.len() - 1) as i32,
+                        kind: 2,
+                        section: "SHORTCUTBUDDY".into(),
+                        section_start: false,
+                        icon: None,
+                        glyph: glyph.into(),
+                    });
+                }
+            }
+        }
+        if runtime.settings.buddybar_search_content() && (!compact || !query.trim().is_empty()) {
+            for index in runtime.cache.filter_entries(&query).into_iter().take(6) {
+                if let Some(entry) = runtime.cache.entry(index) {
+                    let (title, glyph) = if entry.image.is_some() {
+                        ("Immagine".to_owned(), "▧")
+                    } else {
+                        let title = entry.text.lines().next().unwrap_or("").trim();
+                        let title = if title.chars().count() > 70 {
+                            format!("{}…", title.chars().take(69).collect::<String>())
+                        } else {
+                            title.to_owned()
+                        };
+                        (title, "▣")
+                    };
+                    targets.push(BuddybarTarget::Clipboard(entry.id));
+                    rows.push(BuddybarRowView {
+                        title,
+                        detail: crate::lang::t("Appunti").into(),
+                        target: (targets.len() - 1) as i32,
+                        kind: 0,
+                        section: "CONTENUTI".into(),
+                        section_start: false,
+                        icon: None,
+                        glyph: glyph.into(),
+                    });
+                }
+            }
+            for index in runtime.cache.filter_snippets(&query).into_iter().take(6) {
+                if let Some(snippet) = runtime.cache.snippet(index) {
+                    targets.push(BuddybarTarget::Snippet(snippet.id));
+                    rows.push(BuddybarRowView {
+                        title: snippet.title.clone(),
+                        detail: crate::lang::t("Snippet").into(),
+                        target: (targets.len() - 1) as i32,
+                        kind: 1,
+                        section: "CONTENUTI".into(),
+                        section_start: false,
+                        icon: None,
+                        glyph: "≡".into(),
+                    });
+                }
+            }
+        }
+        if runtime.settings.buddybar_search_apps() && (!compact || !query.trim().is_empty()) {
+            let query = query.trim().to_lowercase();
+            for app in runtime
+                .buddybar_apps
+                .iter_mut()
+                .filter(|app| app.name.to_lowercase().contains(&query))
+                .take(18)
+            {
+                if !app.icon_loaded {
+                    app.icon = shell_icon(&app.launch);
+                    app.icon_loaded = true;
+                }
+                targets.push(BuddybarTarget::Application(app.launch.clone()));
+                let icon = app.icon.as_ref().map(|(rgba, width, height)| {
+                    let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                        rgba, *width, *height,
+                    );
+                    slint::Image::from_rgba8(buffer)
+                });
+                rows.push(BuddybarRowView {
+                    title: app.name.clone(),
+                    detail: app.source.clone(),
+                    target: (targets.len() - 1) as i32,
+                    kind: 3,
+                    section: "APP INSTALLATE".into(),
+                    section_start: false,
+                    icon,
+                    glyph: "◉".into(),
+                });
+            }
+        }
+        let section_starts: Vec<bool> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| index == 0 || rows[index - 1].section != row.section)
+            .collect();
+        for (row, start) in rows.iter_mut().zip(section_starts) {
+            row.section_start = start;
+        }
+        runtime.buddybar_targets = targets;
+        runtime.buddybar_selected = runtime.buddybar_selected.min(rows.len().saturating_sub(1));
+        (query, runtime.buddybar_selected, compact, rows)
+    });
+    ui::set_buddybar(&query, &rows, selected, compact);
+}
+
+fn handle_buddybar_action(action: i32, index: i32, text: slint::SharedString) {
+    match action {
+        0 => close_buddybar(),
+        1 => {
+            with_runtime(|runtime| {
+                runtime.buddybar_query = text.to_string();
+                runtime.buddybar_selected = 0;
+            });
+            refresh_buddybar_view();
+        }
+        2 => execute_buddybar_selection(index),
+        3 | 4 => {
+            with_runtime(|runtime| {
+                let count = runtime.buddybar_targets.len();
+                if count > 0 {
+                    runtime.buddybar_selected = if action == 3 {
+                        runtime.buddybar_selected.saturating_sub(1)
+                    } else {
+                        (runtime.buddybar_selected + 1).min(count - 1)
+                    };
+                }
+            });
+            refresh_buddybar_view();
+        }
+        _ => {}
+    }
+}
+
+fn installed_apps() -> Vec<InstalledApp> {
+    let mut apps = Vec::new();
+    for variable in ["APPDATA", "PROGRAMDATA"] {
+        if let Some(root) = std::env::var_os(variable) {
+            collect_start_menu_apps(
+                &PathBuf::from(root).join("Microsoft\\Windows\\Start Menu\\Programs"),
+                0,
+                &mut apps,
+            );
+        }
+    }
+
+    if let Ok(output) = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress",
+        ])
+        .output()
+        && output.status.success()
+        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&output.stdout)
+    {
+        let rows = value.as_array().cloned().unwrap_or_else(|| vec![value]);
+        for row in rows {
+            let Some(name) = row["Name"].as_str().map(str::trim) else {
+                continue;
+            };
+            let Some(app_id) = row["AppID"].as_str().map(str::trim) else {
+                continue;
+            };
+            if name.is_empty()
+                || app_id.is_empty()
+                || name.chars().any(char::is_control)
+                || app_id.chars().any(char::is_control)
+            {
+                continue;
+            }
+            let launch = format!("shell:AppsFolder\\{app_id}");
+            apps.push(InstalledApp {
+                name: name.to_owned(),
+                launch,
+                source: "Microsoft Store".into(),
+                icon: None,
+                icon_loaded: false,
+            });
+        }
+    }
+
+    apps.sort_by(|left, right| {
+        left.name
+            .to_lowercase()
+            .cmp(&right.name.to_lowercase())
+            .then_with(|| left.launch.cmp(&right.launch))
+    });
+    apps.dedup_by(|left, right| {
+        left.name.eq_ignore_ascii_case(&right.name) && left.launch == right.launch
+    });
+    apps
+}
+
+fn collect_start_menu_apps(directory: &Path, depth: u8, apps: &mut Vec<InstalledApp>) {
+    if depth > 10 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            collect_start_menu_apps(&path, depth + 1, apps);
+        } else if kind.is_file()
+            && path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("lnk"))
+        {
+            let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if name.is_empty() || name.chars().any(char::is_control) {
+                continue;
+            }
+            apps.push(InstalledApp {
+                name: name.to_owned(),
+                launch: path.to_string_lossy().into_owned(),
+                source: "Menu Start".into(),
+                icon: None,
+                icon_loaded: false,
+            });
+        }
+    }
+}
+
+fn shell_icon(path: &str) -> Option<(Vec<u8>, u32, u32)> {
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut info = SHFILEINFOW::default();
+    let result = unsafe {
+        SHGetFileInfoW(
+            windows::core::PCWSTR(wide.as_ptr()),
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            Some(&mut info),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_SMALLICON,
+        )
+    };
+    if result == 0 || info.hIcon.0.is_null() {
+        return None;
+    }
+    let icon = icon_to_rgba(info.hIcon);
+    let _ = unsafe { DestroyIcon(info.hIcon) };
+    icon
+}
+
+fn execute_buddybar_selection(index: i32) {
+    let target = with_runtime(|runtime| {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| runtime.buddybar_targets.get(index).cloned())
+    });
+    match target {
+        Some(BuddybarTarget::Catalog) => {
+            close_buddybar();
+            open_catalog_editor();
+        }
+        Some(BuddybarTarget::History) => {
+            close_buddybar();
+            open_history();
+        }
+        Some(BuddybarTarget::SnippetSearch) => {
+            close_buddybar();
+            open_history();
+            handle_history_action(1, 1, "".into(), "".into(), "".into());
+        }
+        Some(BuddybarTarget::Settings) => {
+            close_buddybar();
+            open_settings();
+        }
+        Some(BuddybarTarget::Clipboard(id)) => {
+            let entry = with_runtime(|runtime| {
+                runtime
+                    .cache
+                    .filter_entries(&runtime.buddybar_query)
+                    .into_iter()
+                    .filter_map(|index| runtime.cache.entry(index))
+                    .find(|entry| entry.id == id)
+                    .cloned()
+            });
+            let Some(entry) = entry else { return };
+            let result = if let Some(image) = entry.image {
+                with_runtime(|runtime| runtime.history.image_png(id).ok().flatten())
+                    .ok_or(())
+                    .and_then(|png| app_clipboard_write_image(&png, image.width, image.height))
+            } else {
+                app_clipboard_write(&entry.text)
+            };
+            if result.is_err() {
+                eprintln!("[buddybar] could not restore selected clipboard item");
+                return;
+            }
+            if with_runtime(|runtime| runtime.settings.buddybar_close_after_execution()) {
+                close_buddybar();
+            }
+        }
+        Some(BuddybarTarget::Snippet(id)) => {
+            let (snippet, destination) = with_runtime(|runtime| {
+                let snippet = runtime
+                    .cache
+                    .filter_snippets(&runtime.buddybar_query)
+                    .into_iter()
+                    .filter_map(|index| runtime.cache.snippet(index))
+                    .find(|snippet| snippet.id == id)
+                    .map(|snippet| snippet.content.clone());
+                (snippet, runtime.history_destination)
+            });
+            let Some(snippet) = snippet else { return };
+            let Some(destination) = destination.filter(|window| app_window_exists(*window)) else {
+                close_buddybar();
+                return;
+            };
+            let foreground_matches = if app_is_virtual() {
+                app_foreground() == Some(destination)
+            } else {
+                app_foreground() == ui::buddybar_hwnd().map(WindowId)
+            };
+            if !foreground_matches {
+                close_buddybar();
+                return;
+            }
+            if app_clipboard_write(&snippet).is_err() {
+                eprintln!("[buddybar] could not prepare selected snippet");
+                return;
+            }
+            let close = with_runtime(|runtime| runtime.settings.buddybar_close_after_execution());
+            if close {
+                close_buddybar();
+            }
+            app_set_foreground(destination);
+            with_runtime(|runtime| {
+                runtime.pending_history_paste =
+                    Some((destination, Instant::now() + Duration::from_secs(1)));
+            });
+            schedule_history_paste();
+        }
+        Some(BuddybarTarget::Application(launch)) => {
+            if app_open_uri(&launch).is_err() {
+                eprintln!("[buddybar] could not launch selected application");
+            } else if with_runtime(|runtime| runtime.settings.buddybar_close_after_execution()) {
+                close_buddybar();
+            }
+        }
+        None => {}
     }
 }
 
@@ -9279,6 +9944,7 @@ fn global_hotkey_step(action: HotkeyAction, vk: u32, down: bool) -> Option<(bool
             HotkeyAction::Pause => &mut runtime.pause_hotkey,
             HotkeyAction::History => &mut runtime.history_hotkey,
             HotkeyAction::Capture => &mut runtime.capture_toggle,
+            HotkeyAction::Buddybar => &mut runtime.buddybar_hotkey,
         };
         hotkey_edge(state, down, chord_down)
     }))
@@ -9321,6 +9987,7 @@ fn token_virtual_key(token: &str) -> Option<u32> {
         "NumpadAdd" => 0x6B,
         "NumpadSubtract" => 0x6D,
         "NumpadDivide" => 0x6F,
+        "\\" => 0xDC,
         _ => return None,
     };
     Some(vk)
@@ -9506,6 +10173,7 @@ mod tests {
         assert_eq!(token_virtual_key("V"), Some(0x56));
         assert_eq!(token_virtual_key("5"), Some(0x35));
         assert_eq!(token_virtual_key("F12"), Some(0x7B));
+        assert_eq!(token_virtual_key("\\"), Some(0xDC));
         assert_eq!(token_virtual_key("Backspace"), Some(0x08));
         assert_eq!(token_virtual_key("NumpadDivide"), Some(0x6F));
         assert_eq!(token_virtual_key("?"), None);

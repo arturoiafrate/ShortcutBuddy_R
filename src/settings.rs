@@ -10,6 +10,12 @@ pub(crate) const MAX_HISTORY_MIB_KEY: &str = "clipboard_max_history_mib";
 pub(crate) const PAUSE_HOTKEY_KEY: &str = "hotkey_pause_reminder";
 pub(crate) const HISTORY_HOTKEY_KEY: &str = "hotkey_open_manager";
 pub(crate) const CAPTURE_HOTKEY_KEY: &str = "hotkey_toggle_capture";
+pub(crate) const BUDDYBAR_HOTKEY_KEY: &str = "hotkey_open_buddybar";
+pub(crate) const BUDDYBAR_ENABLED_KEY: &str = "buddybar_enabled";
+pub(crate) const BUDDYBAR_MODE_KEY: &str = "buddybar_mode";
+pub(crate) const BUDDYBAR_SEARCH_CONTENT_KEY: &str = "buddybar_search_content";
+pub(crate) const BUDDYBAR_SEARCH_APPS_KEY: &str = "buddybar_search_apps";
+pub(crate) const BUDDYBAR_CLOSE_AFTER_EXECUTION_KEY: &str = "buddybar_close_after_execution";
 pub(crate) const SHORTCUT_EXCLUSIONS_KEY: &str = "reminder_excluded_apps";
 pub(crate) const CLIPBOARD_EXCLUSIONS_KEY: &str = "clipboard_excluded_apps";
 pub(crate) const ANIMATIONS_KEY: &str = "ui_animations";
@@ -46,16 +52,18 @@ pub(crate) enum HotkeyAction {
     Pause,
     History,
     Capture,
+    Buddybar,
 }
 
 impl HotkeyAction {
-    pub(crate) const ALL: [Self; 3] = [Self::Pause, Self::History, Self::Capture];
+    pub(crate) const ALL: [Self; 4] = [Self::Pause, Self::History, Self::Capture, Self::Buddybar];
 
     pub(crate) fn index(self) -> i32 {
         match self {
             Self::Pause => 0,
             Self::History => 1,
             Self::Capture => 2,
+            Self::Buddybar => 3,
         }
     }
 
@@ -64,6 +72,7 @@ impl HotkeyAction {
             0 => Some(Self::Pause),
             1 => Some(Self::History),
             2 => Some(Self::Capture),
+            3 => Some(Self::Buddybar),
             _ => None,
         }
     }
@@ -73,6 +82,7 @@ impl HotkeyAction {
             Self::Pause => PAUSE_HOTKEY_KEY,
             Self::History => HISTORY_HOTKEY_KEY,
             Self::Capture => CAPTURE_HOTKEY_KEY,
+            Self::Buddybar => BUDDYBAR_HOTKEY_KEY,
         }
     }
 
@@ -81,8 +91,48 @@ impl HotkeyAction {
             Self::Pause => &["Ctrl", "Shift", "F12"],
             Self::History => &["Ctrl", "Shift", "V"],
             Self::Capture => &["Ctrl", "Shift", "F11"],
+            Self::Buddybar => &["Ctrl", "\\"],
         };
         tokens.iter().map(|token| (*token).to_owned()).collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum BuddybarMode {
+    Compact,
+    #[default]
+    Expanded,
+}
+
+impl BuddybarMode {
+    pub(crate) fn from_index(index: i32) -> Option<Self> {
+        match index {
+            0 => Some(Self::Compact),
+            1 => Some(Self::Expanded),
+            _ => None,
+        }
+    }
+
+    fn from_stored(value: &str) -> Option<Self> {
+        match value {
+            "compact" => Some(Self::Compact),
+            "expanded" => Some(Self::Expanded),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Expanded => "expanded",
+        }
+    }
+
+    pub(crate) fn index(self) -> i32 {
+        match self {
+            Self::Compact => 0,
+            Self::Expanded => 1,
+        }
     }
 }
 
@@ -276,7 +326,12 @@ pub(crate) struct Settings {
     retention_days: u32,
     max_entries: u32,
     max_history_mib: u32,
-    hotkeys: [Vec<String>; 3],
+    hotkeys: [Vec<String>; 4],
+    buddybar_enabled: bool,
+    buddybar_mode: BuddybarMode,
+    buddybar_search_content: bool,
+    buddybar_search_apps: bool,
+    buddybar_close_after_execution: bool,
     shortcut_exclusions: ExcludedApps,
     clipboard_exclusions: ExcludedApps,
     animations: AnimationMode,
@@ -297,7 +352,13 @@ impl Default for Settings {
                 HotkeyAction::Pause.default_tokens(),
                 HotkeyAction::History.default_tokens(),
                 HotkeyAction::Capture.default_tokens(),
+                HotkeyAction::Buddybar.default_tokens(),
             ],
+            buddybar_enabled: true,
+            buddybar_mode: BuddybarMode::Expanded,
+            buddybar_search_content: true,
+            buddybar_search_apps: true,
+            buddybar_close_after_execution: true,
             shortcut_exclusions: ExcludedApps::default(),
             clipboard_exclusions: ExcludedApps::default(),
             animations: AnimationMode::System,
@@ -310,7 +371,7 @@ impl Default for Settings {
 
 impl Settings {
     pub(crate) fn load(values: &HashMap<String, String>) -> Self {
-        let mut loaded_hotkeys = Vec::with_capacity(3);
+        let mut loaded_hotkeys = Vec::with_capacity(HotkeyAction::ALL.len());
         let mut invalid_hotkey = false;
         for action in HotkeyAction::ALL {
             match values.get(action.preference_key()) {
@@ -322,7 +383,7 @@ impl Settings {
             }
         }
         let unique = !invalid_hotkey
-            && loaded_hotkeys.len() == 3
+            && loaded_hotkeys.len() == HotkeyAction::ALL.len()
             && loaded_hotkeys.iter().enumerate().all(|(index, chord)| {
                 loaded_hotkeys
                     .iter()
@@ -334,6 +395,7 @@ impl Settings {
                 loaded_hotkeys[0].clone(),
                 loaded_hotkeys[1].clone(),
                 loaded_hotkeys[2].clone(),
+                loaded_hotkeys[3].clone(),
             ]
         } else {
             Self::default().hotkeys
@@ -363,6 +425,17 @@ impl Settings {
                 .and_then(|value| parse_bounded(value, MAX_HISTORY_MIB_MIN, MAX_HISTORY_MIB_MAX))
                 .unwrap_or(MAX_HISTORY_MIB_DEFAULT),
             hotkeys,
+            buddybar_enabled: stored_bool(values.get(BUDDYBAR_ENABLED_KEY), true),
+            buddybar_mode: values
+                .get(BUDDYBAR_MODE_KEY)
+                .and_then(|value| BuddybarMode::from_stored(value))
+                .unwrap_or_default(),
+            buddybar_search_content: stored_bool(values.get(BUDDYBAR_SEARCH_CONTENT_KEY), true),
+            buddybar_search_apps: stored_bool(values.get(BUDDYBAR_SEARCH_APPS_KEY), true),
+            buddybar_close_after_execution: stored_bool(
+                values.get(BUDDYBAR_CLOSE_AFTER_EXECUTION_KEY),
+                true,
+            ),
             shortcut_exclusions: ExcludedApps::from_json(
                 values.get(SHORTCUT_EXCLUSIONS_KEY).map(String::as_str),
             ),
@@ -505,6 +578,46 @@ impl Settings {
         Ok(())
     }
 
+    pub(crate) fn buddybar_enabled(&self) -> bool {
+        self.buddybar_enabled
+    }
+
+    pub(crate) fn set_buddybar_enabled(&mut self, enabled: bool) {
+        self.buddybar_enabled = enabled;
+    }
+
+    pub(crate) fn buddybar_mode(&self) -> BuddybarMode {
+        self.buddybar_mode
+    }
+
+    pub(crate) fn set_buddybar_mode(&mut self, mode: BuddybarMode) {
+        self.buddybar_mode = mode;
+    }
+
+    pub(crate) fn buddybar_search_content(&self) -> bool {
+        self.buddybar_search_content
+    }
+
+    pub(crate) fn set_buddybar_search_content(&mut self, enabled: bool) {
+        self.buddybar_search_content = enabled;
+    }
+
+    pub(crate) fn buddybar_search_apps(&self) -> bool {
+        self.buddybar_search_apps
+    }
+
+    pub(crate) fn set_buddybar_search_apps(&mut self, enabled: bool) {
+        self.buddybar_search_apps = enabled;
+    }
+
+    pub(crate) fn buddybar_close_after_execution(&self) -> bool {
+        self.buddybar_close_after_execution
+    }
+
+    pub(crate) fn set_buddybar_close_after_execution(&mut self, enabled: bool) {
+        self.buddybar_close_after_execution = enabled;
+    }
+
     pub(crate) fn shortcut_exclusions(&self) -> &ExcludedApps {
         &self.shortcut_exclusions
     }
@@ -572,6 +685,12 @@ fn normalize_excluded_app(input: &str) -> Result<String, ExclusionError> {
         return Err(ExclusionError::TooLong);
     }
     Ok(trimmed.to_lowercase())
+}
+
+fn stored_bool(value: Option<&String>, default: bool) -> bool {
+    value
+        .and_then(|value| value.parse::<bool>().ok())
+        .unwrap_or(default)
 }
 
 fn parse_bounded(value: &str, minimum: u32, maximum: u32) -> Option<u32> {
@@ -644,6 +763,9 @@ fn normalize_hotkey(tokens: &[String]) -> Result<Vec<String>, HotkeyError> {
 }
 
 fn is_supported_global_key(token: &str) -> bool {
+    if token == "\\" {
+        return true;
+    }
     if token.len() == 1 {
         let byte = token.as_bytes()[0];
         return byte.is_ascii_uppercase() || byte.is_ascii_digit();
@@ -712,6 +834,15 @@ mod tests {
             settings.hotkey(HotkeyAction::Capture),
             chord(&["Ctrl", "Shift", "F11"])
         );
+        assert_eq!(
+            settings.hotkey(HotkeyAction::Buddybar),
+            chord(&["Ctrl", "\\"])
+        );
+        assert!(settings.buddybar_enabled());
+        assert_eq!(settings.buddybar_mode(), BuddybarMode::Expanded);
+        assert!(settings.buddybar_search_content());
+        assert!(settings.buddybar_search_apps());
+        assert!(settings.buddybar_close_after_execution());
     }
 
     #[test]
@@ -852,6 +983,35 @@ mod tests {
         assert_eq!(
             settings.hotkey(HotkeyAction::Pause),
             chord(&["Ctrl", "Alt", "K"])
+        );
+    }
+
+    #[test]
+    fn buddybar_settings_load_defaults_and_validate_its_hotkey() {
+        let mut settings = Settings::load(&preferences(&[
+            (BUDDYBAR_ENABLED_KEY, "false"),
+            (BUDDYBAR_MODE_KEY, "compact"),
+            (BUDDYBAR_SEARCH_CONTENT_KEY, "false"),
+            (BUDDYBAR_SEARCH_APPS_KEY, "true"),
+            (BUDDYBAR_CLOSE_AFTER_EXECUTION_KEY, "false"),
+        ]));
+        assert!(!settings.buddybar_enabled());
+        assert_eq!(settings.buddybar_mode(), BuddybarMode::Compact);
+        assert!(!settings.buddybar_search_content());
+        assert!(settings.buddybar_search_apps());
+        assert!(!settings.buddybar_close_after_execution());
+
+        assert_eq!(
+            settings.set_hotkey(HotkeyAction::Buddybar, &chord(&["\\", "Ctrl"])),
+            Ok(())
+        );
+        assert_eq!(
+            settings.hotkey(HotkeyAction::Buddybar),
+            chord(&["Ctrl", "\\"])
+        );
+        assert_eq!(
+            settings.set_hotkey(HotkeyAction::Buddybar, &chord(&["Ctrl", "Shift", "V"])),
+            Err(HotkeyError::Conflict(HotkeyAction::History))
         );
     }
 

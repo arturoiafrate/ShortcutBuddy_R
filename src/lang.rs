@@ -600,6 +600,36 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "Icona troppo grande: massimo 1024×1024.",
         "Icon too large: maximum 1024×1024.",
     ),
+    // Buddybar
+    ("Azioni disponibili", "Available actions"),
+    ("Apri Clipboard", "Open Clipboard"),
+    ("Cerca snippet", "Search snippets"),
+    (
+        "Testi salvati e pronti da incollare",
+        "Saved text ready to paste",
+    ),
+    ("Profili e combinazioni", "Profiles and shortcuts"),
+    ("↑ ↓ seleziona", "↑ ↓ select"),
+    ("Invio apri", "Enter open"),
+    ("Esc chiudi", "Esc close"),
+    (
+        "Vai alla cronologia degli appunti",
+        "Open clipboard history",
+    ),
+    ("Apri impostazioni", "Open settings"),
+    ("Preferenze di ShortcutBuddy", "ShortcutBuddy preferences"),
+    ("Appunti", "Clipboard"),
+    ("Snippet", "Snippet"),
+    ("Immagine", "Image"),
+    ("Apri Buddybar", "Open Buddybar"),
+    ("Apri catalogo scorciatoie", "Open shortcut catalog"),
+    (
+        "ShortcutBuddy controlla i conflitti tra le proprie combinazioni. Non può sapere se un altro programma usa la stessa combinazione.",
+        "ShortcutBuddy checks for conflicts among its own shortcuts. It cannot know if another program uses the same shortcut.",
+    ),
+    ("Menu Start", "Start menu"),
+    ("Microsoft Store", "Microsoft Store"),
+    ("App di test", "Test app"),
 ];
 
 #[cfg(test)]
