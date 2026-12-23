@@ -7,8 +7,8 @@
   workflow that provides a portable Windows x64 ZIP as a downloadable artifact
   on pushes to `main` (with the executable and README uploaded directly, so
   GitHub's artifact ZIP is not nested) and publishes the portable ZIP as a
-  GitHub Release for `v*` tags. It does not install or uninstall the app and
-  does not include or delete user data.
+  GitHub Release for `v*` tags. It uses artifact actions on Node 24. It does
+  not install or uninstall the app and does not include or delete user data.
 - Make the whole user interface bilingual (Italian and English). Slint markup
   now compiles from `ui/main.slint` through `slint-build` so its strings use
   `@tr`, and the English catalog (`translations/en/LC_MESSAGES/shortcutbuddy-r.po`)
