@@ -4,8 +4,9 @@
 
 - Mark the Windows US keyboard-layout and mixed-DPI checks as complete, and
   correct the README milestone status. Add a tag-triggered GitHub Actions
-  release workflow that builds a Windows release executable and publishes it
-  with this README in a portable x64 ZIP. The package does not install or
+  workflow that provides a portable Windows x64 ZIP as a downloadable artifact
+  on pushes to `main` and publishes it as a GitHub Release for `v*` tags. The
+  ZIP contains the release executable and this README; it does not install or
   uninstall the app and does not include or delete user data.
 - Make the whole user interface bilingual (Italian and English). Slint markup
   now compiles from `ui/main.slint` through `slint-build` so its strings use
