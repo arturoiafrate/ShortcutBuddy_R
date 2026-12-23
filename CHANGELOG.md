@@ -5,9 +5,10 @@
 - Mark the Windows US keyboard-layout and mixed-DPI checks as complete, and
   correct the README milestone status. Add a tag-triggered GitHub Actions
   workflow that provides a portable Windows x64 ZIP as a downloadable artifact
-  on pushes to `main` and publishes it as a GitHub Release for `v*` tags. The
-  ZIP contains the release executable and this README; it does not install or
-  uninstall the app and does not include or delete user data.
+  on pushes to `main` (with the executable and README uploaded directly, so
+  GitHub's artifact ZIP is not nested) and publishes the portable ZIP as a
+  GitHub Release for `v*` tags. It does not install or uninstall the app and
+  does not include or delete user data.
 - Make the whole user interface bilingual (Italian and English). Slint markup
   now compiles from `ui/main.slint` through `slint-build` so its strings use
   `@tr`, and the English catalog (`translations/en/LC_MESSAGES/shortcutbuddy-r.po`)

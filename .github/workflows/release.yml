@@ -17,19 +17,17 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup default stable
       - run: cargo build --release --locked
-      - name: Package portable ZIP
+      - name: Stage portable package contents
         shell: pwsh
         run: |
           $staging = Join-Path $env:RUNNER_TEMP "ShortcutBuddy"
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
           Copy-Item "target\release\shortcutbuddy-r.exe" $staging
           Copy-Item "README.md" $staging
-          $archive = "ShortcutBuddy-$($env:GITHUB_REF_NAME)-windows-x64.zip"
-          Compress-Archive -Path (Join-Path $staging "*") -DestinationPath $archive
       - uses: actions/upload-artifact@v4
         with:
           name: ShortcutBuddy-${{ github.ref_name }}-windows-x64
-          path: ShortcutBuddy-${{ github.ref_name }}-windows-x64.zip
+          path: ${{ runner.temp }}/ShortcutBuddy/*
           if-no-files-found: error
           retention-days: 14
 
@@ -49,4 +47,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $archive = "ShortcutBuddy-$($env:GITHUB_REF_NAME)-windows-x64.zip"
+          Compress-Archive -Path "shortcutbuddy-r.exe", "README.md" -DestinationPath $archive
           gh release create $env:GITHUB_REF_NAME $archive --title $env:GITHUB_REF_NAME --generate-notes
