@@ -5,7 +5,7 @@
 - Add an optional Shell action to Buddybar. Run `> command` to see output and
   the exit code in Buddybar. Run `.shell command` to open a terminal and keep it
   open after execution. Enable Shell and choose PowerShell or CMD in Buddybar
-  settings.
+  settings. Expand the Shell row to set a prefix for each action.
 
 - Add a configurable Buddybar command window with compact and expanded modes,
   clipboard and snippet search, installed-app search from Start Menu shortcuts

@@ -1635,12 +1635,35 @@ function Test-BuddybarMode {
         $s = Get-State $app
         Assert-True ($s.debug.shell_launches.Count -eq 2 -and $s.debug.shell_launches[1][0] -eq 'cmd' -and $null -eq $s.debug.shell_launches[1][1]) 'bare .shell opens CMD without a command'
 
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '> echo hello' } | Out-Null
+        Invoke-Action $app 'settings-set-buddybar-shell-prefix' @{ index = 0; text = '!' } | Out-Null
+        Invoke-Action $app 'settings-set-buddybar-shell-prefix' @{ index = 1; text = '.term' } | Out-Null
+        foreach ($invalid in @('', 'due parole', '.TERM')) {
+            $attempt = Invoke-Command $app 'action' @{ name = 'settings-set-buddybar-shell-prefix'; index = 0; text = $invalid }
+            Assert-True (!$attempt.ok) 'rejects an empty, spaced or duplicate Shell prefix'
+        }
+        foreach ($query in @('> echo hello', '.shell echo hello', '!echo hello', '.termecho hello')) {
+            Invoke-Action $app 'buddybar-query' @{ text = $query } | Out-Null
+            Tap-Key $app 'Enter'
+        }
+        $s = Get-State $app
+        Assert-True ($s.debug.inline_shell_runs.Count -eq 2 -and $s.debug.shell_launches.Count -eq 2) 'former prefixes and prefixes without spaces do not run Shell commands'
+        Invoke-Action $app 'buddybar-query' @{ text = '! echo nuovo' } | Out-Null
+        Tap-Key $app 'Enter'
+        Assert-True ((Get-State $app).runtime.buddybar_shell_output -eq 'nuovo') 'custom inline prefix shows output'
+        Invoke-Action $app 'buddybar-query' @{ text = '.TERM echo terminale' } | Out-Null
+        Tap-Key $app 'Enter'
+        $s = Get-State $app
+        Assert-True ($s.debug.shell_launches.Count -eq 3 -and $s.debug.shell_launches[2][1] -eq 'echo terminale') 'custom terminal prefix is case insensitive and opens the terminal'
+
         $quit = Invoke-Command $app 'quit'
         Assert-True ($quit.ok -eq $true) 'Buddybar app quits'
         Assert-True ($app.Process.WaitForExit(5000)) 'Buddybar app exits'
         $app = Start-DebugApp $dataDir
         $s = Get-State $app
         Assert-True ($s.runtime.buddybar_shell_enabled -and $s.runtime.buddybar_shell_terminal -eq 'cmd') 'Shell preferences survive restart'
+        Assert-True ($s.runtime.buddybar_shell_inline_prefix -eq '!' -and $s.runtime.buddybar_shell_terminal_prefix -eq '.term') 'both Shell prefixes survive restart'
         Invoke-Command $app 'quit' | Out-Null
         Assert-True ($app.Process.WaitForExit(5000)) 'restarted Buddybar app exits'
         $app = $null

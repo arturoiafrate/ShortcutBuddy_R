@@ -1000,6 +1000,11 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "settings-toggle-buddybar-close" => handle_settings_action(40, 0, "", ""),
         "settings-toggle-buddybar-shell" => handle_settings_action(41, 0, "", ""),
         "settings-set-buddybar-shell-terminal" => handle_settings_action(42, index, "", ""),
+        "settings-set-buddybar-shell-prefix" => {
+            return save_shell_prefix(index, text)
+                .map(|()| Value::Null)
+                .map_err(str::to_owned);
+        }
         "open-catalog-editor" => open_catalog_editor(),
         "open-settings" => open_settings(),
         "settings-tab" => handle_settings_action(0, index, "", ""),
@@ -1153,6 +1158,8 @@ fn snapshot() -> Value {
             "buddybar_close_after_execution": runtime.settings.buddybar_close_after_execution(),
             "buddybar_shell_enabled": runtime.settings.buddybar_shell_enabled,
             "buddybar_shell_terminal": runtime.settings.buddybar_shell_terminal.as_str(),
+            "buddybar_shell_inline_prefix": runtime.settings.buddybar_shell_prefixes.get(ShellRoute::Inline),
+            "buddybar_shell_terminal_prefix": runtime.settings.buddybar_shell_prefixes.get(ShellRoute::Terminal),
             "buddybar_shell_output": shell.output,
             "buddybar_shell_status": shell.status,
             "history_destination": runtime.history_destination.map(|window| window.0),

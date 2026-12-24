@@ -154,6 +154,8 @@ pub(crate) struct SettingsView {
     pub(crate) buddybar_close_after_execution: bool,
     pub(crate) buddybar_shell_enabled: bool,
     pub(crate) buddybar_shell_terminal: i32,
+    pub(crate) buddybar_shell_inline_prefix: String,
+    pub(crate) buddybar_shell_terminal_prefix: String,
     pub(crate) shortcut_exclusions: Vec<String>,
     pub(crate) clipboard_exclusions: Vec<String>,
     pub(crate) shortcut_exclusion_draft: String,
@@ -199,7 +201,7 @@ pub(crate) struct BuddybarShellView {
     pub(crate) request: bool,
     pub(crate) inline: bool,
     pub(crate) running: bool,
-    pub(crate) message: &'static str,
+    pub(crate) message: String,
     pub(crate) status: String,
     pub(crate) output: String,
     pub(crate) error: bool,
@@ -570,11 +572,13 @@ pub(crate) fn set_catalog_editor(view: CatalogEditorView) {
 
 pub(crate) fn init_settings(
     on_action: impl FnMut(i32, i32, slint::SharedString, slint::SharedString) + 'static,
+    on_save_shell_prefix: impl FnMut(i32, slint::SharedString) -> slint::SharedString + 'static,
     on_close: impl FnMut() -> slint::CloseRequestResponse + 'static,
 ) -> Result<(), slint::PlatformError> {
     let component = SettingsWindow::new()?;
     apply_motion_preferences!(component);
     component.on_action(on_action);
+    component.on_save_shell_prefix(on_save_shell_prefix);
     component.window().on_close_requested(on_close);
     SETTINGS.with(|settings| *settings.borrow_mut() = Some(component));
     Ok(())
@@ -747,6 +751,9 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_buddybar_close_after_execution(view.buddybar_close_after_execution);
             component.set_buddybar_shell_enabled(view.buddybar_shell_enabled);
             component.set_buddybar_shell_terminal(view.buddybar_shell_terminal);
+            component.set_buddybar_shell_inline_prefix(view.buddybar_shell_inline_prefix.into());
+            component
+                .set_buddybar_shell_terminal_prefix(view.buddybar_shell_terminal_prefix.into());
             component.set_shortcut_exclusions(string_model(&view.shortcut_exclusions));
             component.set_clipboard_exclusions(string_model(&view.clipboard_exclusions));
             component.set_shortcut_exclusion_draft(view.shortcut_exclusion_draft.into());

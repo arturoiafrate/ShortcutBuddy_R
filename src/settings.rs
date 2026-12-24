@@ -18,6 +18,8 @@ pub(crate) const BUDDYBAR_SEARCH_APPS_KEY: &str = "buddybar_search_apps";
 pub(crate) const BUDDYBAR_CLOSE_AFTER_EXECUTION_KEY: &str = "buddybar_close_after_execution";
 pub(crate) const BUDDYBAR_SHELL_ENABLED_KEY: &str = "buddybar_shell_enabled";
 pub(crate) const BUDDYBAR_SHELL_TERMINAL_KEY: &str = "buddybar_shell_terminal";
+const BUDDYBAR_SHELL_INLINE_PREFIX_KEY: &str = "buddybar_shell_inline_prefix";
+const BUDDYBAR_SHELL_TERMINAL_PREFIX_KEY: &str = "buddybar_shell_terminal_prefix";
 pub(crate) const SHORTCUT_EXCLUSIONS_KEY: &str = "reminder_excluded_apps";
 pub(crate) const CLIPBOARD_EXCLUSIONS_KEY: &str = "clipboard_excluded_apps";
 pub(crate) const ANIMATIONS_KEY: &str = "ui_animations";
@@ -165,6 +167,113 @@ impl ShellTerminal {
         match self {
             Self::PowerShell => "powershell",
             Self::Cmd => "cmd",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ShellRoute {
+    Inline,
+    Terminal,
+}
+
+impl ShellRoute {
+    pub(crate) fn from_index(index: i32) -> Option<Self> {
+        match index {
+            0 => Some(Self::Inline),
+            1 => Some(Self::Terminal),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn preference_key(self) -> &'static str {
+        match self {
+            Self::Inline => BUDDYBAR_SHELL_INLINE_PREFIX_KEY,
+            Self::Terminal => BUDDYBAR_SHELL_TERMINAL_PREFIX_KEY,
+        }
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum ShellPrefixError {
+    Invalid,
+    Duplicate,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ShellPrefixes {
+    inline: String,
+    terminal: String,
+}
+
+impl Default for ShellPrefixes {
+    fn default() -> Self {
+        Self {
+            inline: ">".into(),
+            terminal: ".shell".into(),
+        }
+    }
+}
+
+impl ShellPrefixes {
+    fn load(values: &HashMap<String, String>) -> Self {
+        let defaults = Self::default();
+        let read = |route: ShellRoute| {
+            values
+                .get(route.preference_key())
+                .filter(|prefix| Self::valid(prefix))
+                .map_or_else(|| defaults.get(route).to_owned(), String::clone)
+        };
+        let inline = read(ShellRoute::Inline);
+        let terminal = read(ShellRoute::Terminal);
+        if inline.to_lowercase() == terminal.to_lowercase() {
+            defaults
+        } else {
+            Self { inline, terminal }
+        }
+    }
+
+    fn valid(prefix: &str) -> bool {
+        !prefix.is_empty()
+            && !prefix
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || c == '\u{feff}')
+    }
+
+    pub(crate) fn get(&self, route: ShellRoute) -> &str {
+        match route {
+            ShellRoute::Inline => &self.inline,
+            ShellRoute::Terminal => &self.terminal,
+        }
+    }
+
+    pub(crate) fn set(&mut self, route: ShellRoute, prefix: &str) -> Result<(), ShellPrefixError> {
+        if !Self::valid(prefix) {
+            return Err(ShellPrefixError::Invalid);
+        }
+        let (target, other) = match route {
+            ShellRoute::Inline => (&mut self.inline, &self.terminal),
+            ShellRoute::Terminal => (&mut self.terminal, &self.inline),
+        };
+        if prefix.to_lowercase() == other.to_lowercase() {
+            return Err(ShellPrefixError::Duplicate);
+        }
+        *target = prefix.to_owned();
+        Ok(())
+    }
+
+    pub(crate) fn request<'a>(&self, query: &'a str) -> Option<(ShellRoute, Option<&'a str>)> {
+        let (prefix, command) = match query.split_once(' ') {
+            Some((prefix, command)) => (prefix, Some(command.trim())),
+            None => (query, None),
+        };
+        let prefix = prefix.to_lowercase();
+        if prefix == self.inline.to_lowercase() && command.is_some() {
+            Some((ShellRoute::Inline, command))
+        } else if prefix == self.terminal.to_lowercase() {
+            Some((ShellRoute::Terminal, command))
+        } else {
+            None
         }
     }
 }
@@ -367,6 +476,7 @@ pub(crate) struct Settings {
     buddybar_close_after_execution: bool,
     pub(crate) buddybar_shell_enabled: bool,
     pub(crate) buddybar_shell_terminal: ShellTerminal,
+    pub(crate) buddybar_shell_prefixes: ShellPrefixes,
     shortcut_exclusions: ExcludedApps,
     clipboard_exclusions: ExcludedApps,
     animations: AnimationMode,
@@ -396,6 +506,7 @@ impl Default for Settings {
             buddybar_close_after_execution: true,
             buddybar_shell_enabled: false,
             buddybar_shell_terminal: ShellTerminal::default(),
+            buddybar_shell_prefixes: ShellPrefixes::default(),
             shortcut_exclusions: ExcludedApps::default(),
             clipboard_exclusions: ExcludedApps::default(),
             animations: AnimationMode::System,
@@ -481,6 +592,7 @@ impl Settings {
                 Some("cmd") => ShellTerminal::Cmd,
                 _ => ShellTerminal::PowerShell,
             },
+            buddybar_shell_prefixes: ShellPrefixes::load(values),
             shortcut_exclusions: ExcludedApps::from_json(
                 values.get(SHORTCUT_EXCLUSIONS_KEY).map(String::as_str),
             ),
@@ -1058,6 +1170,36 @@ mod tests {
             settings.set_hotkey(HotkeyAction::Buddybar, &chord(&["Ctrl", "Shift", "V"])),
             Err(HotkeyError::Conflict(HotkeyAction::History))
         );
+    }
+
+    #[test]
+    fn shell_prefixes_fall_back_to_defaults_for_invalid_or_colliding_preferences() {
+        let values = HashMap::from([
+            (
+                ShellRoute::Inline.preference_key().into(),
+                "due parole".into(),
+            ),
+            (ShellRoute::Terminal.preference_key().into(), ".term".into()),
+        ]);
+        let prefixes = Settings::load(&values).buddybar_shell_prefixes;
+        assert_eq!(prefixes.get(ShellRoute::Inline), ">");
+        assert_eq!(
+            prefixes.request(".TERM dir"),
+            Some((ShellRoute::Terminal, Some("dir")))
+        );
+        assert_eq!(
+            prefixes.request(".term"),
+            Some((ShellRoute::Terminal, None))
+        );
+        assert_eq!(prefixes.request(".termdir"), None);
+
+        let values = HashMap::from([
+            (ShellRoute::Inline.preference_key().into(), ".term".into()),
+            (ShellRoute::Terminal.preference_key().into(), ".TERM".into()),
+        ]);
+        let prefixes = Settings::load(&values).buddybar_shell_prefixes;
+        assert_eq!(prefixes.get(ShellRoute::Inline), ">");
+        assert_eq!(prefixes.get(ShellRoute::Terminal), ".shell");
     }
 
     #[test]

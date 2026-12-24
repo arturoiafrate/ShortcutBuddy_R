@@ -3426,8 +3426,13 @@
         in-out property<string> text;
         in property<string> placeholder;
         in property<bool> invalid;
+        in property<bool> monospace;
+        in property<bool> cancel-edit;
+        in property<string> field-label;
         callback edited(string);
         callback submitted(string);
+        callback blurred();
+        callback cancelled();
 
         height: 34px;
         background: rgb(11, 14, 21);
@@ -3453,12 +3458,71 @@
             text <=> root.text;
             color: #f0f2f8;
             font-size: 11px;
+            font-family: root.monospace ? "Consolas" : "Segoe UI";
             single-line: true;
+            accessible-label: root.field-label;
             vertical-alignment: center;
             selection-background-color: #3d3d5c;
             selection-foreground-color: #ffffff;
             edited => { root.edited(self.text); }
             accepted => { root.submitted(self.text); }
+            changed has-focus => {
+                if (!self.has-focus) { root.blurred(); }
+            }
+            key-pressed(event) => {
+                if (root.cancel-edit && event.text == Key.Escape) {
+                    root.cancelled();
+                    accept
+                } else {
+                    reject
+                }
+            }
+        }
+    }
+
+    component SettingsShellPrefixField inherits VerticalLayout {
+        in property<string> label;
+        in property<string> saved;
+        callback save(string) -> string;
+        property<string> draft: root.saved;
+        property<string> error;
+        spacing: 4px;
+        alignment: start;
+
+        changed saved => {
+            root.draft = root.saved;
+            root.error = "";
+        }
+
+        function submit() {
+            if (root.draft != root.saved) { root.error = root.save(root.draft); }
+        }
+
+        Text {
+            text: root.label;
+            color: #dce2ff;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        SettingsExclusionInput {
+            text <=> root.draft;
+            monospace: true;
+            field-label: root.label;
+            invalid: root.error != "";
+            cancel-edit: root.draft != root.saved;
+            edited => { root.error = ""; }
+            submitted => { root.submit(); }
+            blurred => { root.submit(); }
+            cancelled => {
+                root.draft = root.saved;
+                root.error = "";
+            }
+        }
+        if root.error != "": Text {
+            text: root.error;
+            color: #fda4af;
+            font-size: 10px;
+            wrap: word-wrap;
         }
     }
 
@@ -3577,6 +3641,10 @@
         in property<bool> buddybar-close-after-execution;
         in property<bool> buddybar-shell-enabled;
         in property<int> buddybar-shell-terminal;
+        in property<string> buddybar-shell-inline-prefix;
+        in property<string> buddybar-shell-terminal-prefix;
+        property<bool> shell-prefixes-open;
+        callback save-shell-prefix(int, string) -> string;
         in property<[string]> shortcut-exclusions;
         in property<[string]> clipboard-exclusions;
         in-out property<string> shortcut-exclusion-draft;
@@ -3627,7 +3695,7 @@
             : root.tab == 2 ? 515px
             : root.tab == 4 ? root.exclusions-height
             : root.tab == 5 ? (360px + (root.transfer-status != "" ? 52px : 0px))
-            : root.tab == 6 ? 571px
+            : root.tab == 6 ? (root.shell-prefixes-open ? 657px : 571px)
             : root.tab == 3 ? 470px
             : 315px;
 
@@ -3647,6 +3715,13 @@
 
         public function focus-settings-scope() {
             settings-key-scope.focus();
+        }
+
+        function toggle-shell-prefixes() {
+            root.shell-prefixes-open = !root.shell-prefixes-open;
+            if (root.shell-prefixes-open) {
+                settings-scroll.content-y = min(0px, settings-scroll.visible-height - settings-scroll.content-height);
+            }
         }
 
         function capture-token(event: KeyEvent) -> string {
@@ -5168,7 +5243,7 @@
                         }
                         Rectangle {
                             width: 100%;
-                            height: 212px;
+                            height: root.shell-prefixes-open ? 342px : 212px;
                             background: #ffffff03;
                             border-width: 1px;
                             border-color: #292e3d;
@@ -5247,6 +5322,7 @@
                                 Rectangle {
                                     height: 70px;
                                     HorizontalLayout {
+                                        width: 100%;
                                         height: 100%;
                                         padding-left: 14px;
                                         padding-right: 14px;
@@ -5255,14 +5331,62 @@
                                             horizontal-stretch: 1;
                                             alignment: center;
                                             spacing: 3px;
-                                            Text {
-                                                text: "Shell";
-                                                color: #dce2ff;
-                                                font-size: 12px;
-                                                font-weight: 600;
+                                            Rectangle {
+                                                height: 19px;
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: 0px;
+                                                    width: 68px;
+                                                    height: 100%;
+                                                    border-width: shell-disclosure.has-focus ? 1px : 0px;
+                                                    border-color: #8296ff88;
+                                                    border-radius: 4px;
+                                                    accessible-role: button;
+                                                    accessible-label: @tr("Prefissi Shell");
+                                                    accessible-expanded: root.shell-prefixes-open;
+                                                    accessible-action-default => { root.toggle-shell-prefixes(); }
+                                                    HorizontalLayout {
+                                                        width: 100%;
+                                                        height: 100%;
+                                                        alignment: start;
+                                                        spacing: 7px;
+                                                        Text {
+                                                            width: 10px;
+                                                            text: root.shell-prefixes-open ? "▾" : "▸";
+                                                            color: #9eafff;
+                                                            font-family: "Segoe UI Symbol";
+                                                            font-size: 13px;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        Text {
+                                                            text: "Shell";
+                                                            color: shell-disclosure-touch.has-hover ? #9eafff : #dce2ff;
+                                                            font-size: 12px;
+                                                            font-weight: 600;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                    shell-disclosure := FocusScope {
+                                                        key-pressed(event) => {
+                                                            if (event.text == Key.Return || event.text == Key.Space) {
+                                                                if (!event.repeat) { root.toggle-shell-prefixes(); }
+                                                                accept
+                                                            } else {
+                                                                reject
+                                                            }
+                                                        }
+                                                    }
+                                                    shell-disclosure-touch := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => {
+                                                            shell-disclosure.focus();
+                                                            root.toggle-shell-prefixes();
+                                                        }
+                                                    }
+                                                }
                                             }
                                             Text {
-                                                text: @tr("Usa > comando per vedere l’output nella Buddybar. Usa .shell comando per aprire il terminale.");
+                                                text: @tr("Esegui comandi nella Buddybar o in un terminale visibile.");
                                                 color: #8c93a8;
                                                 font-size: 10.5px;
                                                 wrap: word-wrap;
@@ -5293,6 +5417,46 @@
                                             SettingsSwitch {
                                                 checked: root.buddybar-shell-enabled;
                                                 toggled => { root.action(41, 0, "", ""); }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    visible: root.shell-prefixes-open;
+                                    height: root.shell-prefixes-open ? 130px : 0px;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        padding-bottom: 12px;
+                                        Rectangle {
+                                            background: #0b0e1544;
+                                            border-width: 1px;
+                                            border-color: #292e3d;
+                                            border-radius: 9px;
+                                            VerticalLayout {
+                                                padding: 11px;
+                                                spacing: 5px;
+                                                HorizontalLayout {
+                                                    spacing: 14px;
+                                                    SettingsShellPrefixField {
+                                                        horizontal-stretch: 1;
+                                                        label: @tr("Prefisso per l’output nella Buddybar");
+                                                        saved: root.buddybar-shell-inline-prefix;
+                                                        save(value) => { root.save-shell-prefix(0, value) }
+                                                    }
+                                                    SettingsShellPrefixField {
+                                                        horizontal-stretch: 1;
+                                                        label: @tr("Prefisso per il terminale visibile");
+                                                        saved: root.buddybar-shell-terminal-prefix;
+                                                        save(value) => { root.save-shell-prefix(1, value) }
+                                                    }
+                                                }
+                                                Text {
+                                                    text: @tr("Scegli due prefissi diversi, senza spazi. Nella Buddybar, separa il prefisso dal comando con uno spazio.");
+                                                    color: #8c93a8;
+                                                    font-size: 10.5px;
+                                                    wrap: word-wrap;
+                                                }
                                             }
                                         }
                                     }

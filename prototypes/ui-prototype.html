@@ -1079,7 +1079,7 @@
       gap: 22px;
       padding: 12px 14px;
     }
-    .setting-row + .setting-row { border-top: 1px solid #ffffff0b; }
+    .setting-row + .setting-row, .setting-row + .shell-module { border-top: 1px solid #ffffff0b; }
     .setting-copy { min-width: 0; flex: 1; }
     .setting-copy label, .setting-copy strong { display: block; color: #dce2ff; font-size: 12px; font-weight: 600; }
     .setting-copy p { margin: 3px 0 0; color: var(--muted); font-size: 10.5px; line-height: 1.45; }
@@ -1092,6 +1092,46 @@
     }
     .setting-control.shell-controls { flex-flow: row wrap; align-items: center; gap: 9px; }
     .shell-toggle { display: flex; align-items: center; gap: 9px; }
+    .shell-disclosure {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 0;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: #dce2ff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .shell-disclosure:hover { color: var(--accent); }
+    .shell-disclosure:focus-visible { outline: 2px solid #8296ff88; outline-offset: 3px; }
+    .shell-disclosure span { color: var(--accent); }
+    .shell-disclosure[aria-expanded="true"] span { transform: rotate(90deg); }
+    .shell-options {
+      margin: 0 14px 12px;
+      padding: 11px 12px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #0b0e1544;
+    }
+    .shell-prefixes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }
+    .shell-prefixes > p { grid-column: 1 / -1; }
+    .shell-prefixes input {
+      width: 100%;
+      height: 34px;
+      margin-top: 5px;
+      padding: 0 10px;
+      border: 1px solid #34394a;
+      border-radius: 8px;
+      background: #0b0e15;
+      color: var(--text);
+      font: 12px Consolas, monospace;
+    }
+    .shell-prefixes input:focus-visible { outline: 2px solid #8296ff88; }
+    .shell-prefixes input[aria-invalid="true"] { border-color: #f43f5e88; }
+    .shell-prefixes .shell-prefix-error { color: #fda4af; }
     .setting-value {
       min-width: 70px;
       color: #dce2ff;
@@ -2091,7 +2131,7 @@ ORDER BY created_at DESC;'>
               </section>
             </div>
           </div>
-          <p class="prototype-note">Attiva Shell in <b>Impostazioni → Buddybar → Azioni disponibili</b>. Prova <code>&gt; dir</code> per vedere l’output nella barra o <code>.shell dir</code> per aprire il terminale. Premi Invio per confermare. Il mock simula entrambe le azioni.</p>
+          <p class="prototype-note">Attiva Shell in <b>Impostazioni → Buddybar → Azioni disponibili</b>. Prova <code data-shell-example="shellInlinePrefix">&gt; dir</code> per vedere l’output nella barra o <code data-shell-example="shellTerminalPrefix">.shell dir</code> per aprire il terminale. Premi Invio per confermare. Il mock simula entrambe le azioni.</p>
         </section>
 
         <section class="page" id="settings">
@@ -2239,19 +2279,36 @@ ORDER BY created_at DESC;'>
                         </div>
                         <input type="checkbox" checked aria-label="Cerca e avvia app installate">
                       </div>
-                      <div class="setting-row">
-                        <div class="setting-copy">
-                          <strong id="setting-shell-label">Shell</strong>
-                          <p>Usa <code>&gt; comando</code> per vedere l’output nella Buddybar. Usa <code>.shell comando</code> per aprire il terminale.</p>
-                        </div>
-                        <div class="setting-control shell-controls">
-                          <div class="settings-segments" role="group" aria-label="Terminale Shell">
-                            <button class="settings-segment active" type="button" data-shell-terminal="PowerShell" aria-pressed="true">PowerShell</button>
-                            <button class="settings-segment" type="button" data-shell-terminal="CMD" aria-pressed="false">CMD</button>
+                      <div class="shell-module" role="group" aria-label="Modulo Shell">
+                        <div class="setting-row">
+                          <div class="setting-copy">
+                            <button class="shell-disclosure" id="setting-shell-details" type="button" aria-expanded="false" aria-controls="setting-shell-options"><span aria-hidden="true">▸</span> Shell</button>
+                            <p>Esegui comandi nella Buddybar o in un terminale visibile.</p>
                           </div>
-                          <div class="shell-toggle">
-                            <span class="setting-value" id="setting-shell-state">Disattivato</span>
-                            <button class="settings-switch" id="setting-shell" type="button" role="switch" aria-checked="false" aria-labelledby="setting-shell-label"><span></span></button>
+                          <div class="setting-control shell-controls">
+                            <div class="settings-segments" role="group" aria-label="Terminale Shell">
+                              <button class="settings-segment active" type="button" data-shell-terminal="PowerShell" aria-pressed="true">PowerShell</button>
+                              <button class="settings-segment" type="button" data-shell-terminal="CMD" aria-pressed="false">CMD</button>
+                            </div>
+                            <div class="shell-toggle">
+                              <span class="setting-value" id="setting-shell-state">Disattivato</span>
+                              <button class="settings-switch" id="setting-shell" type="button" role="switch" aria-checked="false" aria-label="Attiva Shell"><span></span></button>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="shell-options" id="setting-shell-options" role="group" aria-label="Prefissi Shell" hidden>
+                          <div class="setting-copy shell-prefixes">
+                            <div>
+                              <label for="setting-shell-inline-prefix">Prefisso per l’output nella Buddybar</label>
+                              <input id="setting-shell-inline-prefix" type="text" data-shell-prefix="shellInlinePrefix" value="&gt;" spellcheck="false" aria-describedby="shell-prefix-help setting-shell-inline-prefix-error">
+                              <p id="setting-shell-inline-prefix-error" class="shell-prefix-error" role="alert" hidden></p>
+                            </div>
+                            <div>
+                              <label for="setting-shell-terminal-prefix">Prefisso per il terminale visibile</label>
+                              <input id="setting-shell-terminal-prefix" type="text" data-shell-prefix="shellTerminalPrefix" value=".shell" spellcheck="false" aria-describedby="shell-prefix-help setting-shell-terminal-prefix-error">
+                              <p id="setting-shell-terminal-prefix-error" class="shell-prefix-error" role="alert" hidden></p>
+                            </div>
+                            <p id="shell-prefix-help">Scegli due prefissi diversi, senza spazi. Nella Buddybar, separa il prefisso dal comando con uno spazio.</p>
                           </div>
                         </div>
                       </div>
@@ -4494,6 +4551,8 @@ ORDER BY created_at DESC;'>
       buddybarMode: "expanded",
       shellEnabled: false,
       shellTerminal: "PowerShell",
+      shellInlinePrefix: ">",
+      shellTerminalPrefix: ".shell",
       capture: false,
       captureImages: true,
       retention: 30,
@@ -4554,6 +4613,8 @@ ORDER BY created_at DESC;'>
     const commandShellOutput = document.querySelector("#command-shell-output");
     const settingsShellToggle = document.querySelector("#setting-shell");
     const shellTerminalButtons = [...document.querySelectorAll("[data-shell-terminal]")];
+    const shellPrefixInputs = [...document.querySelectorAll("[data-shell-prefix]")];
+    const shellExamples = document.querySelectorAll("[data-shell-example]");
     const settingsCaptureToggle = document.querySelector("#setting-capture");
     const settingsCaptureImagesToggle = document.querySelector("#setting-capture-images");
     const settingsFailToggle = document.querySelector("#settings-fail-toggle");
@@ -4730,6 +4791,13 @@ ORDER BY created_at DESC;'>
         button.classList.toggle("active", active);
         button.setAttribute("aria-pressed", String(active));
       });
+      shellPrefixInputs.forEach(input => {
+        input.value = settingsState[input.dataset.shellPrefix];
+        setShellPrefixError(input, "");
+      });
+      shellExamples.forEach(code => {
+        code.textContent = `${settingsState[code.dataset.shellExample]} dir`;
+      });
       renderBuddybarMode();
       renderSettingsHotkeys();
       renderSettingsExclusions();
@@ -4836,10 +4904,11 @@ ORDER BY created_at DESC;'>
     }));
 
     function shellRequest(input) {
-      if (input.startsWith("> ")) return { inline: true, command: input.slice(2).trim() };
-      const lower = input.toLowerCase();
-      if (lower === ".shell") return { inline: false, command: "", openEmpty: true };
-      if (lower.startsWith(".shell ")) return { inline: false, command: input.slice(7).trim() };
+      const space = input.indexOf(" ");
+      const token = (space === -1 ? input : input.slice(0, space)).toLowerCase();
+      const command = space === -1 ? "" : input.slice(space + 1).trim();
+      if (token === settingsState.shellInlinePrefix.toLowerCase() && space !== -1) return { inline: true, command };
+      if (token === settingsState.shellTerminalPrefix.toLowerCase()) return { inline: false, command, openEmpty: space === -1 };
       return null;
     }
 
@@ -4871,7 +4940,7 @@ ORDER BY created_at DESC;'>
       document.querySelector("#command-shell-preview").textContent = command || "Apri il terminale senza eseguire un comando.";
       commandShellHint.textContent = !settingsState.shellEnabled
         ? "Il modulo Shell è disattivato. Attivalo in Impostazioni → Buddybar → Azioni disponibili."
-        : request?.inline ? "Scrivi un comando dopo > e lo spazio." : "Scrivi un comando dopo .shell e lo spazio.";
+        : `Scrivi un comando dopo ${request?.inline ? settingsState.shellInlinePrefix : settingsState.shellTerminalPrefix} e lo spazio.`;
 
       let label;
       let hasMatches = false;
@@ -4954,9 +5023,48 @@ ORDER BY created_at DESC;'>
     settingsShellToggle.addEventListener("click", () => {
       settingsTrySave(() => { settingsState.shellEnabled = !settingsState.shellEnabled; });
     });
+    document.querySelector("#setting-shell-details").addEventListener("click", event => {
+      const options = document.querySelector("#setting-shell-options");
+      options.hidden = !options.hidden;
+      event.currentTarget.setAttribute("aria-expanded", String(!options.hidden));
+      if (!options.hidden) options.scrollIntoView({ block: "nearest" });
+    });
     shellTerminalButtons.forEach(button => button.addEventListener("click", () => {
       settingsTrySave(() => { settingsState.shellTerminal = button.dataset.shellTerminal; });
     }));
+
+    function setShellPrefixError(input, message) {
+      const error = document.getElementById(`${input.id}-error`);
+      input.setAttribute("aria-invalid", String(Boolean(message)));
+      error.textContent = message;
+      error.hidden = !message;
+    }
+
+    shellPrefixInputs.forEach(input => {
+      const key = input.dataset.shellPrefix;
+      const other = key === "shellInlinePrefix" ? "shellTerminalPrefix" : "shellInlinePrefix";
+      input.addEventListener("change", () => {
+        const prefix = input.value;
+        if (!prefix || /[\s\p{Cc}]/u.test(prefix)) {
+          setShellPrefixError(input, "Inserisci un prefisso senza spazi.");
+        } else if (prefix.toLowerCase() === settingsState[other].toLowerCase()) {
+          setShellPrefixError(input, "Usa un prefisso diverso dall’altro.");
+        } else if (prefix !== settingsState[key]) {
+          settingsTrySave(() => { settingsState[key] = prefix; });
+        }
+      });
+      input.addEventListener("input", () => setShellPrefixError(input, ""));
+      input.addEventListener("keydown", event => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          input.value = settingsState[key];
+          setShellPrefixError(input, "");
+        } else if (event.key === "Enter") {
+          event.preventDefault();
+          input.blur();
+        }
+      });
+    });
 
     settingsCaptureToggle.addEventListener("click", () => {
       settingsTrySave(() => { settingsState.capture = !settingsState.capture; });

@@ -56,8 +56,11 @@ cancel a running command. Buddybar does not save or log the output.
 
 Use `.shell echo Hello` to run a command in a visible terminal that stays open.
 Search for `Shell` or type `.shell` to open the terminal without a command.
-Buddybar previews the command before Enter. Include a space between the prefix
-and command; `>echo` and `.shellecho` are regular searches.
+Expand the **Shell** row in Settings → Buddybar → Available actions to change
+the default prefixes (`>` and `.shell`). Enter or leaving the field saves a
+valid prefix. Choose two different prefixes without spaces. In Buddybar,
+include a space between the active prefix and the command. Buddybar treats
+`>echo` and `.shellecho` as regular searches with the default prefixes.
 
 **Continuation:** This feature remains on `feature/command-bar-mock`; do not
 merge it into `main` yet. The simulated debug smoke suite covers search,
@@ -342,6 +345,7 @@ with `cmd`:
 | `buddybar-select` | `index` | executes the selected simulated result |
 | `buddybar-close` | none | closes Buddybar |
 | `action` (Shell settings) | `name` = `settings-toggle-buddybar-shell` or `settings-set-buddybar-shell-terminal` (`index` 0 PowerShell, 1 CMD) | changes the Buddybar Shell preferences |
+| `action` (Shell prefixes) | `name` = `settings-set-buddybar-shell-prefix`, `index` (0 inline, 1 terminal), `text` | saves the prefix if it is valid |
 | `wait` | `ms` | lets real timers (configured preview delay, 10 ms delivery) run |
 | `target-reset` | — | clears the `--real-io` target log |
 | `quit` | — | exits the app cleanly |

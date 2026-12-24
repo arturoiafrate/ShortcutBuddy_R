@@ -574,8 +574,20 @@ msgstr "Enter run in Buddybar"
 msgid "Invio apri nel terminale"
 msgstr "Enter open in terminal"
 
-msgid "Usa > comando per vedere l’output nella Buddybar. Usa .shell comando per aprire il terminale."
-msgstr "Use > command to see the output in Buddybar. Use .shell command to open the terminal."
+msgid "Esegui comandi nella Buddybar o in un terminale visibile."
+msgstr "Run commands in Buddybar or in a visible terminal."
+
+msgid "Prefissi Shell"
+msgstr "Shell prefixes"
+
+msgid "Prefisso per l’output nella Buddybar"
+msgstr "Prefix for output in Buddybar"
+
+msgid "Prefisso per il terminale visibile"
+msgstr "Prefix for the visible terminal"
+
+msgid "Scegli due prefissi diversi, senza spazi. Nella Buddybar, separa il prefisso dal comando con uno spazio."
+msgstr "Choose two different prefixes without spaces. In Buddybar, separate the prefix from the command with a space."
 
 msgid "Output"
 msgstr "Output"

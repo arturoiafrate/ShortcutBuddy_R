@@ -643,12 +643,16 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "Enable Shell in Settings → Buddybar → Available actions.",
     ),
     (
-        "Scrivi un comando dopo > e lo spazio.",
-        "Type a command after > and a space.",
+        "Scrivi un comando dopo {} e lo spazio.",
+        "Type a command after {} and a space.",
     ),
     (
-        "Scrivi un comando dopo .shell e lo spazio.",
-        "Type a command after .shell and a space.",
+        "Inserisci un prefisso senza spazi.",
+        "Enter a prefix without spaces.",
+    ),
+    (
+        "Usa un prefisso diverso dall’altro.",
+        "Use a different prefix.",
     ),
     (
         "Impossibile aprire il terminale.",

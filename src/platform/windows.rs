@@ -12,7 +12,10 @@ use crate::{
     history_cache::HistoryCache,
     icons::{self, IconError},
     images, quick_actions, settings,
-    settings::{AnimationMode, HotkeyAction, LanguageMode, Settings, ShellTerminal},
+    settings::{
+        AnimationMode, HotkeyAction, LanguageMode, Settings, ShellPrefixError, ShellRoute,
+        ShellTerminal,
+    },
     snippet_transfer::{self, TransferError, TransferSnippet},
     snippets::{self, Identity},
     storage::{
@@ -575,6 +578,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     ui::init_settings(
         |action, index, first, second| handle_settings_action(action, index, &first, &second),
+        |index, prefix| save_shell_prefix(index, &prefix).err().unwrap_or("").into(),
         || {
             close_settings();
             slint::CloseRequestResponse::HideWindow
@@ -1946,6 +1950,16 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
         buddybar_close_after_execution: runtime.settings.buddybar_close_after_execution(),
         buddybar_shell_enabled: runtime.settings.buddybar_shell_enabled,
         buddybar_shell_terminal: runtime.settings.buddybar_shell_terminal.index(),
+        buddybar_shell_inline_prefix: runtime
+            .settings
+            .buddybar_shell_prefixes
+            .get(ShellRoute::Inline)
+            .into(),
+        buddybar_shell_terminal_prefix: runtime
+            .settings
+            .buddybar_shell_prefixes
+            .get(ShellRoute::Terminal)
+            .into(),
         shortcut_exclusions: runtime.settings.shortcut_exclusions().names().to_vec(),
         clipboard_exclusions: runtime.settings.clipboard_exclusions().names().to_vec(),
         shortcut_exclusion_draft: runtime.settings_shortcut_exclusion_draft.clone(),
@@ -2960,15 +2974,54 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         }
         _ => {}
     }
-    if matches!(action, 41 | 42) && with_runtime(|runtime| runtime.buddybar_visible) {
-        with_runtime(|runtime| {
-            runtime.buddybar_shell_launch_failed = false;
-            cancel_inline_shell(runtime);
-        });
-        refresh_buddybar_view();
+    if matches!(action, 41 | 42) {
+        refresh_buddybar_after_shell_setting();
     }
     if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
         finish_settings_action();
+    }
+}
+
+fn save_shell_prefix(index: i32, prefix: &str) -> Result<(), &'static str> {
+    let route = ShellRoute::from_index(index).ok_or("Unknown Shell prefix")?;
+    let changed = with_runtime(|runtime| {
+        if runtime.settings.buddybar_shell_prefixes.get(route) == prefix {
+            return Ok(false);
+        }
+        let mut candidate = runtime.settings.clone();
+        candidate
+            .buddybar_shell_prefixes
+            .set(route, prefix)
+            .map_err(|error| {
+                crate::lang::t(match error {
+                    ShellPrefixError::Invalid => "Inserisci un prefisso senza spazi.",
+                    ShellPrefixError::Duplicate => "Usa un prefisso diverso dall’altro.",
+                })
+            })?;
+        if save_settings_candidate(runtime, candidate, route.preference_key(), prefix) {
+            Ok(true)
+        } else {
+            runtime.settings_error.clear();
+            Err(settings_save_error())
+        }
+    })?;
+    if changed {
+        refresh_settings_view();
+        refresh_buddybar_after_shell_setting();
+    }
+    Ok(())
+}
+
+fn refresh_buddybar_after_shell_setting() {
+    let visible = with_runtime(|runtime| {
+        if runtime.buddybar_visible {
+            runtime.buddybar_shell_launch_failed = false;
+            cancel_inline_shell(runtime);
+        }
+        runtime.buddybar_visible
+    });
+    if visible {
+        refresh_buddybar_view();
     }
 }
 
@@ -6206,29 +6259,17 @@ fn refresh_buddybar_view() {
         let mut rows = Vec::new();
         let mut targets = Vec::new();
         let compact = runtime.settings.buddybar_mode() == settings::BuddybarMode::Compact;
-        let request = query
-            .strip_prefix("> ")
-            .map(|command| (true, Some(command.trim())))
-            .or_else(|| {
-                query
-                    .get(..7)
-                    .filter(|prefix| prefix.eq_ignore_ascii_case(".shell "))
-                    .map(|_| (false, Some(query[7..].trim())))
-            })
-            .or_else(|| {
-                query
-                    .eq_ignore_ascii_case(".shell")
-                    .then_some((false, None))
-            });
-        if let Some((inline, command)) = request {
+        let prefixes = &runtime.settings.buddybar_shell_prefixes;
+        if let Some((route, command)) = prefixes.request(&query) {
+            let inline = route == ShellRoute::Inline;
             let message = if !runtime.settings.buddybar_shell_enabled {
                 crate::lang::t("Attiva Shell in Impostazioni → Buddybar → Azioni disponibili.")
+                    .into()
             } else if command == Some("") {
-                if inline {
-                    crate::lang::t("Scrivi un comando dopo > e lo spazio.")
-                } else {
-                    crate::lang::t("Scrivi un comando dopo .shell e lo spazio.")
-                }
+                crate::lang::tf(
+                    "Scrivi un comando dopo {} e lo spazio.",
+                    &[prefixes.get(route).into()],
+                )
             } else {
                 rows.push(buddybar_shell_row(
                     runtime.settings.buddybar_shell_terminal,
@@ -6239,11 +6280,11 @@ fn refresh_buddybar_view() {
                     (true, Some(command)) => BuddybarTarget::InlineShell(command.to_owned()),
                     _ => BuddybarTarget::Shell(command.map(str::to_owned)),
                 });
-                ""
+                String::new()
             };
             runtime.buddybar_targets = targets;
             runtime.buddybar_selected = 0;
-            let mut view = buddybar_shell_view(runtime, message);
+            let mut view = buddybar_shell_view(runtime, &message);
             view.request = true;
             view.inline = inline;
             return (query, 0, compact, rows, view);
@@ -6401,14 +6442,15 @@ fn refresh_buddybar_view() {
     ui::set_buddybar(&query, &rows, selected, compact, shell_view);
 }
 
-fn buddybar_shell_view(runtime: &Runtime, message: &'static str) -> BuddybarShellView {
+fn buddybar_shell_view(runtime: &Runtime, message: &str) -> BuddybarShellView {
     use crate::lang::t;
     let mut view = BuddybarShellView {
         message: if runtime.buddybar_shell_launch_failed {
             t("Impossibile aprire il terminale.")
         } else {
             message
-        },
+        }
+        .into(),
         ..Default::default()
     };
     match &runtime.buddybar_inline_shell {
