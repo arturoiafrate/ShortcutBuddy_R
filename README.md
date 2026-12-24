@@ -67,11 +67,28 @@ WSL requires a working default Linux distribution. Buddybar runs commands with
 opens an interactive prompt. Closing Buddybar or reaching the inline time limit
 stops the Windows WSL client. Detached Linux processes can continue running.
 
+**Scripts:** In Settings → Buddybar → Available actions, enable **Script**
+independently of Shell and expand its row to change the `.exec` prefix or manage
+saved JavaScript. Type `.exec ` to list scripts, then type a name to filter.
+Open the **ⓘ** beside the prefix for usage notes and synchronous and asynchronous
+examples. Press Enter to run the selected script. For example,
+`.exec sample first "two words"` passes `["first", "two words"]` to
+`export function main(args)`. Return an integer exit code from 0 to 255; use
+`console.log()` and `console.error()` for output. Execution runs in a separate
+worker with a five-second limit, so script code does not block Buddybar. The
+database seeds `sample` once; source is encrypted at rest, and deleting the
+sample does not recreate it on restart.
+The script editor shows line numbers (up to 10,000 lines) and supports
+Tab/Shift+Tab indentation, automatic indentation after Enter and undo for the
+last 16 assisted edits. Syntax coloring and full assisted-edit redo are not
+available in Slint's plain-text input.
+
 **Continuation:** This feature remains on `feature/command-bar-mock`; do not
 merge it into `main` yet. The simulated debug smoke suite covers search,
 selection, clipboard-only restore, snippet delivery and cancellation after a
-focus change, and Shell routing and settings. Before finishing the feature,
-verify that Shell opens a visible terminal and leaves it open after execution.
+focus change, and Shell and Script routing and settings. Before finishing the
+feature, verify that Shell opens a visible terminal and leaves it open after
+execution.
 On a Windows system with WSL, also verify the default distribution, inline
 output and exit codes, quoted commands, cancellation, and the interactive
 prompt after a visible command. Check the error on a system without WSL.
@@ -319,6 +336,8 @@ application through the same key-handling code as the keyboard hook. The
 driver is compiled only with `debug_assertions`; release builds do not contain
 it. Debug mode is headless: it installs no keyboard or clipboard hooks, shows
 no tray icon and never displays or focuses Slint windows.
+Script invocations are recorded with their parsed arguments; the driver does
+not start the Boa worker.
 
 - `--debug` enables the driver. Its SQLite database defaults to
   `%TEMP%\ShortcutBuddyDebug`, or the directory given with `--data-dir <path>`;
@@ -349,12 +368,14 @@ with `cmd`:
 | `clipboard-get` | — | reads the simulated (or real) clipboard and reports `text`, `kind` (`text`/`image`/`empty`) and image metadata (`width`, `height`, `bytes`) |
 | `action` | `name`, optional `index`/`text`/`text2` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-buddybar`, `open-catalog-editor`, `open-settings`, `settings-set-delay`, `settings-set-scale`, `settings-set-animations` (`index` 0 on, 1 off, 2 Windows), `settings-set-language` (`index` 0 auto, 1 Italian, 2 English), `settings-tab`, `settings-toggle-capture`, `settings-toggle-images`, `settings-toggle-auto-update`, `settings-toggle-buddybar`, `settings-toggle-buddybar-mode` (`index` 0 compact, 1 expanded), `settings-toggle-buddybar-content`, `settings-toggle-buddybar-apps`, `settings-toggle-buddybar-close`, `settings-check-updates`, `settings-open-releases`, `settings-pick-shortcut-window`, `settings-pick-clipboard-window`, `settings-finish-window-pick` (with `index` as a simulated window id), `settings-cancel-window-pick`, `settings-retention-step`, `settings-max-entries-step`, `settings-max-history-step`, `settings-start-record`, `settings-record-key` (with `text` as the key token and `text2` = `down`/`up`), `settings-confirm-limit`, `settings-cancel-limit`, `settings-open-folder`, `settings-close`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `editor-upload-icon`, `editor-extract-icon`, `editor-reset-icon`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute`. The icon actions stage synthetic PNGs in simulated mode and never read personal files. Update checks use a synthetic newer release in simulated mode. |
 | `open-buddybar` | none | opens the command bar using synthetic app entries in simulated mode |
-| `buddybar-query` | `text` | updates Buddybar's clipboard, snippet, app, and catalog search results |
+| `buddybar-query` | `text` | updates Buddybar's clipboard, snippet, app, catalog, Shell, and Script results |
 | `buddybar-select` | `index` | executes the selected simulated result |
 | `buddybar-close` | none | closes Buddybar |
 | `action` (Shell settings) | `name` = `settings-toggle-buddybar-shell` or `settings-set-buddybar-shell-terminal` (`index` 0 PowerShell, 1 CMD, 2 WSL) | changes the Buddybar Shell preferences |
 | `action` (simulate Shell launch failure) | `name` = `buddybar-shell-unavailable`, `index` = 1 to fail or 0 to restore | simulates a missing shell executable for both routes |
 | `action` (Shell prefixes) | `name` = `settings-set-buddybar-shell-prefix`, `index` (0 inline, 1 terminal), `text` | saves the prefix if it is valid |
+| `action` (Script settings) | `name` = `settings-toggle-buddybar-scripts`, `settings-set-buddybar-script-prefix` (`text`), `settings-new-script`, or `settings-cancel-script` | toggles script routing, saves a non-colliding prefix, or opens/cancels a synthetic editor draft |
+| `focus` (Script editor) | `field` = `script-source` | focuses the editor so `key` exercises Tab, Shift+Tab, Enter and Undo without running a worker |
 | `wait` | `ms` | lets real timers (configured preview delay, 10 ms delivery) run |
 | `target-reset` | — | clears the `--real-io` target log |
 | `quit` | — | exits the app cleanly |

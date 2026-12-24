@@ -174,6 +174,7 @@ pub(crate) struct Runtime {
     pub(crate) opened: Vec<String>,
     pub(crate) shell_launches: Vec<(&'static str, Option<String>)>,
     pub(crate) inline_shell_runs: Vec<(&'static str, String)>,
+    pub(crate) script_runs: Vec<(String, Vec<String>)>,
     pub(crate) shell_unavailable: bool,
     pub(crate) real_target: Option<isize>,
 }
@@ -191,6 +192,7 @@ impl Runtime {
             opened: Vec::new(),
             shell_launches: Vec::new(),
             inline_shell_runs: Vec::new(),
+            script_runs: Vec::new(),
             shell_unavailable: false,
             real_target: None,
         }
@@ -218,6 +220,19 @@ impl Runtime {
             exit_code: Some(u32::from(!command.starts_with("echo "))),
             truncated: false,
         })
+    }
+
+    pub(super) fn run_script(&mut self, name: String, args: Vec<String>) -> shell::Output {
+        self.script_runs.push((name, args.clone()));
+        shell::Output {
+            text: if args.is_empty() {
+                "script completed".into()
+            } else {
+                args.join("\n")
+            },
+            exit_code: Some(0),
+            truncated: false,
+        }
     }
 
     pub(crate) fn key_down(&self, vk: u32) -> bool {
@@ -645,6 +660,8 @@ fn slint_target() -> Option<&'static str> {
             Some("catalog-editor")
         } else if runtime.snippet_editor_visible {
             Some("snippet-editor")
+        } else if runtime.settings_visible && runtime.settings_script_draft.is_some() {
+            Some("settings-script")
         } else if runtime.history_visible {
             Some("history")
         } else if runtime.session.is_visible() {
@@ -660,6 +677,7 @@ fn dispatch_to_slint(target: &str, text: &str, down: bool) {
         "buddybar" => ui::dispatch_buddybar_key(text, down),
         "catalog-editor" => ui::dispatch_catalog_key(text, down),
         "snippet-editor" | "history" => ui::dispatch_history_key(text, down),
+        "settings-script" => ui::dispatch_settings_key(text, down),
         "overlay" => ui::dispatch_overlay_key(text, down),
         _ => {}
     }
@@ -698,6 +716,7 @@ fn focus_field(field: &str) -> bool {
     match field {
         "snippet-title" | "snippet-content" | "snippet-tags" | "clipboard-content"
         | "clipboard-text" => ui::focus_snippet_field(field),
+        "script-source" => ui::focus_script_source(),
         "app-name" | "display-name" | "filter" | "shortcut-filter" | "profile-filter"
         | "description" => ui::focus_catalog_field(field),
         _ => false,
@@ -718,20 +737,29 @@ fn command_type(request: &Value) -> Value {
     {
         return json!({"ok": false, "error": format!("unknown field: {field}")});
     }
-    let (catalog_visible, snippet_visible, overlay_searching, history_visible, search_open) =
-        with_runtime(|runtime| {
-            (
-                runtime.catalog_editor_visible,
-                runtime.snippet_editor_visible,
-                runtime.session.is_searching(),
-                runtime.history_visible,
-                runtime.history_search_open,
-            )
-        });
+    let (
+        catalog_visible,
+        snippet_visible,
+        script_visible,
+        overlay_searching,
+        history_visible,
+        search_open,
+    ) = with_runtime(|runtime| {
+        (
+            runtime.catalog_editor_visible,
+            runtime.snippet_editor_visible,
+            runtime.settings_visible && runtime.settings_script_draft.is_some(),
+            runtime.session.is_searching(),
+            runtime.history_visible,
+            runtime.history_search_open,
+        )
+    });
     let target = if catalog_visible {
         "catalog-editor"
     } else if snippet_visible {
         "snippet-editor"
+    } else if script_visible {
+        "settings-script"
     } else if overlay_searching {
         "overlay-search"
     } else if history_visible && search_open {
@@ -740,7 +768,7 @@ fn command_type(request: &Value) -> Value {
         "none"
     };
     match target {
-        "catalog-editor" | "snippet-editor" => {
+        "catalog-editor" | "snippet-editor" | "settings-script" => {
             for character in text.chars() {
                 let piece = character.to_string();
                 dispatch_to_slint(target, &piece, true);
@@ -1019,6 +1047,14 @@ fn run_action(request: &Value) -> Result<Value, String> {
                 .map(|()| Value::Null)
                 .map_err(str::to_owned);
         }
+        "settings-toggle-buddybar-scripts" => handle_settings_action(43, 0, "", ""),
+        "settings-new-script" => handle_settings_action(44, 0, "", ""),
+        "settings-cancel-script" => handle_settings_action(46, 0, "", ""),
+        "settings-set-buddybar-script-prefix" => {
+            return save_script_prefix(text)
+                .map(|()| Value::Null)
+                .map_err(str::to_owned);
+        }
         "open-catalog-editor" => open_catalog_editor(),
         "open-settings" => open_settings(),
         "settings-tab" => handle_settings_action(0, index, "", ""),
@@ -1177,6 +1213,8 @@ fn snapshot() -> Value {
             "buddybar_shell_output": shell.output,
             "buddybar_shell_status": shell.status,
             "buddybar_shell_message": shell.message,
+            "buddybar_scripts_enabled": runtime.settings.buddybar_scripts_enabled,
+            "buddybar_script_prefix": runtime.settings.buddybar_script_prefix,
             "history_destination": runtime.history_destination.map(|window| window.0),
             "snippet_editor_visible": runtime.snippet_editor_visible,
             "clipboard_editor_visible": matches!(
@@ -1299,6 +1337,7 @@ fn snapshot() -> Value {
                 "opened": debug.opened,
                 "shell_launches": debug.shell_launches,
                 "inline_shell_runs": debug.inline_shell_runs,
+                "script_runs": debug.script_runs,
                 "delivered": debug.delivered.iter().map(|delivery| json!({
                     "destination": delivery.destination.map(|window| window.0),
                     "label": delivery.label,

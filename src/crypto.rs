@@ -17,6 +17,7 @@ pub(crate) const SNIPPET_TITLE: &[u8] = b"shortcutbuddy.v1.snippets.title";
 pub(crate) const SNIPPET_CONTENT: &[u8] = b"shortcutbuddy.v1.snippets.content";
 pub(crate) const SNIPPET_TAG: &[u8] = b"shortcutbuddy.v1.snippet_tags.tag";
 pub(crate) const SNIPPET_TAG_NORMALIZED: &[u8] = b"shortcutbuddy.v1.snippet_tags.normalized";
+pub(crate) const SCRIPT_SOURCE: &[u8] = b"shortcutbuddy.v1.buddybar_scripts.source";
 
 #[derive(Debug)]
 pub(crate) enum CryptoError {

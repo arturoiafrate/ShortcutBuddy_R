@@ -1152,6 +1152,27 @@ function Test-SettingsMode {
         Assert-True ($s.settings.animations_mode -eq 2 -and $s.settings.capture_images -eq $true) 'settings view exposes animation and image capture defaults'
         Assert-True ($s.settings.auto_update_check -eq $false) 'settings exposes automatic update checks as off'
         Assert-True ($s.settings.history_summary -like 'Cronologia: 0 voci*') 'settings view summarizes empty history'
+        Invoke-Action $app 'settings-new-script' | Out-Null
+        $before = (Get-State $app).settings.script_source_draft
+        Invoke-Command $app 'focus' @{ field = 'script-source' } | Out-Null
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.settings.script_editor_open -and $s.settings.script_source_draft.Length -eq $before.Length + 4) 'script editor Tab inserts indentation'
+        Invoke-Command $app 'key' @{ key = 'Ctrl'; action = 'down' } | Out-Null
+        Tap-Key $app 'Z'
+        Invoke-Command $app 'key' @{ key = 'Ctrl'; action = 'up' } | Out-Null
+        Assert-True ((Get-State $app).settings.script_source_draft -eq $before) 'script editor Undo reverses indentation'
+        Tap-Key $app 'Tab'
+        Invoke-Command $app 'key' @{ key = 'Shift'; action = 'down' } | Out-Null
+        Tap-Key $app 'Tab'
+        Invoke-Command $app 'key' @{ key = 'Shift'; action = 'up' } | Out-Null
+        Assert-True ((Get-State $app).settings.script_source_draft -eq $before) 'script editor Shift+Tab removes indentation'
+        Tap-Key $app 'Tab'
+        Tap-Key $app 'Enter'
+        $s = Get-State $app
+        Assert-True ($s.settings.script_source_draft.Length -gt $before.Length + 4 -and $s.settings.script_source_draft.Contains("`n")) 'script editor Enter keeps indentation'
+        Invoke-Action $app 'settings-cancel-script' | Out-Null
+        Assert-True (!(Get-State $app).settings.script_editor_open) 'cancelling script editor keeps settings open'
         Invoke-Action $app 'settings-tab' @{ index = 3 } | Out-Null
         Invoke-Action $app 'settings-check-updates' | Out-Null
         $s = Get-State $app
@@ -1593,6 +1614,32 @@ function Test-BuddybarMode {
         Assert-True ($s.debug.delivered.Count -eq ($before + 1) -and $s.runtime.buddybar_visible -eq $false) 'Buddybar cancels snippet delivery after a focus change'
 
         Assert-True (!$s.runtime.buddybar_shell_enabled -and $s.runtime.buddybar_shell_terminal -eq 'powershell') 'Shell starts disabled with PowerShell selected'
+        Assert-True (!$s.runtime.buddybar_scripts_enabled -and $s.runtime.buddybar_script_prefix -eq '.exec') 'Script starts disabled with .exec prefix'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.exec sample' } | Out-Null
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_scripts_enabled -and $s.runtime.buddybar_result_count -eq 0 -and $s.debug.script_runs.Count -eq 0) 'disabled Script cannot run'
+        Invoke-Action $app 'settings-toggle-buddybar-scripts' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.exec sam' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) '.exec filters saved script names while typing'
+        Invoke-Action $app 'buddybar-query' @{ text = '.exec sample arg1 "due parole"' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.script_runs.Count -eq 1 -and $s.debug.script_runs[0][0] -eq 'sample' -and ($s.debug.script_runs[0][1] -join '|') -eq 'arg1|due parole') '.exec passes quoted arguments as separate strings'
+        Assert-True ($s.runtime.buddybar_shell_output -eq "arg1`ndue parole" -and $s.runtime.buddybar_shell_status -match ': 0$') 'script output and exit code appear in Buddybar'
+        Invoke-Action $app 'buddybar-query' @{ text = '.exec sample "unfinished' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.script_runs.Count -eq 1 -and $s.runtime.buddybar_result_count -eq 0) 'incomplete script arguments do not execute'
+        Invoke-Action $app 'settings-set-buddybar-script-prefix' @{ text = '.run' } | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.exec sample' } | Out-Null
+        Tap-Key $app 'Enter'
+        Assert-True ((Get-State $app).debug.script_runs.Count -eq 1) 'former script prefix is no longer routed'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.RUN sample' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1) 'custom script prefix matches case insensitively'
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+
         Invoke-Action $app 'open-buddybar' | Out-Null
         Invoke-Action $app 'buddybar-query' @{ text = '> echo hello' } | Out-Null
         Invoke-Command $app 'key' @{ key = 'Enter' } | Out-Null
@@ -1680,6 +1727,7 @@ function Test-BuddybarMode {
         $app = Start-DebugApp $dataDir
         $s = Get-State $app
         Assert-True ($s.runtime.buddybar_shell_enabled -and $s.runtime.buddybar_shell_terminal -eq 'wsl') 'WSL selection survives restart'
+        Assert-True ($s.runtime.buddybar_scripts_enabled -and $s.runtime.buddybar_script_prefix -eq '.run') 'Script settings survive restart'
         Assert-True ($s.runtime.buddybar_shell_inline_prefix -eq '!' -and $s.runtime.buddybar_shell_terminal_prefix -eq '.term') 'both Shell prefixes survive restart'
         Invoke-Command $app 'quit' | Out-Null
         Assert-True ($app.Process.WaitForExit(5000)) 'restarted Buddybar app exits'

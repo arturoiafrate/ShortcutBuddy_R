@@ -1,5 +1,6 @@
 use crate::{
     app::{self, Action, Key, MonitorState, Session, WindowId},
+    buddybar_script,
     shortcuts::{self, Key as ShortcutKey, KeyEvent, NamedKey},
     ui::{
         self, BuddybarRowView, BuddybarShellView, CatalogEditorView, CatalogProfileRowView,
@@ -169,6 +170,9 @@ struct Runtime {
     settings_picker: Option<SettingsExclusionKind>,
     settings_transfer_status: String,
     settings_transfer_status_error: bool,
+    settings_script_edit_id: Option<i64>,
+    settings_script_draft: Option<(String, String, String)>,
+    settings_script_delete_id: Option<i64>,
     update_checking: bool,
     update_check_id: u64,
     update_result: Option<Result<update::CheckResult, ()>>,
@@ -251,6 +255,7 @@ enum BuddybarTarget {
     Application(String),
     Shell(Option<String>),
     InlineShell(String),
+    Script(i64, Vec<String>),
     Catalog,
     History,
     SnippetSearch,
@@ -579,9 +584,20 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui::init_settings(
         |action, index, first, second| handle_settings_action(action, index, &first, &second),
         |index, prefix| save_shell_prefix(index, &prefix).err().unwrap_or("").into(),
+        |prefix| save_script_prefix(&prefix).err().unwrap_or("").into(),
+        |name, description, source| {
+            save_script(&name, &description, &source)
+                .err()
+                .unwrap_or("")
+                .into()
+        },
         || {
-            close_settings();
-            slint::CloseRequestResponse::HideWindow
+            if ui::request_settings_close() {
+                close_settings();
+                slint::CloseRequestResponse::HideWindow
+            } else {
+                slint::CloseRequestResponse::KeepWindowShown
+            }
         },
     )?;
     if debug_active {
@@ -639,6 +655,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             settings_picker: None,
             settings_transfer_status: String::new(),
             settings_transfer_status_error: false,
+            settings_script_edit_id: None,
+            settings_script_draft: None,
+            settings_script_delete_id: None,
             update_checking: false,
             update_check_id: 0,
             update_result: None,
@@ -1655,6 +1674,9 @@ fn open_settings() {
         runtime.settings_feedback_error = false;
         runtime.settings_transfer_status.clear();
         runtime.settings_transfer_status_error = false;
+        runtime.settings_script_edit_id = None;
+        runtime.settings_script_draft = None;
+        runtime.settings_script_delete_id = None;
         runtime.settings_pending_limit = None;
         runtime.settings_shortcut_exclusion_draft.clear();
         runtime.settings_clipboard_exclusion_draft.clear();
@@ -1725,6 +1747,9 @@ fn finish_settings_action() {
     refresh_settings_view();
     if with_runtime(|runtime| runtime.settings_visible)
         && with_runtime(|runtime| runtime.settings_pending_limit.is_none())
+        && !with_runtime(|runtime| {
+            runtime.settings_script_draft.is_some() || runtime.settings_script_delete_id.is_some()
+        })
     {
         ui::focus_settings_scope();
     }
@@ -1794,6 +1819,7 @@ fn settings_hotkey_error_message(error: settings::HotkeyError) -> String {
 }
 
 fn settings_view(runtime: &Runtime) -> SettingsView {
+    let scripts = runtime.history.buddybar_scripts();
     let stats = runtime.history.history_stats().unwrap_or_default();
     let recording = runtime
         .settings_recording
@@ -1894,7 +1920,11 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
     };
     SettingsView {
         tab: runtime.settings_tab,
-        error_text: runtime.settings_error.clone(),
+        error_text: if scripts.is_err() {
+            crate::lang::t("Impossibile leggere gli script salvati.").into()
+        } else {
+            runtime.settings_error.clone()
+        },
         hold_delay: runtime.settings.hold_delay_ms(),
         hold_delay_text: format!("{} ms", runtime.settings.hold_delay_ms()),
         overlay_scale: runtime.settings.overlay_scale_percent(),
@@ -1960,6 +1990,34 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
             .buddybar_shell_prefixes
             .get(ShellRoute::Terminal)
             .into(),
+        buddybar_scripts_enabled: runtime.settings.buddybar_scripts_enabled,
+        buddybar_script_prefix: runtime.settings.buddybar_script_prefix.clone(),
+        buddybar_scripts: scripts.map_or_else(
+            |_| Vec::new(),
+            |scripts| {
+                scripts
+                    .into_iter()
+                    .map(|script| (script.name, script.description))
+                    .collect()
+            },
+        ),
+        script_editor_open: runtime.settings_script_draft.is_some(),
+        script_editor_name: runtime
+            .settings_script_draft
+            .as_ref()
+            .map_or("", |draft| draft.0.as_str())
+            .into(),
+        script_editor_description: runtime
+            .settings_script_draft
+            .as_ref()
+            .map_or("", |draft| draft.1.as_str())
+            .into(),
+        script_editor_source: runtime
+            .settings_script_draft
+            .as_ref()
+            .map_or("", |draft| draft.2.as_str())
+            .into(),
+        script_delete_open: runtime.settings_script_delete_id.is_some(),
         shortcut_exclusions: runtime.settings.shortcut_exclusions().names().to_vec(),
         clipboard_exclusions: runtime.settings.clipboard_exclusions().names().to_vec(),
         shortcut_exclusion_draft: runtime.settings_shortcut_exclusion_draft.clone(),
@@ -2972,9 +3030,66 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
                 );
             });
         }
+        43 => {
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                candidate.buddybar_scripts_enabled = !candidate.buddybar_scripts_enabled;
+                let value = candidate.buddybar_scripts_enabled.to_string();
+                save_settings_candidate(
+                    runtime,
+                    candidate,
+                    settings::BUDDYBAR_SCRIPTS_ENABLED_KEY,
+                    &value,
+                );
+            });
+        }
+        44 => with_runtime(|runtime| {
+            runtime.settings_script_edit_id = None;
+            runtime.settings_script_draft = Some((
+                String::new(),
+                String::new(),
+                "export async function main(args) {\n  console.log(args);\n  return 0;\n}".into(),
+            ));
+        }),
+        45 => with_runtime(|runtime| {
+            if let Ok(index) = usize::try_from(index)
+                && let Ok(Some(script)) = runtime
+                    .history
+                    .buddybar_scripts()
+                    .map(|scripts| scripts.into_iter().nth(index))
+            {
+                runtime.settings_script_edit_id = Some(script.id);
+                runtime.settings_script_draft =
+                    Some((script.name, script.description, script.source));
+            }
+        }),
+        46 => with_runtime(|runtime| {
+            runtime.settings_script_draft = None;
+            runtime.settings_script_edit_id = None;
+        }),
+        47 => with_runtime(|runtime| {
+            if let Ok(index) = usize::try_from(index)
+                && let Ok(Some(script)) = runtime
+                    .history
+                    .buddybar_scripts()
+                    .map(|scripts| scripts.into_iter().nth(index))
+            {
+                runtime.settings_script_delete_id = Some(script.id);
+            }
+        }),
+        48 => with_runtime(|runtime| {
+            if let Some(id) = runtime.settings_script_delete_id {
+                if runtime.history.delete_buddybar_script(id).is_ok() {
+                    runtime.settings_script_delete_id = None;
+                } else {
+                    runtime.settings_error = settings_save_error().into();
+                }
+            }
+        }),
+        49 => with_runtime(|runtime| runtime.settings_script_delete_id = None),
         _ => {}
     }
-    if matches!(action, 41 | 42) {
+    if matches!(action, 41..=43) {
         refresh_buddybar_after_shell_setting();
     }
     if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
@@ -2998,6 +3113,9 @@ fn save_shell_prefix(index: i32, prefix: &str) -> Result<(), &'static str> {
                     ShellPrefixError::Duplicate => "Usa un prefisso diverso dall’altro.",
                 })
             })?;
+        if prefix.eq_ignore_ascii_case(&candidate.buddybar_script_prefix) {
+            return Err(crate::lang::t("Questo prefisso è già in uso."));
+        }
         if save_settings_candidate(runtime, candidate, route.preference_key(), prefix) {
             Ok(true)
         } else {
@@ -3010,6 +3128,78 @@ fn save_shell_prefix(index: i32, prefix: &str) -> Result<(), &'static str> {
         refresh_buddybar_after_shell_setting();
     }
     Ok(())
+}
+
+fn save_script_prefix(prefix: &str) -> Result<(), &'static str> {
+    let changed = with_runtime(|runtime| {
+        if runtime.settings.buddybar_script_prefix == prefix {
+            return Ok(false);
+        }
+        let mut candidate = runtime.settings.clone();
+        candidate.set_script_prefix(prefix).map_err(|error| {
+            crate::lang::t(match error {
+                ShellPrefixError::Invalid => "Inserisci un prefisso senza spazi.",
+                ShellPrefixError::Duplicate => "Questo prefisso è già in uso.",
+            })
+        })?;
+        if save_settings_candidate(
+            runtime,
+            candidate,
+            settings::BUDDYBAR_SCRIPT_PREFIX_KEY,
+            prefix,
+        ) {
+            Ok(true)
+        } else {
+            runtime.settings_error.clear();
+            Err(settings_save_error())
+        }
+    })?;
+    if changed {
+        refresh_settings_view();
+    }
+    Ok(())
+}
+
+fn save_script(name: &str, description: &str, source: &str) -> Result<(), &'static str> {
+    let name = name.trim();
+    if name.is_empty()
+        || !name.is_ascii()
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    {
+        return Err(crate::lang::t(
+            "Usa solo lettere, numeri, trattino o underscore.",
+        ));
+    }
+    if source.is_empty() || source.len() > 256 * 1024 || description.len() > 1024 {
+        return Err(crate::lang::t("Script o descrizione non validi."));
+    }
+    let mut context = boa_engine::Context::default();
+    if boa_engine::Module::parse(boa_engine::Source::from_bytes(source), None, &mut context)
+        .is_err()
+    {
+        return Err(crate::lang::t(
+            "Il codice JavaScript contiene errori di sintassi.",
+        ));
+    }
+    let result = with_runtime(|runtime| {
+        let id = runtime.settings_script_edit_id;
+        runtime
+            .history
+            .save_buddybar_script(id, name, description.trim(), source)
+    });
+    match result {
+        Ok(Some(_)) => {
+            with_runtime(|runtime| {
+                runtime.settings_script_draft = None;
+                runtime.settings_script_edit_id = None;
+            });
+            refresh_settings_view();
+            Ok(())
+        }
+        _ => Err(settings_save_error()),
+    }
 }
 
 fn refresh_buddybar_after_shell_setting() {
@@ -6260,6 +6450,75 @@ fn refresh_buddybar_view() {
         let mut targets = Vec::new();
         let compact = runtime.settings.buddybar_mode() == settings::BuddybarMode::Compact;
         let prefixes = &runtime.settings.buddybar_shell_prefixes;
+        if let Some(script_tokens) =
+            buddybar_script::parse_command(&query, &runtime.settings.buddybar_script_prefix)
+        {
+            let message = if !runtime.settings.buddybar_scripts_enabled {
+                crate::lang::t("Attiva Script in Impostazioni → Buddybar → Azioni disponibili.")
+            } else if script_tokens.is_err() {
+                crate::lang::t("Virgolette o escape non completati.")
+            } else {
+                ""
+            };
+            if !message.is_empty() {
+                runtime.buddybar_targets.clear();
+                runtime.buddybar_selected = 0;
+                let mut view = buddybar_shell_view(runtime, message);
+                view.request = true;
+                view.inline = true;
+                return (query, 0, compact, rows, view);
+            }
+            let tokens = script_tokens.expect("validated script tokens");
+            let name_query = tokens.first().map_or("", String::as_str);
+            match runtime.history.buddybar_scripts() {
+                Ok(scripts) => {
+                    for script in scripts.into_iter().filter(|script| {
+                        script
+                            .name
+                            .to_lowercase()
+                            .starts_with(&name_query.to_lowercase())
+                    }) {
+                        let args = tokens.iter().skip(1).cloned().collect::<Vec<_>>();
+                        let detail = if script.description.is_empty() {
+                            crate::lang::t("Script JavaScript").to_owned()
+                        } else {
+                            script.description
+                        };
+                        targets.push(BuddybarTarget::Script(script.id, args));
+                        rows.push(BuddybarRowView {
+                            title: script.name,
+                            detail,
+                            target: (targets.len() - 1) as i32,
+                            kind: 4,
+                            section: crate::lang::t("SCRIPT").into(),
+                            section_start: rows.is_empty(),
+                            icon: None,
+                            glyph: "›_".into(),
+                        });
+                    }
+                }
+                Err(_) => {
+                    let mut view = buddybar_shell_view(
+                        runtime,
+                        crate::lang::t("Impossibile leggere gli script salvati."),
+                    );
+                    view.request = true;
+                    view.inline = true;
+                    return (query, 0, compact, rows, view);
+                }
+            }
+            runtime.buddybar_targets = targets;
+            runtime.buddybar_selected = 0;
+            let mut view = buddybar_shell_view(runtime, "");
+            if !name_query.is_empty() && rows.is_empty() {
+                view.message = crate::lang::t("Nessuno script corrispondente.").into();
+            } else if name_query.is_empty() && rows.is_empty() {
+                view.message = crate::lang::t("Nessuno script salvato.").into();
+            }
+            view.request = true;
+            view.inline = true;
+            return (query, 0, compact, rows, view);
+        }
         if let Some((route, command)) = prefixes.request(&query) {
             let inline = route == ShellRoute::Inline;
             let message = if !runtime.settings.buddybar_shell_enabled {
@@ -6789,6 +7048,7 @@ fn execute_buddybar_selection(index: i32) {
             }
         }
         Some(BuddybarTarget::InlineShell(command)) => start_inline_shell(command),
+        Some(BuddybarTarget::Script(id, args)) => start_buddybar_script(id, args),
         None => {}
     }
 }
@@ -6845,6 +7105,71 @@ fn start_inline_shell(command: String) {
         .is_err()
     {
         finish_inline_shell(&cancelled, Err(()));
+    }
+}
+
+fn start_buddybar_script(id: i64, args: Vec<String>) {
+    let Some((_name, source, token)) = with_runtime(|runtime| {
+        if !runtime.settings.buddybar_scripts_enabled
+            || matches!(runtime.buddybar_inline_shell, Some(InlineShell::Running(_)))
+        {
+            return None;
+        }
+        let script = runtime
+            .history
+            .buddybar_scripts()
+            .ok()?
+            .into_iter()
+            .find(|script| script.id == id)?;
+        let token = Arc::new(AtomicBool::new(false));
+        runtime.buddybar_inline_shell = Some(InlineShell::Running(token.clone()));
+        Some((script.name, script.source, token))
+    }) else {
+        return;
+    };
+
+    #[cfg(debug_assertions)]
+    if let Some(output) = with_runtime(|runtime| {
+        runtime
+            .debug
+            .as_mut()
+            .map(|debug| debug.run_script(_name.clone(), args.clone()))
+    }) {
+        finish_inline_shell(&token, Ok(output));
+        return;
+    }
+
+    refresh_buddybar_view();
+    let worker_token = token.clone();
+    if std::thread::Builder::new()
+        .name("buddybar-script".into())
+        .spawn(move || {
+            let result = Ok(
+                match buddybar_script::invoke_worker(&source, &args, &worker_token) {
+                    Ok(output) => shell::Output {
+                        text: output.text,
+                        exit_code: output.exit_code,
+                        truncated: false,
+                    },
+                    Err(_) => shell::Output {
+                        text: crate::lang::t("Impossibile avviare lo script.").into(),
+                        exit_code: Some(1),
+                        truncated: false,
+                    },
+                },
+            );
+            on_ui_thread(move || finish_inline_shell(&worker_token, result));
+        })
+        .is_err()
+    {
+        finish_inline_shell(
+            &token,
+            Ok(shell::Output {
+                text: crate::lang::t("Impossibile avviare lo script.").into(),
+                exit_code: Some(1),
+                truncated: false,
+            }),
+        );
     }
 }
 

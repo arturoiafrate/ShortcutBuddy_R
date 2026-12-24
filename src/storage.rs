@@ -22,7 +22,8 @@ const CONTENT_KIND_SCHEMA_VERSION: i64 = 8;
 const ENCRYPTED_SCHEMA_VERSION: i64 = 9;
 const ICONS_SCHEMA_VERSION: i64 = 10;
 const IMAGE_SCHEMA_VERSION: i64 = 11;
-const SCHEMA_VERSION: i64 = IMAGE_SCHEMA_VERSION;
+const SCRIPTS_SCHEMA_VERSION: i64 = 12;
+const SCHEMA_VERSION: i64 = SCRIPTS_SCHEMA_VERSION;
 const SCRUB_PENDING_KEY: &str = "encryption_scrub_pending";
 
 pub(crate) const fn encrypted_schema_version() -> i64 {
@@ -67,6 +68,23 @@ pub(crate) struct Snippet {
     pub(crate) updated_at: i64,
     pub(crate) tags: Vec<Tag>,
 }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct BuddybarScript {
+    pub(crate) id: i64,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) source: String,
+}
+
+pub(crate) const SAMPLE_SCRIPT: &str = r#"export async function main(args) {
+  if (args.length === 0) {
+    console.log("Uso: .exec sample <argomenti...>");
+    return 0;
+  }
+  args.forEach((arg, index) => console.log(`${index}: ${arg}`));
+  return 0;
+}"#;
 
 #[derive(Clone, Debug)]
 pub(crate) struct SavedCapture {
@@ -276,7 +294,29 @@ impl History {
                      SELECT id, 'text', text_cipher, byte_len, captured_at, is_pinned, content_kind
                      FROM clipboard_history;
                  DROP TABLE clipboard_history;
-                 ALTER TABLE clipboard_history_v11 RENAME TO clipboard_history;",
+                  ALTER TABLE clipboard_history_v11 RENAME TO clipboard_history;",
+            )?;
+        }
+        if schema_version < SCRIPTS_SCHEMA_VERSION {
+            connection.execute_batch(
+                "CREATE TABLE buddybar_scripts (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                    description TEXT NOT NULL,
+                    source_cipher BLOB NOT NULL
+                );",
+            )?;
+            let source = cipher
+                .seal(SAMPLE_SCRIPT, crypto::SCRIPT_SOURCE)
+                .map_err(crypto_error)?;
+            connection.execute(
+                "INSERT INTO buddybar_scripts (name, description, source_cipher)
+                 VALUES (?1, ?2, ?3)",
+                params![
+                    "sample",
+                    "Esempio: argomenti, output e codice di uscita",
+                    source
+                ],
             )?;
         }
         connection.execute_batch(&format!(
@@ -1427,6 +1467,59 @@ impl History {
             != 0)
     }
 
+    pub(crate) fn buddybar_scripts(&self) -> rusqlite::Result<Vec<BuddybarScript>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, name, description, source_cipher FROM buddybar_scripts ORDER BY name COLLATE NOCASE",
+        )?;
+        statement
+            .query_map([], |row| {
+                let source: Vec<u8> = row.get(3)?;
+                Ok(BuddybarScript {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    source: self
+                        .cipher
+                        .open(&source, crypto::SCRIPT_SOURCE)
+                        .map_err(crypto_error)?,
+                })
+            })?
+            .collect()
+    }
+
+    pub(crate) fn save_buddybar_script(
+        &self,
+        id: Option<i64>,
+        name: &str,
+        description: &str,
+        source: &str,
+    ) -> rusqlite::Result<Option<i64>> {
+        let sealed = self
+            .cipher
+            .seal(source, crypto::SCRIPT_SOURCE)
+            .map_err(crypto_error)?;
+        if let Some(id) = id {
+            let count = self.connection.execute(
+                "UPDATE buddybar_scripts SET name = ?1, description = ?2, source_cipher = ?3 WHERE id = ?4",
+                params![name, description, sealed, id],
+            )?;
+            Ok((count != 0).then_some(id))
+        } else {
+            self.connection.execute(
+                "INSERT INTO buddybar_scripts (name, description, source_cipher) VALUES (?1, ?2, ?3)",
+                params![name, description, sealed],
+            )?;
+            Ok(Some(self.connection.last_insert_rowid()))
+        }
+    }
+
+    pub(crate) fn delete_buddybar_script(&self, id: i64) -> rusqlite::Result<bool> {
+        Ok(self
+            .connection
+            .execute("DELETE FROM buddybar_scripts WHERE id = ?1", [id])?
+            != 0)
+    }
+
     pub(crate) fn snippets(&self) -> rusqlite::Result<Vec<Snippet>> {
         let cipher = &self.cipher;
         let mut statement = self.connection.prepare(
@@ -2077,6 +2170,76 @@ mod tests {
 
     fn open(path: &std::path::Path) -> History {
         History::open(path, test_cipher()).unwrap()
+    }
+
+    #[test]
+    fn buddybar_scripts_seed_once_encrypt_source_and_preserve_local_changes() {
+        let db = TempDb::new();
+        let history = open(&db.0);
+        let sample = history.buddybar_scripts().unwrap().remove(0);
+        assert_eq!(sample.name, "sample");
+        assert_eq!(sample.source, SAMPLE_SCRIPT);
+        let sealed: Vec<u8> = history
+            .connection
+            .query_row(
+                "SELECT source_cipher FROM buddybar_scripts WHERE id = ?1",
+                [sample.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            !sealed
+                .windows(b"export".len())
+                .any(|bytes| bytes == b"export")
+        );
+        let other = history
+            .save_buddybar_script(None, "demo", "desc", "export function main() { return 0; }")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            history
+                .save_buddybar_script(Some(-1), "missing", "", SAMPLE_SCRIPT)
+                .unwrap(),
+            None
+        );
+        assert!(
+            history
+                .save_buddybar_script(None, "DEMO", "", SAMPLE_SCRIPT)
+                .is_err()
+        );
+        assert_eq!(history.buddybar_scripts().unwrap().len(), 2);
+        history
+            .save_buddybar_script(Some(other), "renamed", "updated", SAMPLE_SCRIPT)
+            .unwrap();
+        assert!(
+            history
+                .save_buddybar_script(Some(other), "SAMPLE", "", SAMPLE_SCRIPT)
+                .is_err()
+        );
+        assert_eq!(history.buddybar_scripts().unwrap()[0].name, "renamed");
+        assert!(history.delete_buddybar_script(sample.id).unwrap());
+        drop(history);
+
+        let history = open(&db.0);
+        let scripts = history.buddybar_scripts().unwrap();
+        assert_eq!(scripts.len(), 1);
+        assert_eq!(scripts[0].name, "renamed");
+        assert_eq!(scripts[0].source, SAMPLE_SCRIPT);
+        assert!(!history.delete_buddybar_script(sample.id).unwrap());
+    }
+
+    #[test]
+    fn buddybar_script_tampering_is_reported_without_replacing_source() {
+        let db = TempDb::new();
+        let history = open(&db.0);
+        history
+            .connection
+            .execute(
+                "UPDATE buddybar_scripts SET source_cipher = X'00' WHERE name = 'sample'",
+                [],
+            )
+            .unwrap();
+        assert!(history.buddybar_scripts().is_err());
     }
 
     fn insert_clipboard_at(history: &History, text: &str, captured_at: i64, pinned: bool) -> i64 {
@@ -3510,6 +3673,7 @@ mod tests {
             .unwrap()
             .execute_batch(
                 "DROP TABLE application_icons;
+                 DROP TABLE buddybar_scripts;
                  DROP TABLE clipboard_history;
                  CREATE TABLE clipboard_history (
                      id INTEGER PRIMARY KEY AUTOINCREMENT,

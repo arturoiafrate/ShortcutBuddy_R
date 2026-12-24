@@ -1079,7 +1079,7 @@
       gap: 22px;
       padding: 12px 14px;
     }
-    .setting-row + .setting-row, .setting-row + .shell-module { border-top: 1px solid #ffffff0b; }
+    .setting-row + .setting-row { border-top: 1px solid #ffffff0b; }
     .setting-copy { min-width: 0; flex: 1; }
     .setting-copy label, .setting-copy strong { display: block; color: #dce2ff; font-size: 12px; font-weight: 600; }
     .setting-copy p { margin: 3px 0 0; color: var(--muted); font-size: 10.5px; line-height: 1.45; }
@@ -1119,7 +1119,7 @@
     }
     .shell-prefixes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }
     .shell-prefixes > p { grid-column: 1 / -1; }
-    .shell-prefixes input {
+    .shell-prefixes input, .script-prefix input {
       width: 100%;
       height: 34px;
       margin-top: 5px;
@@ -1130,9 +1130,40 @@
       color: var(--text);
       font: 12px Consolas, monospace;
     }
-    .shell-prefixes input:focus-visible { outline: 2px solid #8296ff88; }
-    .shell-prefixes input[aria-invalid="true"] { border-color: #f43f5e88; }
-    .shell-prefixes .shell-prefix-error { color: #fda4af; }
+    .shell-prefixes input:focus-visible, .script-prefix input:focus-visible { outline: 2px solid #8296ff88; }
+    .setting-copy input[aria-invalid="true"] { border-color: #f43f5e88; }
+    .setting-copy .shell-prefix-error { color: #fda4af; }
+    .script-manager { display: grid; gap: 9px; margin-top: 12px; }
+    .script-manager-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .script-manager-head strong { color: #dce2ff; font-size: 11px; }
+    .script-manager-head p { margin: 2px 0 0; color: var(--muted); font-size: 9.5px; }
+    .script-manager-list { display: grid; gap: 5px; }
+    .script-manager-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 9px;
+      border: 1px solid #ffffff0b;
+      border-radius: 8px;
+      background: #ffffff03;
+    }
+    .script-manager-item > span { min-width: 0; flex: 1; }
+    .script-manager-item strong { display: block; color: #dce2ff; font: 11px Consolas, monospace; }
+    .script-manager-item small { display: block; color: var(--muted); font-size: 9px; }
+    .script-manager-item button, .script-manager-head button {
+      padding: 5px 8px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      color: var(--muted);
+      background: #ffffff05;
+      cursor: pointer;
+      font: inherit;
+      font-size: 9px;
+    }
+    .script-manager-item button:hover, .script-manager-head button:hover { color: var(--text); background: #ffffff0c; }
+    #script-editor textarea { min-height: 145px; font: 12px/1.5 Consolas, monospace; }
+    .snippet-dialog .script-editor-error { margin: 0; color: #fda4af; }
+    #script-save { background: #778afa22; }
     .setting-value {
       min-width: 70px;
       color: #dce2ff;
@@ -1590,6 +1621,11 @@
     .command-shell-action { width: 100%; text-align: left; cursor: pointer; }
     .command-shell-action:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     .command-shell-action code { color: #b7c5ff; font: 12px Consolas, monospace; overflow-wrap: anywhere; }
+    #command-exec-results { display: grid; gap: 4px; }
+    .command-exec-item { width: 100%; text-align: left; cursor: pointer; }
+    .command-exec-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .command-exec-item code { color: #b7c5ff; font: 11px Consolas, monospace; }
+    .command-exec-item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .command-message { margin: 0; padding: 8px; color: var(--muted); font-size: 12px; }
     #command-shell-feedback { color: var(--green); overflow-wrap: anywhere; }
     .command-shell-output {
@@ -2081,6 +2117,12 @@ ORDER BY created_at DESC;'>
                       <pre id="command-shell-text" tabindex="0" aria-label="Testo dell’output"></pre>
                     </section>
                   </div>
+                  <div id="command-exec-results" hidden aria-label="Script disponibili">
+                    <div class="command-label" id="command-exec-label">SCRIPT · .exec</div>
+                    <div id="command-exec-list"></div>
+                    <p class="command-message" id="command-exec-empty" role="status" hidden></p>
+                    <p class="command-message" id="command-exec-feedback" role="status" hidden></p>
+                  </div>
                   <div class="command-label">SHORTCUTBUDDY</div>
                   <div class="command-result selected">
                     <span class="command-app-icon clipboard" aria-hidden="true">▣</span>
@@ -2132,7 +2174,7 @@ ORDER BY created_at DESC;'>
               </section>
             </div>
           </div>
-          <p class="prototype-note">Attiva Shell in <b>Impostazioni → Buddybar → Azioni disponibili</b>. Prova <code data-shell-example="shellInlinePrefix">&gt; dir</code> per vedere l’output nella barra o <code data-shell-example="shellTerminalPrefix">.shell dir</code> per aprire il terminale. Premi Invio per confermare. Il mock simula entrambe le azioni.</p>
+          <p class="prototype-note">In <b>Impostazioni → Buddybar → Azioni disponibili</b>, attiva Shell per provare <code data-shell-example="shellInlinePrefix">&gt; dir</code> o <code data-shell-example="shellTerminalPrefix">.shell dir</code>. Attiva Script per vedere i suggerimenti digitando <code data-script-example="">.exec</code> seguito da uno spazio, oppure <code data-script-example=" sa">.exec sa</code> per filtrarli. Invio simula l’avvio dello script.</p>
         </section>
 
         <section class="page" id="settings">
@@ -2261,26 +2303,28 @@ ORDER BY created_at DESC;'>
                         <input type="checkbox" checked aria-label="Chiudi Buddybar dopo l’esecuzione">
                       </div>
                     </div>
-                    <header class="settings-pane-head" style="margin-top:18px">
-                      <h3>Azioni disponibili</h3>
-                      <p>Scegli quali risultati e azioni mostrare nella Buddybar.</p>
-                    </header>
-                    <div class="settings-group">
-                      <div class="setting-row">
-                        <div class="setting-copy">
-                          <strong>Azioni e contenuti ShortcutBuddy</strong>
-                          <p>Funzioni dell’app, clipboard, snippet e catalogo scorciatoie.</p>
+                    <section aria-labelledby="setting-actions-title">
+                      <header class="settings-pane-head" style="margin-top:18px">
+                        <h3 id="setting-actions-title">Azioni disponibili</h3>
+                        <p>Scegli quali risultati e azioni mostrare nella Buddybar.</p>
+                      </header>
+                      <div class="settings-group">
+                        <div class="setting-row">
+                          <div class="setting-copy">
+                            <strong>Azioni e contenuti ShortcutBuddy</strong>
+                            <p>Funzioni dell’app, clipboard, snippet e catalogo scorciatoie.</p>
+                          </div>
+                          <input type="checkbox" checked aria-label="Cerca azioni e contenuti ShortcutBuddy">
                         </div>
-                        <input type="checkbox" checked aria-label="Cerca azioni e contenuti ShortcutBuddy">
-                      </div>
-                      <div class="setting-row">
-                        <div class="setting-copy">
-                          <strong>App installate</strong>
-                          <p>Mostra icona e nome delle app disponibili e consente di avviarle.</p>
+                        <div class="setting-row">
+                          <div class="setting-copy">
+                            <strong>App installate</strong>
+                            <p>Mostra icona e nome delle app disponibili e consente di avviarle.</p>
+                          </div>
+                          <input type="checkbox" checked aria-label="Cerca e avvia app installate">
                         </div>
-                        <input type="checkbox" checked aria-label="Cerca e avvia app installate">
                       </div>
-                      <div class="shell-module" role="group" aria-label="Modulo Shell">
+                      <div class="settings-group shell-module" role="group" aria-label="Modulo Shell">
                         <div class="setting-row">
                           <div class="setting-copy">
                             <button class="shell-disclosure" id="setting-shell-details" type="button" aria-expanded="false" aria-controls="setting-shell-options"><span aria-hidden="true">▸</span> Shell</button>
@@ -2303,19 +2347,46 @@ ORDER BY created_at DESC;'>
                           <div class="setting-copy shell-prefixes">
                             <div>
                               <label for="setting-shell-inline-prefix">Prefisso per l’output nella Buddybar</label>
-                              <input id="setting-shell-inline-prefix" type="text" data-shell-prefix="shellInlinePrefix" value="&gt;" spellcheck="false" aria-describedby="shell-prefix-help setting-shell-inline-prefix-error">
+                              <input id="setting-shell-inline-prefix" type="text" data-command-prefix="shellInlinePrefix" value="&gt;" spellcheck="false" aria-describedby="shell-prefix-help setting-shell-inline-prefix-error">
                               <p id="setting-shell-inline-prefix-error" class="shell-prefix-error" role="alert" hidden></p>
                             </div>
                             <div>
                               <label for="setting-shell-terminal-prefix">Prefisso per il terminale visibile</label>
-                              <input id="setting-shell-terminal-prefix" type="text" data-shell-prefix="shellTerminalPrefix" value=".shell" spellcheck="false" aria-describedby="shell-prefix-help setting-shell-terminal-prefix-error">
+                              <input id="setting-shell-terminal-prefix" type="text" data-command-prefix="shellTerminalPrefix" value=".shell" spellcheck="false" aria-describedby="shell-prefix-help setting-shell-terminal-prefix-error">
                               <p id="setting-shell-terminal-prefix-error" class="shell-prefix-error" role="alert" hidden></p>
                             </div>
                             <p id="shell-prefix-help">Scegli due prefissi diversi, senza spazi. Nella Buddybar, separa il prefisso dal comando con uno spazio.</p>
                           </div>
                         </div>
                       </div>
-                    </div>
+                      <div class="settings-group script-module" role="group" aria-labelledby="setting-scripts-details">
+                        <div class="setting-row">
+                          <div class="setting-copy">
+                            <button class="shell-disclosure" id="setting-scripts-details" type="button" aria-expanded="false" aria-controls="setting-scripts-options"><span aria-hidden="true">▸</span> Script</button>
+                            <p>Esegui script JavaScript salvati dalla Buddybar.</p>
+                          </div>
+                          <div class="shell-toggle">
+                            <span class="setting-value" id="setting-scripts-state">Disattivato</span>
+                            <button class="settings-switch" id="setting-scripts" type="button" role="switch" aria-checked="false" aria-label="Attiva Script"><span></span></button>
+                          </div>
+                        </div>
+                        <div class="shell-options" id="setting-scripts-options" hidden>
+                          <div class="setting-copy script-prefix">
+                            <label for="setting-script-prefix">Prefisso di avvio</label>
+                            <input id="setting-script-prefix" type="text" data-command-prefix="scriptPrefix" value=".exec" spellcheck="false" aria-describedby="setting-script-prefix-help setting-script-prefix-error">
+                            <p id="setting-script-prefix-help">Digita <code data-script-example="">.exec</code> seguito da uno spazio per vedere gli script.</p>
+                            <p id="setting-script-prefix-error" class="shell-prefix-error" role="alert" hidden></p>
+                          </div>
+                          <section class="script-manager" aria-labelledby="setting-scripts-title">
+                            <div class="script-manager-head">
+                              <div><strong id="setting-scripts-title">Script salvati</strong><p>Richiamali con <code data-script-example=" nome">.exec nome</code>; il testo dopo il nome passa come argomenti.</p></div>
+                              <button type="button" id="script-new">+ Nuovo</button>
+                            </div>
+                            <div class="script-manager-list" id="script-manager-list" aria-live="polite"></div>
+                          </section>
+                        </div>
+                      </div>
+                    </section>
                   </section>
 
                   <section class="settings-pane" id="settings-clipboard" aria-labelledby="settings-clipboard-title">
@@ -2555,6 +2626,47 @@ ORDER BY created_at DESC;'>
                 <div class="snippet-form-actions">
                   <button type="button" id="settings-limit-cancel">Annulla</button>
                   <button class="apply-limit" type="button" id="settings-limit-confirm">Applica e riduci</button>
+                </div>
+              </dialog>
+              <dialog class="snippet-dialog" id="script-editor-dialog" aria-labelledby="script-editor-title">
+                <h3 id="script-editor-title">Nuovo script</h3>
+                <p>Salva uno script JavaScript da richiamare nella Buddybar.</p>
+                <form class="snippet-form" id="script-editor" novalidate>
+                  <label class="form-field">
+                    <span class="field-label">Nome</span>
+                    <input name="name" placeholder="es. mio-script" required autocomplete="off" spellcheck="false">
+                    <span class="field-hint">Usa lettere, numeri, trattino o underscore. Il nome è univoco.</span>
+                  </label>
+                  <label class="form-field">
+                    <span class="field-label">Descrizione (facoltativa)</span>
+                    <input name="description" placeholder="Cosa fa lo script?" autocomplete="off">
+                  </label>
+                  <label class="form-field">
+                    <span class="field-label">Codice JavaScript</span>
+                    <textarea name="source" spellcheck="false" autocapitalize="off"></textarea>
+                    <span class="field-hint">Esporta <code>main(args)</code>. Gli argomenti arrivano come array di stringhe.</span>
+                  </label>
+                  <p class="script-editor-error" id="script-editor-error" role="alert" hidden></p>
+                  <div class="snippet-form-actions">
+                    <button type="button" id="script-cancel">Annulla</button>
+                    <button type="button" id="script-save">Salva script</button>
+                  </div>
+                </form>
+              </dialog>
+              <dialog class="snippet-dialog settings-dialog" id="script-discard-dialog" aria-labelledby="script-discard-title">
+                <h3 id="script-discard-title">Scartare le modifiche?</h3>
+                <p>Le modifiche non salvate andranno perse.</p>
+                <div class="snippet-form-actions">
+                  <button type="button" id="script-keep-editing">Continua a modificare</button>
+                  <button class="apply-limit" type="button" id="script-discard">Scarta modifiche</button>
+                </div>
+              </dialog>
+              <dialog class="snippet-dialog settings-dialog" id="script-delete-dialog" aria-labelledby="script-delete-title">
+                <h3 id="script-delete-title">Eliminare lo script?</h3>
+                <p id="script-delete-summary"></p>
+                <div class="snippet-form-actions">
+                  <button type="button" id="script-delete-cancel">Annulla</button>
+                  <button class="apply-limit" type="button" id="script-delete-confirm">Elimina</button>
                 </div>
               </dialog>
               <input type="file" id="shortcut-exclusion-file" accept=".exe" hidden>
@@ -4556,6 +4668,8 @@ ORDER BY created_at DESC;'>
       shellTerminal: "PowerShell",
       shellInlinePrefix: ">",
       shellTerminalPrefix: ".shell",
+      scriptsEnabled: false,
+      scriptPrefix: ".exec",
       capture: false,
       captureImages: true,
       retention: 30,
@@ -4570,6 +4684,23 @@ ORDER BY created_at DESC;'>
       shortcutExclusions: ["registrazione-demo.exe"],
       clipboardExclusions: ["banca-demo.exe", "password-demo.exe"]
     };
+    const buddyScripts = [{
+      name: "sample",
+      description: "Esempio: argomenti, output e codice di uscita",
+      source: `export async function main(args) {
+  if (args.length === 0) {
+    console.log("Uso: .exec sample <argomenti...>");
+    return 0;
+  }
+
+  args.forEach((arg, index) => console.log(\`\${index}: \${arg}\`));
+  return 0;
+}`
+    }];
+    let editingBuddyScript = null;
+    let scriptEditorOriginal = null;
+    let pendingBuddyScriptDelete = null;
+    let commandExecSelection = 0;
     const settingsHotkeyActions = ["pause", "history", "capture", "command"];
     const settingsHotkeyNames = {
       pause: "Pausa/riprendi promemoria",
@@ -4614,10 +4745,20 @@ ORDER BY created_at DESC;'>
     const commandShellHint = document.querySelector("#command-shell-hint");
     const commandShellFeedback = document.querySelector("#command-shell-feedback");
     const commandShellOutput = document.querySelector("#command-shell-output");
+    const commandExecResults = document.querySelector("#command-exec-results");
+    const commandExecList = document.querySelector("#command-exec-list");
+    const commandExecEmpty = document.querySelector("#command-exec-empty");
+    const scriptManagerList = document.querySelector("#script-manager-list");
+    const scriptEditorDialog = document.querySelector("#script-editor-dialog");
+    const scriptDiscardDialog = document.querySelector("#script-discard-dialog");
+    const scriptEditor = document.querySelector("#script-editor");
+    const scriptEditorError = document.querySelector("#script-editor-error");
     const settingsShellToggle = document.querySelector("#setting-shell");
     const shellTerminalButtons = [...document.querySelectorAll("[data-shell-terminal]")];
-    const shellPrefixInputs = [...document.querySelectorAll("[data-shell-prefix]")];
+    const scriptsToggle = document.querySelector("#setting-scripts");
+    const commandPrefixInputs = [...document.querySelectorAll("[data-command-prefix]")];
     const shellExamples = document.querySelectorAll("[data-shell-example]");
+    const scriptExamples = document.querySelectorAll("[data-script-example]");
     const settingsCaptureToggle = document.querySelector("#setting-capture");
     const settingsCaptureImagesToggle = document.querySelector("#setting-capture-images");
     const settingsFailToggle = document.querySelector("#settings-fail-toggle");
@@ -4695,6 +4836,92 @@ ORDER BY created_at DESC;'>
         empty.hidden = list.length > 0;
         container.hidden = list.length === 0;
       }
+    }
+
+    function renderBuddyScripts() {
+      scriptManagerList.innerHTML = buddyScripts.map(script => `
+        <div class="script-manager-item">
+          <span><strong>${settingsEscape(script.name)}</strong><small>${settingsEscape(script.description || "Nessuna descrizione")}</small></span>
+          <button type="button" data-script-edit="${settingsEscape(script.name)}">Modifica</button>
+          <button type="button" data-script-delete="${settingsEscape(script.name)}" aria-label="Elimina ${settingsEscape(script.name)}">Elimina</button>
+        </div>
+      `).join("") || '<p class="command-message">Nessuno script salvato.</p>';
+    }
+
+    function openBuddyScriptEditor(script = null) {
+      editingBuddyScript = script?.name ?? null;
+      document.querySelector("#script-editor-title").textContent = script ? "Modifica script" : "Nuovo script";
+      scriptEditor.reset();
+      scriptEditor.elements.name.value = script?.name ?? "";
+      scriptEditor.elements.description.value = script?.description ?? "";
+      scriptEditor.elements.source.value = script?.source ?? `export async function main(args) {
+  console.log(args);
+  return 0;
+}`;
+      scriptEditorOriginal = buddyScriptDraft();
+      scriptEditorError.hidden = true;
+      scriptEditorDialog.showModal();
+      scriptEditor.elements.name.focus();
+    }
+
+    function buddyScriptDraft() {
+      return JSON.stringify([
+        scriptEditor.elements.name.value,
+        scriptEditor.elements.description.value,
+        scriptEditor.elements.source.value
+      ]);
+    }
+
+    function cancelBuddyScriptEditor() {
+      if (buddyScriptDraft() === scriptEditorOriginal) scriptEditorDialog.close();
+      else scriptDiscardDialog.showModal();
+    }
+
+    function saveBuddyScript(event) {
+      event.preventDefault();
+      const name = scriptEditor.elements.name.value.trim();
+      const description = scriptEditor.elements.description.value.trim();
+      const source = scriptEditor.elements.source.value;
+      const duplicate = buddyScripts.some(script =>
+        script.name.toLowerCase() === name.toLowerCase() && script.name !== editingBuddyScript);
+      let error = "";
+      if (!/^[A-Za-z0-9_-]+$/.test(name)) error = "Usa solo lettere, numeri, trattino o underscore.";
+      else if (duplicate) error = "Esiste già uno script con questo nome.";
+      else if (!/export\s+(?:async\s+)?function\s+main\s*\(\s*args\s*\)/.test(source)) {
+        error = "Il codice deve esportare una funzione main(args).";
+      }
+      if (error) {
+        scriptEditorError.textContent = error;
+        scriptEditorError.hidden = false;
+        return;
+      }
+      const script = { name, description, source };
+      const index = buddyScripts.findIndex(item => item.name === editingBuddyScript);
+      if (index < 0) buddyScripts.push(script);
+      else buddyScripts[index] = script;
+      scriptEditorDialog.close();
+      renderBuddyScripts();
+      [...scriptManagerList.querySelectorAll("[data-script-edit]")]
+        .find(button => button.dataset.scriptEdit === name)?.focus();
+      renderBuddybarMode();
+      showSettingsToast("Script salvato (demo)");
+    }
+
+    function requestBuddyScriptDelete(name) {
+      pendingBuddyScriptDelete = name;
+      document.querySelector("#script-delete-summary").textContent =
+        `Vuoi eliminare «${name}»? Questa azione non può essere annullata nella demo.`;
+      document.querySelector("#script-delete-dialog").showModal();
+    }
+
+    function deleteBuddyScript() {
+      const index = buddyScripts.findIndex(script => script.name === pendingBuddyScriptDelete);
+      if (index >= 0) buddyScripts.splice(index, 1);
+      pendingBuddyScriptDelete = null;
+      document.querySelector("#script-delete-dialog").close();
+      renderBuddyScripts();
+      renderBuddybarMode();
+      showSettingsToast("Script eliminato (demo)");
     }
 
     function setSettingsExclusionError(kind, message) {
@@ -4795,16 +5022,24 @@ ORDER BY created_at DESC;'>
         button.setAttribute("aria-pressed", String(active));
       });
       document.querySelector("#setting-shell-terminal-hint").hidden = settingsState.shellTerminal !== "WSL";
-      shellPrefixInputs.forEach(input => {
-        input.value = settingsState[input.dataset.shellPrefix];
-        setShellPrefixError(input, "");
+      scriptsToggle.classList.toggle("on", settingsState.scriptsEnabled);
+      scriptsToggle.setAttribute("aria-checked", String(settingsState.scriptsEnabled));
+      document.querySelector("#setting-scripts-state").textContent = settingsState.scriptsEnabled ? "Attivato" : "Disattivato";
+      commandPrefixInputs.forEach(input => {
+        input.value = settingsState[input.dataset.commandPrefix];
+        setCommandPrefixError(input, "");
       });
       shellExamples.forEach(code => {
         code.textContent = `${settingsState[code.dataset.shellExample]} dir`;
       });
+      scriptExamples.forEach(code => {
+        code.textContent = settingsState.scriptPrefix + code.dataset.scriptExample;
+      });
+      document.querySelector("#command-exec-label").textContent = `SCRIPT · ${settingsState.scriptPrefix}`;
       renderBuddybarMode();
       renderSettingsHotkeys();
       renderSettingsExclusions();
+      renderBuddyScripts();
     }
 
     function settingsTrySave(apply) {
@@ -4916,6 +5151,13 @@ ORDER BY created_at DESC;'>
       return null;
     }
 
+    function execRequest(input) {
+      const request = /^(\S+)\s+(.*)$/.exec(input);
+      if (!request || request[1].toLowerCase() !== settingsState.scriptPrefix.toLowerCase()) return null;
+      const [, name, args = ""] = /^(\S*)(?:\s+(.*))?$/.exec(request[2]);
+      return { name: name.toLowerCase(), args };
+    }
+
     function renderBuddybarMode() {
       const input = commandSearch.value;
       const query = input.trim().toLowerCase();
@@ -4929,15 +5171,37 @@ ORDER BY created_at DESC;'>
       });
 
       const request = shellRequest(input);
+      const exec = execRequest(input);
       const command = request?.command;
       const shellMatch = settingsState.shellEnabled && hasQuery && "shell".startsWith(query);
       const shellReady = settingsState.shellEnabled && (shellMatch || Boolean(command || request?.openEmpty));
       const terminal = settingsState.shellTerminal;
-      commandShellResults.hidden = !request && !shellMatch;
+      commandShellResults.hidden = Boolean(exec) || (!request && !shellMatch);
       commandShellAction.hidden = !shellReady;
       commandShellHint.hidden = !request || shellReady;
       commandShellFeedback.hidden = true;
       commandShellOutput.hidden = true;
+      commandExecResults.hidden = !exec;
+      document.querySelector("#command-exec-feedback").hidden = true;
+      const matchingScripts = exec && settingsState.scriptsEnabled
+        ? buddyScripts.filter(script => script.name.toLowerCase().startsWith(exec.name))
+        : [];
+      if (exec) {
+        commandExecSelection = Math.min(commandExecSelection, Math.max(0, matchingScripts.length - 1));
+        commandExecList.innerHTML = matchingScripts.map((script, index) => `
+          <button type="button" class="command-result command-exec-item${index === commandExecSelection ? " selected" : ""}" data-exec-name="${settingsEscape(script.name)}" aria-pressed="${index === commandExecSelection}">
+            <span class="command-app-icon shell" aria-hidden="true">JS</span>
+            <span class="command-result-copy"><strong><code>${settingsEscape(script.name)}</code></strong><small>${settingsEscape(script.description || "Script JavaScript")}${exec.args ? ` · argomenti: ${settingsEscape(exec.args)}` : ""}</small></span>
+            ${index === commandExecSelection ? "<kbd>Invio</kbd>" : ""}
+          </button>
+        `).join("");
+        commandExecEmpty.hidden = matchingScripts.length > 0;
+        commandExecEmpty.textContent = settingsState.scriptsEnabled
+          ? "Nessuno script corrisponde."
+          : "Attiva Script in Impostazioni → Buddybar → Azioni disponibili.";
+      } else {
+        commandExecList.innerHTML = "";
+      }
       const terminalLabel = terminal === "WSL" ? "WSL · distribuzione predefinita" : terminal;
       document.querySelector("#command-shell-title").textContent = request?.inline
         ? `Esegui nella Buddybar · ${terminalLabel}`
@@ -4955,16 +5219,16 @@ ORDER BY created_at DESC;'>
           label.hidden = true;
           continue;
         }
-        row.hidden = Boolean(request) || !row.querySelector(".command-result-copy").textContent.toLowerCase().includes(query);
+        row.hidden = Boolean(request || exec) || !row.querySelector(".command-result-copy").textContent.toLowerCase().includes(query);
         if (!row.hidden) {
           label.hidden = false;
           hasMatches = true;
         }
       }
-      document.querySelector("#command-search-empty").hidden = Boolean(request) || shellMatch || hasMatches;
-      document.querySelector("#command-search-nav").hidden = !hasMatches;
-      document.querySelector("#command-search-enter").hidden = shellReady || !hasMatches;
-      document.querySelector("#command-shell-enter").hidden = !shellReady;
+      document.querySelector("#command-search-empty").hidden = Boolean(request || exec) || shellMatch || hasMatches;
+      document.querySelector("#command-search-nav").hidden = !hasMatches && matchingScripts.length === 0;
+      document.querySelector("#command-search-enter").hidden = shellReady || Boolean(exec) || !hasMatches;
+      document.querySelector("#command-shell-enter").hidden = !shellReady || Boolean(exec);
       document.querySelector("#command-shell-verb").textContent = request?.inline
         ? "esegui nella Buddybar" : "apri nel terminale";
     }
@@ -4974,6 +5238,15 @@ ORDER BY created_at DESC;'>
       renderBuddybarMode();
     }));
     commandSearch.addEventListener("input", renderBuddybarMode);
+    commandExecList.addEventListener("click", event => {
+      const button = event.target.closest("[data-exec-name]");
+      if (button) runBuddyScript(button.dataset.execName, execRequest(commandSearch.value)?.args || "");
+    });
+    function runBuddyScript(name, args) {
+      const feedback = document.querySelector("#command-exec-feedback");
+      feedback.textContent = `Demo: eseguirebbe «${name}» nel terminale${args ? ` con argomenti: ${args}` : " senza argomenti"}. Il prototipo non esegue script.`;
+      feedback.hidden = false;
+    }
     commandShellAction.addEventListener("click", () => {
       if (commandShellAction.hidden) return;
       const terminal = settingsState.shellTerminal;
@@ -5024,8 +5297,22 @@ ORDER BY created_at DESC;'>
       if (event.key === "Escape") {
         event.preventDefault();
         commandSearch.value = "";
+        commandExecSelection = 0;
         renderBuddybarMode();
         commandSearch.focus();
+      } else if (event.target === commandSearch && execRequest(commandSearch.value) && ["ArrowDown", "ArrowUp"].includes(event.key)) {
+        const count = commandExecList.querySelectorAll("[data-exec-name]").length;
+        if (count) {
+          event.preventDefault();
+          commandExecSelection = (commandExecSelection + (event.key === "ArrowDown" ? 1 : -1) + count) % count;
+          renderBuddybarMode();
+        }
+      } else if (event.key === "Enter" && event.target === commandSearch && execRequest(commandSearch.value)) {
+        const selected = commandExecList.querySelectorAll("[data-exec-name]")[commandExecSelection];
+        if (selected) {
+          event.preventDefault();
+          runBuddyScript(selected.dataset.execName, execRequest(commandSearch.value).args);
+        }
       } else if (event.key === "Enter" && event.target === commandSearch && !commandShellAction.hidden) {
         event.preventDefault();
         commandShellAction.click();
@@ -5035,42 +5322,75 @@ ORDER BY created_at DESC;'>
     settingsShellToggle.addEventListener("click", () => {
       settingsTrySave(() => { settingsState.shellEnabled = !settingsState.shellEnabled; });
     });
-    document.querySelector("#setting-shell-details").addEventListener("click", event => {
-      const options = document.querySelector("#setting-shell-options");
-      options.hidden = !options.hidden;
-      event.currentTarget.setAttribute("aria-expanded", String(!options.hidden));
-      if (!options.hidden) options.scrollIntoView({ block: "nearest" });
+    scriptsToggle.addEventListener("click", () => {
+      settingsTrySave(() => { settingsState.scriptsEnabled = !settingsState.scriptsEnabled; });
+    });
+    document.querySelectorAll(".shell-disclosure").forEach(button => {
+      button.addEventListener("click", () => {
+        const options = document.getElementById(button.getAttribute("aria-controls"));
+        options.hidden = !options.hidden;
+        button.setAttribute("aria-expanded", String(!options.hidden));
+        if (!options.hidden) options.scrollIntoView({ block: "nearest" });
+      });
     });
     shellTerminalButtons.forEach(button => button.addEventListener("click", () => {
       settingsTrySave(() => { settingsState.shellTerminal = button.dataset.shellTerminal; });
     }));
+    document.querySelector("#script-new").addEventListener("click", () => openBuddyScriptEditor());
+    scriptManagerList.addEventListener("click", event => {
+      const edit = event.target.closest("[data-script-edit]");
+      const remove = event.target.closest("[data-script-delete]");
+      if (edit) openBuddyScriptEditor(buddyScripts.find(script => script.name === edit.dataset.scriptEdit));
+      if (remove) requestBuddyScriptDelete(remove.dataset.scriptDelete);
+    });
+    scriptEditor.addEventListener("submit", saveBuddyScript);
+    document.querySelector("#script-save").addEventListener("click", saveBuddyScript);
+    scriptEditor.addEventListener("keydown", event => {
+      if ((event.ctrlKey && event.key.toLowerCase() === "s")
+        || (event.key === "Enter" && event.target instanceof HTMLInputElement)) saveBuddyScript(event);
+    });
+    document.querySelector("#script-cancel").addEventListener("click", cancelBuddyScriptEditor);
+    scriptEditorDialog.addEventListener("cancel", event => {
+      event.preventDefault();
+      cancelBuddyScriptEditor();
+    });
+    document.querySelector("#script-keep-editing").addEventListener("click", () => scriptDiscardDialog.close());
+    document.querySelector("#script-discard").addEventListener("click", () => {
+      scriptDiscardDialog.close();
+      scriptEditorDialog.close();
+    });
+    document.querySelector("#script-delete-cancel").addEventListener("click", () => {
+      pendingBuddyScriptDelete = null;
+      document.querySelector("#script-delete-dialog").close();
+    });
+    document.querySelector("#script-delete-confirm").addEventListener("click", deleteBuddyScript);
 
-    function setShellPrefixError(input, message) {
+    function setCommandPrefixError(input, message) {
       const error = document.getElementById(`${input.id}-error`);
       input.setAttribute("aria-invalid", String(Boolean(message)));
       error.textContent = message;
       error.hidden = !message;
     }
 
-    shellPrefixInputs.forEach(input => {
-      const key = input.dataset.shellPrefix;
-      const other = key === "shellInlinePrefix" ? "shellTerminalPrefix" : "shellInlinePrefix";
+    commandPrefixInputs.forEach(input => {
+      const key = input.dataset.commandPrefix;
       input.addEventListener("change", () => {
         const prefix = input.value;
-        if (!prefix || /[\s\p{Cc}]/u.test(prefix)) {
-          setShellPrefixError(input, "Inserisci un prefisso senza spazi.");
-        } else if (prefix.toLowerCase() === settingsState[other].toLowerCase()) {
-          setShellPrefixError(input, "Usa un prefisso diverso dall’altro.");
+        if (!prefix || /[\s\p{Cc}\uFEFF]/u.test(prefix)) {
+          setCommandPrefixError(input, "Inserisci un prefisso senza spazi.");
+        } else if (commandPrefixInputs.some(other => other !== input
+          && prefix.toLowerCase() === settingsState[other.dataset.commandPrefix].toLowerCase())) {
+          setCommandPrefixError(input, "Questo prefisso è già in uso.");
         } else if (prefix !== settingsState[key]) {
           settingsTrySave(() => { settingsState[key] = prefix; });
         }
       });
-      input.addEventListener("input", () => setShellPrefixError(input, ""));
+      input.addEventListener("input", () => setCommandPrefixError(input, ""));
       input.addEventListener("keydown", event => {
         if (event.key === "Escape") {
           event.preventDefault();
           input.value = settingsState[key];
-          setShellPrefixError(input, "");
+          setCommandPrefixError(input, "");
         } else if (event.key === "Enter") {
           event.preventDefault();
           input.blur();

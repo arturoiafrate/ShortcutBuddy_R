@@ -18,6 +18,8 @@ pub(crate) const BUDDYBAR_SEARCH_APPS_KEY: &str = "buddybar_search_apps";
 pub(crate) const BUDDYBAR_CLOSE_AFTER_EXECUTION_KEY: &str = "buddybar_close_after_execution";
 pub(crate) const BUDDYBAR_SHELL_ENABLED_KEY: &str = "buddybar_shell_enabled";
 pub(crate) const BUDDYBAR_SHELL_TERMINAL_KEY: &str = "buddybar_shell_terminal";
+pub(crate) const BUDDYBAR_SCRIPTS_ENABLED_KEY: &str = "buddybar_scripts_enabled";
+pub(crate) const BUDDYBAR_SCRIPT_PREFIX_KEY: &str = "buddybar_script_prefix";
 const BUDDYBAR_SHELL_INLINE_PREFIX_KEY: &str = "buddybar_shell_inline_prefix";
 const BUDDYBAR_SHELL_TERMINAL_PREFIX_KEY: &str = "buddybar_shell_terminal_prefix";
 pub(crate) const SHORTCUT_EXCLUSIONS_KEY: &str = "reminder_excluded_apps";
@@ -230,7 +232,7 @@ impl ShellPrefixes {
         };
         let inline = read(ShellRoute::Inline);
         let terminal = read(ShellRoute::Terminal);
-        if inline.to_lowercase() == terminal.to_lowercase() {
+        if inline.eq_ignore_ascii_case(&terminal) {
             defaults
         } else {
             Self { inline, terminal }
@@ -259,7 +261,7 @@ impl ShellPrefixes {
             ShellRoute::Inline => (&mut self.inline, &self.terminal),
             ShellRoute::Terminal => (&mut self.terminal, &self.inline),
         };
-        if prefix.to_lowercase() == other.to_lowercase() {
+        if prefix.eq_ignore_ascii_case(other) {
             return Err(ShellPrefixError::Duplicate);
         }
         *target = prefix.to_owned();
@@ -481,6 +483,8 @@ pub(crate) struct Settings {
     pub(crate) buddybar_shell_enabled: bool,
     pub(crate) buddybar_shell_terminal: ShellTerminal,
     pub(crate) buddybar_shell_prefixes: ShellPrefixes,
+    pub(crate) buddybar_scripts_enabled: bool,
+    pub(crate) buddybar_script_prefix: String,
     shortcut_exclusions: ExcludedApps,
     clipboard_exclusions: ExcludedApps,
     animations: AnimationMode,
@@ -511,6 +515,8 @@ impl Default for Settings {
             buddybar_shell_enabled: false,
             buddybar_shell_terminal: ShellTerminal::default(),
             buddybar_shell_prefixes: ShellPrefixes::default(),
+            buddybar_scripts_enabled: false,
+            buddybar_script_prefix: ".exec".into(),
             shortcut_exclusions: ExcludedApps::default(),
             clipboard_exclusions: ExcludedApps::default(),
             animations: AnimationMode::System,
@@ -522,6 +528,24 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub(crate) fn set_script_prefix(&mut self, prefix: &str) -> Result<(), ShellPrefixError> {
+        if !ShellPrefixes::valid(prefix) {
+            return Err(ShellPrefixError::Invalid);
+        }
+        if [ShellRoute::Inline, ShellRoute::Terminal]
+            .iter()
+            .any(|route| {
+                self.buddybar_shell_prefixes
+                    .get(*route)
+                    .eq_ignore_ascii_case(prefix)
+            })
+        {
+            return Err(ShellPrefixError::Duplicate);
+        }
+        self.buddybar_script_prefix = prefix.to_owned();
+        Ok(())
+    }
+
     pub(crate) fn load(values: &HashMap<String, String>) -> Self {
         let mut loaded_hotkeys = Vec::with_capacity(HotkeyAction::ALL.len());
         let mut invalid_hotkey = false;
@@ -552,6 +576,23 @@ impl Settings {
         } else {
             Self::default().hotkeys
         };
+        let mut shell_prefixes = ShellPrefixes::load(values);
+        let mut script_prefix = values
+            .get(BUDDYBAR_SCRIPT_PREFIX_KEY)
+            .filter(|prefix| ShellPrefixes::valid(prefix))
+            .cloned()
+            .unwrap_or_else(|| ".exec".into());
+        if [ShellRoute::Inline, ShellRoute::Terminal]
+            .iter()
+            .any(|route| {
+                shell_prefixes
+                    .get(*route)
+                    .eq_ignore_ascii_case(&script_prefix)
+            })
+        {
+            shell_prefixes = ShellPrefixes::default();
+            script_prefix = ".exec".into();
+        }
         Self {
             hold_delay_ms: values
                 .get(HOLD_DELAY_KEY)
@@ -597,7 +638,9 @@ impl Settings {
                 Some("wsl") => ShellTerminal::Wsl,
                 _ => ShellTerminal::PowerShell,
             },
-            buddybar_shell_prefixes: ShellPrefixes::load(values),
+            buddybar_shell_prefixes: shell_prefixes,
+            buddybar_scripts_enabled: stored_bool(values.get(BUDDYBAR_SCRIPTS_ENABLED_KEY), false),
+            buddybar_script_prefix: script_prefix,
             shortcut_exclusions: ExcludedApps::from_json(
                 values.get(SHORTCUT_EXCLUSIONS_KEY).map(String::as_str),
             ),
@@ -1205,6 +1248,37 @@ mod tests {
         let prefixes = Settings::load(&values).buddybar_shell_prefixes;
         assert_eq!(prefixes.get(ShellRoute::Inline), ">");
         assert_eq!(prefixes.get(ShellRoute::Terminal), ".shell");
+    }
+
+    #[test]
+    fn script_settings_are_independent_and_prefixes_do_not_collide() {
+        let mut settings = Settings::default();
+        assert!(!settings.buddybar_scripts_enabled);
+        assert_eq!(settings.buddybar_script_prefix, ".exec");
+        assert_eq!(
+            settings.set_script_prefix(".SHELL"),
+            Err(ShellPrefixError::Duplicate)
+        );
+        assert_eq!(
+            settings.set_script_prefix("two words"),
+            Err(ShellPrefixError::Invalid)
+        );
+        settings.set_script_prefix(".run").unwrap();
+        let values = preferences(&[
+            (BUDDYBAR_SCRIPTS_ENABLED_KEY, "true"),
+            (BUDDYBAR_SCRIPT_PREFIX_KEY, ".run"),
+            (BUDDYBAR_SHELL_TERMINAL_PREFIX_KEY, ".terminal"),
+        ]);
+        let loaded = Settings::load(&values);
+        assert!(loaded.buddybar_scripts_enabled);
+        assert_eq!(loaded.buddybar_script_prefix, ".run");
+        assert_eq!(
+            loaded.buddybar_shell_prefixes.get(ShellRoute::Terminal),
+            ".terminal"
+        );
+
+        let collision = Settings::load(&preferences(&[(BUDDYBAR_SCRIPT_PREFIX_KEY, ".SHELL")]));
+        assert_eq!(collision.buddybar_script_prefix, ".exec");
     }
 
     #[test]

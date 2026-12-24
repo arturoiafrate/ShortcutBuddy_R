@@ -651,6 +651,38 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "Enable Shell in Settings → Buddybar → Available actions.",
     ),
     (
+        "Attiva Script in Impostazioni → Buddybar → Azioni disponibili.",
+        "Enable Script in Settings → Buddybar → Available actions.",
+    ),
+    ("SCRIPT", "SCRIPTS"),
+    ("Script JavaScript", "JavaScript script"),
+    ("Nessuno script salvato.", "No saved scripts."),
+    ("Nessuno script corrispondente.", "No matching script."),
+    (
+        "Virgolette o escape non completati.",
+        "Unclosed quote or escape sequence.",
+    ),
+    (
+        "Impossibile avviare lo script.",
+        "Could not start the script.",
+    ),
+    ("Guida agli script", "Script guide"),
+    (
+        "Nella Buddybar digita il prefisso, uno spazio e il nome. Continua a scrivere per filtrare gli script.",
+        "In Buddybar, type the prefix, a space, and the name. Keep typing to filter scripts.",
+    ),
+    (
+        "Ogni argomento separato da spazi è una voce di args. Usa virgolette singole o doppie per includere spazi; il backslash può fare escape di spazi, virgolette e backslash.",
+        "Each space-separated argument becomes one item in args. Use single or double quotes to include spaces; backslash can escape spaces, quotes, and backslashes.",
+    ),
+    ("Esempio sincrono", "Synchronous example"),
+    ("Esempio asincrono", "Asynchronous example"),
+    (
+        "Usa console.log() o console.error() per l’output. Restituisci un codice da 0 a 255; 0 indica successo. Lo script ha un limite di 5 secondi.",
+        "Use console.log() or console.error() for output. Return a code from 0 to 255; 0 means success. Scripts have a five-second limit.",
+    ),
+    ("Chiudi", "Close"),
+    (
         "Scrivi un comando dopo {} e lo spazio.",
         "Type a command after {} and a space.",
     ),

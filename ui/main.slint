@@ -54,6 +54,16 @@
         glyph: string,
     }
 
+    export struct SettingsScriptRow {
+        name: string,
+        description: string,
+    }
+    export struct ScriptEdit {
+        text: string,
+        anchor: int,
+        cursor: int,
+    }
+
     component ManagerButton inherits Rectangle {
         in property<string> label;
         in property<bool> selected;
@@ -3643,6 +3653,26 @@
         in property<int> buddybar-shell-terminal;
         in property<string> buddybar-shell-inline-prefix;
         in property<string> buddybar-shell-terminal-prefix;
+        in property<bool> buddybar-scripts-enabled;
+        in property<string> buddybar-script-prefix;
+        in property<[SettingsScriptRow]> buddybar-scripts;
+        in property<bool> script-editor-open;
+        in property<string> script-editor-name;
+        in property<string> script-editor-description;
+        in property<string> script-editor-source;
+        in property<bool> script-delete-open;
+        property<bool> scripts-open;
+        property<string> script-name-draft: root.script-editor-name;
+        property<string> script-description-draft: root.script-editor-description;
+        property<string> script-source-draft: root.script-editor-source;
+        property<string> script-error;
+        property<bool> script-discard-open;
+        property<bool> script-help-open;
+        callback save-script-prefix(string) -> string;
+        callback save-script(string, string, string) -> string;
+        pure callback script-line-numbers(string) -> string;
+        callback script-indent(string, int, int, bool, bool) -> ScriptEdit;
+        callback script-undo(string) -> ScriptEdit;
         property<bool> shell-prefixes-open;
         callback save-shell-prefix(int, string) -> string;
         in property<[string]> shortcut-exclusions;
@@ -3690,12 +3720,15 @@
             + max(0px, root.clipboard-exclusions.length * 43px - 59px)
             + (root.shortcut-exclusion-error != "" ? 24px : 0px)
             + (root.clipboard-exclusion-error != "" ? 24px : 0px);
+        property<length> shell-options-height: root.shell-prefixes-open ? 130px : 0px;
+        property<length> script-options-height: root.scripts-open ? 206px + root.buddybar-scripts.length * 46px : 0px;
+        property<length> available-actions-height: 283px + root.shell-options-height + root.script-options-height;
         property<length> pane-height: root.tab == 0 ? 395px
             : root.tab == 1 ? 503px
             : root.tab == 2 ? 515px
             : root.tab == 4 ? root.exclusions-height
             : root.tab == 5 ? (360px + (root.transfer-status != "" ? 52px : 0px))
-            : root.tab == 6 ? (root.shell-prefixes-open ? 657px : 571px)
+            : root.tab == 6 ? 359px + root.available-actions-height
             : root.tab == 3 ? 470px
             : 315px;
 
@@ -3712,9 +3745,66 @@
                 settings-key-scope.focus();
             }
         }
+        changed script-editor-open => {
+            if (root.script-editor-open) {
+                root.script-name-draft = root.script-editor-name;
+                root.script-description-draft = root.script-editor-description;
+                root.script-source-draft = root.script-editor-source;
+                root.script-error = "";
+                root.script-discard-open = false;
+            } else {
+                root.script-discard-open = false;
+                settings-key-scope.focus();
+            }
+        }
+        changed script-help-open => {
+            if (root.script-help-open) {
+                settings-script-help-scope.focus();
+            } else {
+                settings-key-scope.focus();
+            }
+        }
+
+        function cancel-script-editor() {
+            if (root.script-name-draft != root.script-editor-name
+                || root.script-description-draft != root.script-editor-description
+                || root.script-source-draft != root.script-editor-source) {
+                root.script-discard-open = true;
+            } else {
+                root.action(46, 0, "", "");
+            }
+        }
+
+        public function request-close() -> bool {
+            if (root.script-help-open) {
+                root.script-help-open = false;
+                return false;
+            }
+            if (root.script-delete-open) {
+                root.action(49, 0, "", "");
+                return false;
+            }
+            if (root.script-discard-open) {
+                root.script-discard-open = false;
+                return false;
+            }
+            if (root.script-editor-open) {
+                root.cancel-script-editor();
+                return false;
+            }
+            return true;
+        }
 
         public function focus-settings-scope() {
             settings-key-scope.focus();
+        }
+        public function focus-script-source() {
+            if (root.script-editor-open) {
+                script-source-field.focus();
+            }
+        }
+        public function script-source() -> string {
+            return root.script-source-draft;
         }
 
         function toggle-shell-prefixes() {
@@ -3793,12 +3883,12 @@
                 }
             }
             key-pressed(event) => {
-                if (root.limit-open) {
+                if (root.limit-open || root.script-editor-open || root.script-delete-open || root.script-help-open) {
                     reject
                 } else if (root.recording >= 0) {
                     reject
                 } else if (event.text == Key.Escape) {
-                    if (!event.repeat) { root.action(12, 0, "", ""); }
+                    if (!event.repeat && root.request-close()) { root.action(12, 0, "", ""); }
                     accept
                 } else {
                     reject
@@ -3862,7 +3952,7 @@
                     height: 28px;
                     icon: "×";
                     danger: true;
-                    clicked => { root.action(12, 0, "", ""); }
+                    clicked => { if (root.request-close()) { root.action(12, 0, "", ""); } }
                 }
             }
             Rectangle {
@@ -5243,7 +5333,7 @@
                         }
                         Rectangle {
                             width: 100%;
-                            height: root.shell-prefixes-open ? 342px : 212px;
+                            height: root.available-actions-height;
                             background: #ffffff03;
                             border-width: 1px;
                             border-color: #292e3d;
@@ -5436,7 +5526,7 @@
                                 }
                                 Rectangle {
                                     visible: root.shell-prefixes-open;
-                                    height: root.shell-prefixes-open ? 130px : 0px;
+                                    height: root.shell-options-height;
                                     HorizontalLayout {
                                         padding-left: 14px;
                                         padding-right: 14px;
@@ -5469,6 +5559,232 @@
                                                     color: #8c93a8;
                                                     font-size: 10.5px;
                                                     wrap: word-wrap;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                                Rectangle {
+                                    height: 70px;
+                                    HorizontalLayout {
+                                        height: 100%;
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 16px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Rectangle {
+                                                height: 19px;
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: 0px;
+                                                    width: 68px;
+                                                    height: 100%;
+                                                    border-width: script-disclosure.has-focus ? 1px : 0px;
+                                                    border-color: #8296ff88;
+                                                    border-radius: 4px;
+                                                    accessible-role: button;
+                                                    accessible-label: @tr("Dettagli Script");
+                                                    accessible-expanded: root.scripts-open;
+                                                    accessible-action-default => { root.scripts-open = !root.scripts-open; }
+                                                    HorizontalLayout {
+                                                        width: 100%;
+                                                        height: 100%;
+                                                        alignment: start;
+                                                        spacing: 7px;
+                                                        Text {
+                                                            width: 10px;
+                                                            text: root.scripts-open ? "▾" : "▸";
+                                                            color: #9eafff;
+                                                            font-family: "Segoe UI Symbol";
+                                                            font-size: 13px;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        Text {
+                                                            text: "Script";
+                                                            color: script-disclosure-touch.has-hover ? #9eafff : #dce2ff;
+                                                            font-size: 12px;
+                                                            font-weight: 600;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                    script-disclosure := FocusScope {
+                                                        key-pressed(event) => {
+                                                            if (event.text == Key.Return || event.text == Key.Space) {
+                                                                if (!event.repeat) { root.scripts-open = !root.scripts-open; }
+                                                                accept
+                                                            } else {
+                                                                reject
+                                                            }
+                                                        }
+                                                    }
+                                                    script-disclosure-touch := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => {
+                                                            script-disclosure.focus();
+                                                            root.scripts-open = !root.scripts-open;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Text {
+                                                text: @tr("Esegui script JavaScript salvati dalla Buddybar.");
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SettingsSwitch {
+                                                checked: root.buddybar-scripts-enabled;
+                                                toggled => { root.action(43, 0, "", ""); }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    visible: root.scripts-open;
+                                    height: root.script-options-height;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        padding-bottom: 12px;
+                                        Rectangle {
+                                            background: #0b0e1544;
+                                            border-width: 1px;
+                                            border-color: #292e3d;
+                                            border-radius: 9px;
+                                            VerticalLayout {
+                                                padding: 11px;
+                                                spacing: 9px;
+                                                alignment: start;
+                                                HorizontalLayout {
+                                                    height: 66px;
+                                                    spacing: 8px;
+                                                    SettingsShellPrefixField {
+                                                        horizontal-stretch: 1;
+                                                        label: @tr("Prefisso di avvio");
+                                                        saved: root.buddybar-script-prefix;
+                                                        save(value) => { root.save-script-prefix(value) }
+                                                    }
+                                                    VerticalLayout {
+                                                        width: 34px;
+                                                        padding-top: 22px;
+                                                        Rectangle {
+                                                            width: 32px;
+                                                            height: 32px;
+                                                            background: #778afa18;
+                                                            border-width: 1px;
+                                                            border-color: info-focus.has-focus ? #8296ff88 : #292e3d;
+                                                            border-radius: 16px;
+                                                            accessible-role: button;
+                                                            accessible-label: @tr("Guida agli script");
+                                                            accessible-action-default => { root.script-help-open = true; }
+                                                            Text {
+                                                                width: 100%;
+                                                                height: 100%;
+                                                                text: "ⓘ";
+                                                                color: #9eafff;
+                                                                font-family: "Segoe UI Symbol";
+                                                                font-size: 17px;
+                                                                horizontal-alignment: center;
+                                                                vertical-alignment: center;
+                                                            }
+                                                            info-focus := FocusScope {
+                                                                key-pressed(event) => {
+                                                                    if (event.text == Key.Return || event.text == Key.Space) {
+                                                                        if (!event.repeat) { root.script-help-open = true; }
+                                                                        accept
+                                                                    } else {
+                                                                        reject
+                                                                    }
+                                                                }
+                                                            }
+                                                            TouchArea {
+                                                                mouse-cursor: pointer;
+                                                                clicked => { info-focus.focus(); root.script-help-open = true; }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Text {
+                                                    text: @tr("Digita il prefisso seguito da uno spazio per vedere gli script.");
+                                                    color: #8c93a8;
+                                                    font-size: 10.5px;
+                                                }
+                                                HorizontalLayout {
+                                                    VerticalLayout {
+                                                        horizontal-stretch: 1;
+                                                        spacing: 3px;
+                                                        Text {
+                                                            text: @tr("Script salvati");
+                                                            color: #dce2ff;
+                                                            font-size: 12px;
+                                                            font-weight: 600;
+                                                        }
+                                                        Text {
+                                                            text: @tr("Il testo dopo il nome passa come argomenti.");
+                                                            color: #8c93a8;
+                                                            font-size: 10.5px;
+                                                        }
+                                                    }
+                                                    ManagerButton {
+                                                        width: 75px;
+                                                        height: 30px;
+                                                        label: @tr("+ Nuovo");
+                                                        clicked => { root.action(44, 0, "", ""); }
+                                                    }
+                                                }
+                                                if root.buddybar-scripts.length == 0: Text {
+                                                    text: @tr("Nessuno script salvato.");
+                                                    color: #8c93a8;
+                                                    font-size: 11px;
+                                                }
+                                                for script[index] in root.buddybar-scripts: Rectangle {
+                                                    height: 40px;
+                                                    background: #ffffff04;
+                                                    border-width: 1px;
+                                                    border-color: #ffffff0b;
+                                                    border-radius: 8px;
+                                                    HorizontalLayout {
+                                                        padding-left: 8px;
+                                                        padding-right: 5px;
+                                                        spacing: 5px;
+                                                        VerticalLayout {
+                                                            horizontal-stretch: 1;
+                                                            alignment: center;
+                                                            spacing: 2px;
+                                                            Text {
+                                                                text: script.name;
+                                                                color: #dce2ff;
+                                                                font-family: "Consolas";
+                                                                font-size: 11px;
+                                                            }
+                                                            Text {
+                                                                text: script.description == "" ? @tr("Nessuna descrizione") : script.description;
+                                                                color: #8c93a8;
+                                                                font-size: 10px;
+                                                                overflow: elide;
+                                                            }
+                                                        }
+                                                        ManagerButton {
+                                                            width: 72px;
+                                                            height: 26px;
+                                                            label: @tr("Modifica");
+                                                            quiet: true;
+                                                            clicked => { root.action(45, index, "", ""); }
+                                                        }
+                                                        ManagerButton {
+                                                            width: 65px;
+                                                            height: 26px;
+                                                            label: @tr("Elimina");
+                                                            danger: true;
+                                                            clicked => { root.action(47, index, "", ""); }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -5681,6 +5997,373 @@
             }
         }
 
+        Rectangle {
+            visible: root.script-editor-open;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #05070bcc;
+            TouchArea { width: 100%; height: 100%; }
+            Rectangle {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: min(520px, root.width - 28px);
+                height: min(530px, root.height - 28px);
+                background: #141720;
+                border-width: 1px;
+                border-color: #ffffff20;
+                border-radius: 16px;
+                VerticalLayout {
+                    padding: 22px;
+                    spacing: 10px;
+                    Text {
+                        text: root.script-editor-name == "" ? @tr("Nuovo script") : @tr("Modifica script");
+                        color: #f0f2f8;
+                        font-size: 17px;
+                        font-weight: 650;
+                    }
+                    Text {
+                        text: @tr("Salva uno script JavaScript da richiamare nella Buddybar.");
+                        color: #8c93a8;
+                        font-size: 12px;
+                    }
+                    Text { text: @tr("Nome"); color: #dce2ff; font-size: 11px; }
+                    Rectangle {
+                        height: 36px;
+                        background: #0b0e15;
+                        border-width: 1px;
+                        border-color: script-name-field.has-focus ? #8296ff88 : #292e3d;
+                        border-radius: 8px;
+                        script-name-field := TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: 100%;
+                            text <=> root.script-name-draft;
+                            color: #f0f2f8;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: @tr("Lettere, numeri, trattino o underscore. Nome univoco.");
+                        color: #8c93a8;
+                        font-size: 10px;
+                    }
+                    Text { text: @tr("Descrizione (facoltativa)"); color: #dce2ff; font-size: 11px; }
+                    Rectangle {
+                        height: 36px;
+                        background: #0b0e15;
+                        border-width: 1px;
+                        border-color: script-description-field.has-focus ? #8296ff88 : #292e3d;
+                        border-radius: 8px;
+                        script-description-field := TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: 100%;
+                            text <=> root.script-description-draft;
+                            color: #f0f2f8;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text { text: @tr("Codice JavaScript · esporta main(args)"); color: #dce2ff; font-size: 11px; }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: #0b0e15;
+                        border-width: 1px;
+                        border-color: script-source-field.has-focus ? #8296ff88 : #292e3d;
+                        border-radius: 8px;
+                        Rectangle {
+                            x: 8px;
+                            y: 8px;
+                            width: 48px;
+                            height: parent.height - 16px;
+                            clip: true;
+                            Text {
+                                x: 0px;
+                                y: -script-source-scroll.content-y;
+                                width: parent.width - 5px;
+                                text: root.script-line-numbers(root.script-source-draft);
+                                color: #6b7594;
+                                font-family: "Consolas";
+                                font-size: 12px;
+                                line-height-factor: 1.2;
+                                horizontal-alignment: right;
+                            }
+                        }
+                        Rectangle {
+                            x: 60px;
+                            y: 8px;
+                            width: 1px;
+                            height: parent.height - 16px;
+                            background: #292e3d;
+                        }
+                        script-source-scroll := ScrollView {
+                            x: 69px;
+                            y: 8px;
+                            width: parent.width - 79px;
+                            height: parent.height - 16px;
+                            content-width: max(self.visible-width, script-source-field.preferred-width);
+                            content-height: max(self.visible-height, script-source-field.preferred-height);
+                            script-source-field := TextInput {
+                                single-line: false;
+                                wrap: no-wrap;
+                                page-height: script-source-scroll.visible-height;
+                                text <=> root.script-source-draft;
+                                color: #f0f2f8;
+                                font-family: "Consolas";
+                                font-size: 12px;
+                                line-height-factor: 1.2;
+                                selection-background-color: #3d3d5c;
+                                selection-foreground-color: #ffffff;
+                                key-pressed(event) => {
+                                    if (event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
+                                        && (event.text == "z" || event.text == "Z")) {
+                                        let change = root.script-undo(self.text);
+                                        if (change.text != self.text) {
+                                            self.text = change.text;
+                                            self.set-selection-offsets(change.anchor, change.cursor);
+                                            accept
+                                        } else {
+                                            reject
+                                        }
+                                    } else if (!event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
+                                        && (event.text == Key.Tab || event.text == Key.Return)) {
+                                        let change = root.script-indent(
+                                            self.text, self.anchor-position-byte-offset,
+                                            self.cursor-position-byte-offset, event.modifiers.shift,
+                                            event.text == Key.Return);
+                                        self.text = change.text;
+                                        self.set-selection-offsets(change.anchor, change.cursor);
+                                        accept
+                                    } else {
+                                        reject
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.script-error != "": Text {
+                        text: root.script-error;
+                        color: #fda4af;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        ManagerButton {
+                            width: 85px;
+                            label: @tr("Annulla");
+                            quiet: true;
+                            clicked => { root.cancel-script-editor(); }
+                        }
+                        ManagerButton {
+                            width: 110px;
+                            label: @tr("Salva script");
+                            clicked => {
+                                root.script-error = root.save-script(root.script-name-draft, root.script-description-draft, root.script-source-draft);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if root.script-discard-open || root.script-delete-open: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #05070bcc;
+            TouchArea { width: 100%; height: 100%; }
+            Rectangle {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: min(420px, root.width - 28px);
+                height: root.error-text != "" ? 185px : 155px;
+                background: #141720;
+                border-width: 1px;
+                border-color: #ffffff20;
+                border-radius: 16px;
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Text {
+                        text: root.script-delete-open ? @tr("Eliminare lo script?") : @tr("Scartare le modifiche?");
+                        color: #f0f2f8;
+                        font-size: 17px;
+                    }
+                    Text {
+                        text: root.script-delete-open ? @tr("L'operazione non può essere annullata.") : @tr("Le modifiche non salvate andranno perse.");
+                        color: #8c93a8;
+                        font-size: 12px;
+                    }
+                    if root.script-delete-open && root.error-text != "": Text {
+                        text: root.error-text;
+                        color: #fda4af;
+                        font-size: 11px;
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        ManagerButton {
+                            width: 90px;
+                            label: @tr("Annulla");
+                            quiet: true;
+                            clicked => {
+                                if (root.script-delete-open) { root.action(49, 0, "", ""); }
+                                else { root.script-discard-open = false; }
+                            }
+                        }
+                        ManagerButton {
+                            width: 95px;
+                            label: root.script-delete-open ? @tr("Elimina") : @tr("Scarta");
+                            danger: true;
+                            clicked => {
+                                if (root.script-delete-open) { root.action(48, 0, "", ""); }
+                                else { root.script-discard-open = false; root.action(46, 0, "", ""); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            visible: root.script-help-open;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #05070bcc;
+            TouchArea { width: 100%; height: 100%; }
+            Rectangle {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: min(540px, root.width - 28px);
+                height: min(500px, root.height - 28px);
+                background: #141720;
+                border-width: 1px;
+                border-color: #ffffff20;
+                border-radius: 16px;
+                drop-shadow-color: #000000b0;
+                drop-shadow-blur: 30px;
+                drop-shadow-offset-y: 12px;
+                settings-script-help-scope := FocusScope {
+                    width: 100%;
+                    height: 100%;
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) {
+                            root.script-help-open = false;
+                            accept
+                        } else {
+                            reject
+                        }
+                    }
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 6px;
+                        Text {
+                            text: @tr("Guida agli script");
+                            color: #f0f2f8;
+                            font-size: 17px;
+                            font-weight: 650;
+                        }
+                        Text {
+                            text: @tr("Nella Buddybar digita il prefisso, uno spazio e il nome. Continua a scrivere per filtrare gli script.");
+                            color: #8c93a8;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 30px;
+                            background: #0b0e15;
+                            border-width: 1px;
+                            border-color: #292e3d;
+                            border-radius: 7px;
+                            Text {
+                                x: 9px;
+                                width: parent.width - 18px;
+                                height: 100%;
+                                text: root.buddybar-script-prefix + " saluta Marco \"due parole\"";
+                                color: #dce2ff;
+                                font-family: "Consolas";
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Text {
+                            text: @tr("Ogni argomento separato da spazi è una voce di args. Usa virgolette singole o doppie per includere spazi; il backslash può fare escape di spazi, virgolette e backslash.");
+                            color: #8c93a8;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Esempio sincrono");
+                            color: #dce2ff;
+                            font-size: 11px;
+                            font-weight: 600;
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 58px;
+                            background: #0b0e15;
+                            border-width: 1px;
+                            border-color: #292e3d;
+                            border-radius: 7px;
+                            Text {
+                                x: 9px;
+                                width: parent.width - 18px;
+                                height: 100%;
+                                text: "export function main(args) {\n  console.log(args.join(\" \"));\n  return 0;\n}";
+                                color: #c9d2f0;
+                                font-family: "Consolas";
+                                font-size: 10px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Text {
+                            text: @tr("Esempio asincrono");
+                            color: #dce2ff;
+                            font-size: 11px;
+                            font-weight: 600;
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 72px;
+                            background: #0b0e15;
+                            border-width: 1px;
+                            border-color: #292e3d;
+                            border-radius: 7px;
+                            Text {
+                                x: 9px;
+                                width: parent.width - 18px;
+                                height: 100%;
+                                text: "export async function main(args) {\n  const testo = await Promise.resolve(args.join(\" \"));\n  console.log(testo);\n  return 0;\n}";
+                                color: #c9d2f0;
+                                font-family: "Consolas";
+                                font-size: 10px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Text {
+                            text: @tr("Usa console.log() o console.error() per l’output. Restituisci un codice da 0 a 255; 0 indica successo. Lo script ha un limite di 5 secondi.");
+                            color: #8c93a8;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        HorizontalLayout {
+                            alignment: end;
+                            ManagerButton {
+                                width: 86px;
+                                label: @tr("Chiudi");
+                                clicked => { root.script-help-open = false; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         Rectangle {
             visible: root.limit-open;
             x: 0px;

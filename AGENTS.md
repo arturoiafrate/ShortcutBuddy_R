@@ -113,6 +113,13 @@ and remaining desktop acceptance checks. Keep subsequent Buddybar changes on
 the same branch. Shell is an opt-in Buddybar action: `> command` shows output
 inline; `.shell command` opens the selected terminal. The debug driver
 simulates both routes without starting processes, including in `--real-io`.
+Script is an independent opt-in action: `.exec name "two words"` filters saved
+scripts and runs one in a separate Boa worker, passing quoted arguments as
+separate strings. The debug driver records simulated script invocations without
+starting the worker. Settings include a usage popup and a line-numbered editor
+with indentation shortcuts; Slint's plain TextInput has no syntax coloring.
+Keep Buddybar work on this branch and do not merge it into `main` without an
+explicit request.
 
 ## Development checks
 

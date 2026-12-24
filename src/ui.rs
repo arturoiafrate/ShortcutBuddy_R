@@ -156,6 +156,14 @@ pub(crate) struct SettingsView {
     pub(crate) buddybar_shell_terminal: i32,
     pub(crate) buddybar_shell_inline_prefix: String,
     pub(crate) buddybar_shell_terminal_prefix: String,
+    pub(crate) buddybar_scripts_enabled: bool,
+    pub(crate) buddybar_script_prefix: String,
+    pub(crate) buddybar_scripts: Vec<(String, String)>,
+    pub(crate) script_editor_open: bool,
+    pub(crate) script_editor_name: String,
+    pub(crate) script_editor_description: String,
+    pub(crate) script_editor_source: String,
+    pub(crate) script_delete_open: bool,
     pub(crate) shortcut_exclusions: Vec<String>,
     pub(crate) clipboard_exclusions: Vec<String>,
     pub(crate) shortcut_exclusion_draft: String,
@@ -571,14 +579,75 @@ pub(crate) fn set_catalog_editor(view: CatalogEditorView) {
 }
 
 pub(crate) fn init_settings(
-    on_action: impl FnMut(i32, i32, slint::SharedString, slint::SharedString) + 'static,
+    mut on_action: impl FnMut(i32, i32, slint::SharedString, slint::SharedString) + 'static,
     on_save_shell_prefix: impl FnMut(i32, slint::SharedString) -> slint::SharedString + 'static,
+    on_save_script_prefix: impl FnMut(slint::SharedString) -> slint::SharedString + 'static,
+    on_save_script: impl FnMut(
+        slint::SharedString,
+        slint::SharedString,
+        slint::SharedString,
+    ) -> slint::SharedString
+    + 'static,
     on_close: impl FnMut() -> slint::CloseRequestResponse + 'static,
 ) -> Result<(), slint::PlatformError> {
     let component = SettingsWindow::new()?;
     apply_motion_preferences!(component);
-    component.on_action(on_action);
+    let history = Rc::new(RefCell::new(
+        Vec::<(String, crate::script_editor::Edit)>::new(),
+    ));
+    let action_history = history.clone();
+    component.on_action(move |action, index, first, second| {
+        if matches!(action, 44..=46) {
+            action_history.borrow_mut().clear();
+        }
+        on_action(action, index, first, second);
+    });
     component.on_save_shell_prefix(on_save_shell_prefix);
+    component.on_save_script_prefix(on_save_script_prefix);
+    component.on_save_script(on_save_script);
+    component.on_script_line_numbers(|source| crate::script_editor::line_numbers(&source).into());
+    let indent_history = history.clone();
+    component.on_script_indent(move |source, anchor, cursor, shift, newline| {
+        let edit = crate::script_editor::indent(&source, anchor, cursor, shift, newline);
+        let mut history = indent_history.borrow_mut();
+        // shortcut: retain 16 assisted edits, replace this with a native editor for full undo/redo.
+        if history.len() == 16 {
+            history.remove(0);
+        }
+        history.push((
+            edit.text.clone(),
+            crate::script_editor::Edit {
+                text: source.to_string(),
+                anchor,
+                cursor,
+            },
+        ));
+        ScriptEdit {
+            text: edit.text.into(),
+            anchor: edit.anchor,
+            cursor: edit.cursor,
+        }
+    });
+    component.on_script_undo(move |source| {
+        let mut history = history.borrow_mut();
+        if history
+            .last()
+            .is_some_and(|(after, _)| after == source.as_str())
+        {
+            let (_, before) = history.pop().expect("checked assisted edit");
+            ScriptEdit {
+                text: before.text.into(),
+                anchor: before.anchor,
+                cursor: before.cursor,
+            }
+        } else {
+            ScriptEdit {
+                text: source,
+                anchor: 0,
+                cursor: 0,
+            }
+        }
+    });
     component.window().on_close_requested(on_close);
     SETTINGS.with(|settings| *settings.borrow_mut() = Some(component));
     Ok(())
@@ -754,6 +823,22 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_buddybar_shell_inline_prefix(view.buddybar_shell_inline_prefix.into());
             component
                 .set_buddybar_shell_terminal_prefix(view.buddybar_shell_terminal_prefix.into());
+            component.set_buddybar_scripts_enabled(view.buddybar_scripts_enabled);
+            component.set_buddybar_script_prefix(view.buddybar_script_prefix.into());
+            component.set_buddybar_scripts(ModelRc::from(Rc::new(VecModel::from(
+                view.buddybar_scripts
+                    .into_iter()
+                    .map(|(name, description)| SettingsScriptRow {
+                        name: name.into(),
+                        description: description.into(),
+                    })
+                    .collect::<Vec<_>>(),
+            ))));
+            component.set_script_editor_name(view.script_editor_name.into());
+            component.set_script_editor_description(view.script_editor_description.into());
+            component.set_script_editor_source(view.script_editor_source.into());
+            component.set_script_editor_open(view.script_editor_open);
+            component.set_script_delete_open(view.script_delete_open);
             component.set_shortcut_exclusions(string_model(&view.shortcut_exclusions));
             component.set_clipboard_exclusions(string_model(&view.clipboard_exclusions));
             component.set_shortcut_exclusion_draft(view.shortcut_exclusion_draft.into());
@@ -803,6 +888,17 @@ pub(crate) fn focus_settings_scope() {
             component.invoke_focus_settings_scope();
         }
     });
+}
+
+pub(crate) fn request_settings_close() -> bool {
+    let weak = SETTINGS.with(|settings| {
+        settings
+            .borrow()
+            .as_ref()
+            .map(slint::ComponentHandle::as_weak)
+    });
+    weak.and_then(|weak| weak.upgrade())
+        .is_none_or(|component| component.invoke_request_close())
 }
 
 pub(crate) fn hide_settings() {
@@ -1444,6 +1540,30 @@ pub(crate) fn dispatch_history_key(text: &str, down: bool) {
 }
 
 #[cfg(debug_assertions)]
+pub(crate) fn dispatch_settings_key(text: &str, down: bool) {
+    SETTINGS.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            dispatch_key_to(component.window(), text, down);
+        }
+    });
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn focus_script_source() -> bool {
+    SETTINGS.with(|slot| {
+        let borrowed = slot.borrow();
+        let Some(component) = borrowed.as_ref() else {
+            return false;
+        };
+        if !component.get_script_editor_open() {
+            return false;
+        }
+        component.invoke_focus_script_source();
+        true
+    })
+}
+
+#[cfg(debug_assertions)]
 pub(crate) fn dispatch_catalog_key(text: &str, down: bool) {
     CATALOG_EDITOR.with(|slot| {
         if let Some(component) = slot.borrow().as_ref() {
@@ -1611,6 +1731,8 @@ pub(crate) fn debug_snapshot_settings() -> serde_json::Value {
         serde_json::json!({
             "tab": component.get_tab(),
             "error_text": component.get_error_text().to_string(),
+            "script_editor_open": component.get_script_editor_open(),
+            "script_source_draft": component.invoke_script_source().to_string(),
             "hold_delay": component.get_hold_delay(),
             "hold_delay_text": component.get_hold_delay_text().to_string(),
             "overlay_scale": component.get_overlay_scale(),

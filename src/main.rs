@@ -2,6 +2,8 @@
 #![recursion_limit = "256"]
 
 mod app;
+#[cfg(windows)]
+mod buddybar_script;
 #[cfg(any(windows, test))]
 mod clipboard;
 #[cfg(any(windows, test))]
@@ -17,6 +19,7 @@ mod lang;
 mod platform;
 #[cfg(any(windows, test))]
 mod quick_actions;
+mod script_editor;
 #[cfg(any(windows, test))]
 mod settings;
 mod shortcuts;
@@ -34,10 +37,16 @@ mod update;
 mod writer;
 
 #[cfg(windows)]
-fn main() {
+fn main() -> std::process::ExitCode {
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--buddybar-script-worker"))
+    {
+        return buddybar_script::run_worker().into();
+    }
     if let Err(error) = platform::windows::run() {
         eprintln!("ShortcutBuddy Windows input monitor failed: {error}");
     }
+    std::process::ExitCode::SUCCESS
 }
 
 #[cfg(not(windows))]

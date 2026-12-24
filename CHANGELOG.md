@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add an optional Script action to Buddybar. Type `.exec ` to list saved scripts
+  and filter by name, then press Enter to run a selection. Quoted and escaped
+  command-line arguments are passed as separate strings to `main(args)`. Each
+  script runs in a Boa worker process with bounded output and a five-second
+  timeout. Script settings, the `.exec` prefix and the encrypted local script
+  catalog can be managed independently from Shell; the `sample` seed is added
+  only once. Script settings include an Italian/English usage popup with
+  synchronous and asynchronous examples. The script editor shows line numbers
+  and supports Tab/Shift+Tab and automatic newline indentation.
+
 - Add an optional Shell action to Buddybar. Run `> command` to see output and
   the exit code in Buddybar. Run `.shell command` to open a terminal and keep it
   open after execution. Enable Shell and choose PowerShell, CMD, or WSL in
