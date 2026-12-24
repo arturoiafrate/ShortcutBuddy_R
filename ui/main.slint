@@ -5410,7 +5410,20 @@
                                                     selected: root.buddybar-shell-terminal == 1;
                                                     clicked => { root.action(42, 1, "", ""); }
                                                 }
+                                                ManagerButton {
+                                                    width: 54px;
+                                                    height: 34px;
+                                                    label: "WSL";
+                                                    selected: root.buddybar-shell-terminal == 2;
+                                                    clicked => { root.action(42, 2, "", ""); }
+                                                }
                                             }
+                                        }
+                                        if root.buddybar-shell-terminal == 2: Text {
+                                            text: @tr("WSL usa la distribuzione predefinita");
+                                            color: #8c93a8;
+                                            font-size: 9px;
+                                            vertical-alignment: center;
                                         }
                                         VerticalLayout {
                                             alignment: center;

@@ -1091,6 +1091,7 @@
       gap: 5px;
     }
     .setting-control.shell-controls { flex-flow: row wrap; align-items: center; gap: 9px; }
+    .shell-terminal-hint { color: var(--faint); font-size: 9px; }
     .shell-toggle { display: flex; align-items: center; gap: 9px; }
     .shell-disclosure {
       display: inline-flex;
@@ -2289,7 +2290,9 @@ ORDER BY created_at DESC;'>
                             <div class="settings-segments" role="group" aria-label="Terminale Shell">
                               <button class="settings-segment active" type="button" data-shell-terminal="PowerShell" aria-pressed="true">PowerShell</button>
                               <button class="settings-segment" type="button" data-shell-terminal="CMD" aria-pressed="false">CMD</button>
+                              <button class="settings-segment" type="button" data-shell-terminal="WSL" aria-pressed="false" title="Usa la distribuzione WSL predefinita">WSL</button>
                             </div>
+                            <span class="shell-terminal-hint" id="setting-shell-terminal-hint" hidden>WSL usa la distribuzione predefinita</span>
                             <div class="shell-toggle">
                               <span class="setting-value" id="setting-shell-state">Disattivato</span>
                               <button class="settings-switch" id="setting-shell" type="button" role="switch" aria-checked="false" aria-label="Attiva Shell"><span></span></button>
@@ -4791,6 +4794,7 @@ ORDER BY created_at DESC;'>
         button.classList.toggle("active", active);
         button.setAttribute("aria-pressed", String(active));
       });
+      document.querySelector("#setting-shell-terminal-hint").hidden = settingsState.shellTerminal !== "WSL";
       shellPrefixInputs.forEach(input => {
         input.value = settingsState[input.dataset.shellPrefix];
         setShellPrefixError(input, "");
@@ -4934,9 +4938,10 @@ ORDER BY created_at DESC;'>
       commandShellHint.hidden = !request || shellReady;
       commandShellFeedback.hidden = true;
       commandShellOutput.hidden = true;
+      const terminalLabel = terminal === "WSL" ? "WSL · distribuzione predefinita" : terminal;
       document.querySelector("#command-shell-title").textContent = request?.inline
-        ? `Esegui nella Buddybar · ${terminal}`
-        : command ? `Esegui nel terminale · ${terminal}` : `Apri ${terminal}`;
+        ? `Esegui nella Buddybar · ${terminalLabel}`
+        : command ? `Esegui nel terminale · ${terminalLabel}` : `Apri ${terminalLabel}`;
       document.querySelector("#command-shell-preview").textContent = command || "Apri il terminale senza eseguire un comando.";
       commandShellHint.textContent = !settingsState.shellEnabled
         ? "Il modulo Shell è disattivato. Attivalo in Impostazioni → Buddybar → Azioni disponibili."
@@ -4986,14 +4991,21 @@ ORDER BY created_at DESC;'>
           status.textContent = "Codice di uscita: 1";
           status.dataset.status = "error";
         } else if (isDirectory || echo) {
-          output.textContent = echo?.[1] ?? [
+          output.textContent = echo?.[1] ?? (terminal === "WSL" ? [
+            "Directory: /home/demo",
+            "",
+            "Nome                       Byte",
+            "appunti.txt                 128",
+            "esempio.md                  256",
+            "progetti/                     —"
+          ] : [
             "Directory: C:\\Demo",
             "",
             "Nome                       Byte",
             "appunti.txt                 128",
             "esempio.md                  256",
             "progetti                      —"
-          ].join("\n");
+          ]).join("\n");
           status.textContent = "Codice di uscita: 0";
           status.dataset.status = "success";
         } else {
@@ -5004,8 +5016,8 @@ ORDER BY created_at DESC;'>
         return;
       }
       commandShellFeedback.textContent = command
-        ? `Simulazione: ${terminal} esegue «${command}» e resta aperto.`
-        : `Simulazione: ${terminal} si apre senza eseguire comandi.`;
+        ? `Simulazione: ${terminal === "WSL" ? "WSL (distribuzione predefinita)" : terminal} esegue «${command}» e resta aperto.`
+        : `Simulazione: ${terminal === "WSL" ? "WSL (distribuzione predefinita)" : terminal} si apre senza eseguire comandi.`;
       commandShellFeedback.hidden = false;
     });
     commandWindow.addEventListener("keydown", event => {

@@ -6444,9 +6444,15 @@ fn refresh_buddybar_view() {
 
 fn buddybar_shell_view(runtime: &Runtime, message: &str) -> BuddybarShellView {
     use crate::lang::t;
+    let wsl = runtime.settings.buddybar_shell_terminal == ShellTerminal::Wsl;
+    let wsl_unavailable = "Impossibile avviare WSL. Verifica che WSL sia installato.";
     let mut view = BuddybarShellView {
         message: if runtime.buddybar_shell_launch_failed {
-            t("Impossibile aprire il terminale.")
+            if wsl {
+                t(wsl_unavailable)
+            } else {
+                t("Impossibile aprire il terminale.")
+            }
         } else {
             message
         }
@@ -6475,7 +6481,12 @@ fn buddybar_shell_view(runtime: &Runtime, message: &str) -> BuddybarShellView {
             }
         }
         Some(InlineShell::Finished(Err(()))) => {
-            view.status = t("Impossibile eseguire il comando.").into();
+            view.status = if wsl {
+                t(wsl_unavailable)
+            } else {
+                t("Impossibile eseguire il comando.")
+            }
+            .into();
             view.error = true;
         }
         None => {}
@@ -6491,6 +6502,7 @@ fn buddybar_shell_row(
     let name = match terminal {
         ShellTerminal::PowerShell => "PowerShell",
         ShellTerminal::Cmd => "CMD",
+        ShellTerminal::Wsl => crate::lang::t("WSL · distribuzione predefinita"),
     };
     let title = match (inline, command.is_some()) {
         (true, _) => "Esegui nella Buddybar · {}",
@@ -6783,16 +6795,18 @@ fn execute_buddybar_selection(index: i32) {
 
 fn launch_buddybar_shell(terminal: ShellTerminal, command: Option<&str>) -> std::io::Result<()> {
     #[cfg(debug_assertions)]
-    if with_runtime(|runtime| {
-        let Some(debug) = runtime.debug.as_mut() else {
-            return false;
-        };
-        debug
-            .shell_launches
-            .push((terminal.as_str(), command.map(str::to_owned)));
-        true
+    if let Some(result) = with_runtime(|runtime| {
+        let debug = runtime.debug.as_mut()?;
+        Some(if debug.shell_unavailable {
+            Err(std::io::ErrorKind::NotFound.into())
+        } else {
+            debug
+                .shell_launches
+                .push((terminal.as_str(), command.map(str::to_owned)));
+            Ok(())
+        })
     }) {
-        return Ok(());
+        return result;
     }
     shell::open_terminal(terminal, command)
 }
@@ -6817,7 +6831,7 @@ fn start_inline_shell(command: String) {
             .as_mut()
             .map(|debug| debug.inline_shell(terminal, &command))
     }) {
-        finish_inline_shell(&cancelled, Ok(result));
+        finish_inline_shell(&cancelled, result);
         return;
     }
     refresh_buddybar_view();

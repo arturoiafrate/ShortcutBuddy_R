@@ -577,6 +577,9 @@ msgstr "Enter open in terminal"
 msgid "Esegui comandi nella Buddybar o in un terminale visibile."
 msgstr "Run commands in Buddybar or in a visible terminal."
 
+msgid "WSL usa la distribuzione predefinita"
+msgstr "WSL uses the default distribution"
+
 msgid "Prefissi Shell"
 msgstr "Shell prefixes"
 

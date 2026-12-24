@@ -1649,20 +1649,37 @@ function Test-BuddybarMode {
         }
         $s = Get-State $app
         Assert-True ($s.debug.inline_shell_runs.Count -eq 2 -and $s.debug.shell_launches.Count -eq 2) 'former prefixes and prefixes without spaces do not run Shell commands'
+        Invoke-Action $app 'settings-set-buddybar-shell-terminal' @{ index = 2 } | Out-Null
         Invoke-Action $app 'buddybar-query' @{ text = '! echo nuovo' } | Out-Null
-        Tap-Key $app 'Enter'
-        Assert-True ((Get-State $app).runtime.buddybar_shell_output -eq 'nuovo') 'custom inline prefix shows output'
-        Invoke-Action $app 'buddybar-query' @{ text = '.TERM echo terminale' } | Out-Null
+        Invoke-Action $app 'buddybar-shell-unavailable' @{ index = 1 } | Out-Null
         Tap-Key $app 'Enter'
         $s = Get-State $app
-        Assert-True ($s.debug.shell_launches.Count -eq 3 -and $s.debug.shell_launches[2][1] -eq 'echo terminale') 'custom terminal prefix is case insensitive and opens the terminal'
+        Assert-True ($s.runtime.buddybar_visible -and $s.runtime.buddybar_shell_status -match 'WSL' -and $s.runtime.buddybar_query -eq '! echo nuovo') 'WSL inline launch failure shows an error and preserves the command'
+        Invoke-Action $app 'buddybar-shell-unavailable' @{ index = 0 } | Out-Null
+        Tap-Key $app 'Enter'
+        $s = Get-State $app
+        Assert-True ($s.debug.inline_shell_runs[2][0] -eq 'wsl' -and $s.runtime.buddybar_shell_output -eq 'nuovo') 'custom inline prefix runs WSL and shows output'
+        Invoke-Action $app 'buddybar-query' @{ text = '.TERM echo terminale' } | Out-Null
+        Invoke-Action $app 'buddybar-shell-unavailable' @{ index = 1 } | Out-Null
+        Tap-Key $app 'Enter'
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_visible -and $s.runtime.buddybar_shell_message -match 'WSL' -and $s.runtime.buddybar_query -eq '.TERM echo terminale') 'WSL terminal launch failure shows an error and preserves the command'
+        Invoke-Action $app 'buddybar-shell-unavailable' @{ index = 0 } | Out-Null
+        Tap-Key $app 'Enter'
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_visible -and $s.debug.shell_launches.Count -eq 3 -and $s.debug.shell_launches[2][0] -eq 'wsl' -and $s.debug.shell_launches[2][1] -eq 'echo terminale') 'custom terminal prefix is case insensitive and opens WSL'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.term' } | Out-Null
+        Tap-Key $app 'Enter'
+        $s = Get-State $app
+        Assert-True ($s.debug.shell_launches.Count -eq 4 -and $s.debug.shell_launches[3][0] -eq 'wsl' -and $null -eq $s.debug.shell_launches[3][1]) 'bare terminal prefix opens WSL without a command'
 
         $quit = Invoke-Command $app 'quit'
         Assert-True ($quit.ok -eq $true) 'Buddybar app quits'
         Assert-True ($app.Process.WaitForExit(5000)) 'Buddybar app exits'
         $app = Start-DebugApp $dataDir
         $s = Get-State $app
-        Assert-True ($s.runtime.buddybar_shell_enabled -and $s.runtime.buddybar_shell_terminal -eq 'cmd') 'Shell preferences survive restart'
+        Assert-True ($s.runtime.buddybar_shell_enabled -and $s.runtime.buddybar_shell_terminal -eq 'wsl') 'WSL selection survives restart'
         Assert-True ($s.runtime.buddybar_shell_inline_prefix -eq '!' -and $s.runtime.buddybar_shell_terminal_prefix -eq '.term') 'both Shell prefixes survive restart'
         Invoke-Command $app 'quit' | Out-Null
         Assert-True ($app.Process.WaitForExit(5000)) 'restarted Buddybar app exits'

@@ -631,6 +631,14 @@ const EN_PAIRS: &[(&str, &str)] = &[
     ("Microsoft Store", "Microsoft Store"),
     ("App di test", "Test app"),
     ("MODULO SHELL", "SHELL MODULE"),
+    (
+        "WSL · distribuzione predefinita",
+        "WSL · default distribution",
+    ),
+    (
+        "Impossibile avviare WSL. Verifica che WSL sia installato.",
+        "Could not start WSL. Check that WSL is installed.",
+    ),
     ("Esegui nella Buddybar · {}", "Run in Buddybar · {}"),
     ("Esegui nel terminale · {}", "Run in terminal · {}"),
     ("Apri {}", "Open {}"),

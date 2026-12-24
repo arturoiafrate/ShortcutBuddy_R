@@ -174,6 +174,7 @@ pub(crate) struct Runtime {
     pub(crate) opened: Vec<String>,
     pub(crate) shell_launches: Vec<(&'static str, Option<String>)>,
     pub(crate) inline_shell_runs: Vec<(&'static str, String)>,
+    pub(crate) shell_unavailable: bool,
     pub(crate) real_target: Option<isize>,
 }
 
@@ -190,6 +191,7 @@ impl Runtime {
             opened: Vec::new(),
             shell_launches: Vec::new(),
             inline_shell_runs: Vec::new(),
+            shell_unavailable: false,
             real_target: None,
         }
     }
@@ -198,17 +200,24 @@ impl Runtime {
         self.opened.push(uri.to_owned());
     }
 
-    pub(super) fn inline_shell(&mut self, terminal: ShellTerminal, command: &str) -> shell::Output {
+    pub(super) fn inline_shell(
+        &mut self,
+        terminal: ShellTerminal,
+        command: &str,
+    ) -> Result<shell::Output, ()> {
+        if self.shell_unavailable {
+            return Err(());
+        }
         self.inline_shell_runs
             .push((terminal.as_str(), command.into()));
-        shell::Output {
+        Ok(shell::Output {
             text: command
                 .strip_prefix("echo ")
                 .unwrap_or("simulated error")
                 .into(),
             exit_code: Some(u32::from(!command.starts_with("echo "))),
             truncated: false,
-        }
+        })
     }
 
     pub(crate) fn key_down(&self, vk: u32) -> bool {
@@ -993,6 +1002,11 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "buddybar-query" => handle_buddybar_action(1, 0, text.into()),
         "buddybar-select" => handle_buddybar_action(2, index, "".into()),
         "buddybar-close" => close_buddybar(),
+        "buddybar-shell-unavailable" => with_runtime(|runtime| {
+            if let Some(debug) = runtime.debug.as_mut() {
+                debug.shell_unavailable = index == 1;
+            }
+        }),
         "settings-toggle-buddybar-mode" => handle_settings_action(37, index, "", ""),
         "settings-toggle-buddybar" => handle_settings_action(36, 0, "", ""),
         "settings-toggle-buddybar-content" => handle_settings_action(38, 0, "", ""),
@@ -1162,6 +1176,7 @@ fn snapshot() -> Value {
             "buddybar_shell_terminal_prefix": runtime.settings.buddybar_shell_prefixes.get(ShellRoute::Terminal),
             "buddybar_shell_output": shell.output,
             "buddybar_shell_status": shell.status,
+            "buddybar_shell_message": shell.message,
             "history_destination": runtime.history_destination.map(|window| window.0),
             "snippet_editor_visible": runtime.snippet_editor_visible,
             "clipboard_editor_visible": matches!(

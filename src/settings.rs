@@ -145,6 +145,7 @@ pub(crate) enum ShellTerminal {
     #[default]
     PowerShell,
     Cmd,
+    Wsl,
 }
 
 impl ShellTerminal {
@@ -152,6 +153,7 @@ impl ShellTerminal {
         match index {
             0 => Some(Self::PowerShell),
             1 => Some(Self::Cmd),
+            2 => Some(Self::Wsl),
             _ => None,
         }
     }
@@ -160,6 +162,7 @@ impl ShellTerminal {
         match self {
             Self::PowerShell => 0,
             Self::Cmd => 1,
+            Self::Wsl => 2,
         }
     }
 
@@ -167,6 +170,7 @@ impl ShellTerminal {
         match self {
             Self::PowerShell => "powershell",
             Self::Cmd => "cmd",
+            Self::Wsl => "wsl",
         }
     }
 }
@@ -590,6 +594,7 @@ impl Settings {
                 .map(String::as_str)
             {
                 Some("cmd") => ShellTerminal::Cmd,
+                Some("wsl") => ShellTerminal::Wsl,
                 _ => ShellTerminal::PowerShell,
             },
             buddybar_shell_prefixes: ShellPrefixes::load(values),

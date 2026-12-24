@@ -46,9 +46,9 @@ one launches it. Windows shell icons are shown when available. The UI design
 reference is `prototypes/ui-prototype.html` (Barra comandi).
 
 **Shell:** In Settings → Buddybar → Available actions, enable **Shell** and
-select **PowerShell** (the default) or **CMD** on the same row. The module is
-off by default. Type `> echo Hello` and press Enter to run the command in
-Buddybar. The bar stays open and shows the combined output and exit code.
+select **PowerShell** (the default), **CMD**, or **WSL** on the same row. The
+module is off by default. Type `> echo Hello` and press Enter to run the command
+in Buddybar. The bar stays open and shows the combined output and exit code.
 Use the arrow keys to scroll through the output. Inline commands run without
 interactive input or a PowerShell profile. Buddybar keeps up to 64 KiB of
 output and stops the command after 15 seconds. Press Esc or edit the query to
@@ -62,11 +62,19 @@ valid prefix. Choose two different prefixes without spaces. In Buddybar,
 include a space between the active prefix and the command. Buddybar treats
 `>echo` and `.shellecho` as regular searches with the default prefixes.
 
+WSL requires a working default Linux distribution. Buddybar runs commands with
+`/bin/sh` in that distribution. After a visible command finishes, the terminal
+opens an interactive prompt. Closing Buddybar or reaching the inline time limit
+stops the Windows WSL client. Detached Linux processes can continue running.
+
 **Continuation:** This feature remains on `feature/command-bar-mock`; do not
 merge it into `main` yet. The simulated debug smoke suite covers search,
 selection, clipboard-only restore, snippet delivery and cancellation after a
 focus change, and Shell routing and settings. Before finishing the feature,
 verify that Shell opens a visible terminal and leaves it open after execution.
+On a Windows system with WSL, also verify the default distribution, inline
+output and exit codes, quoted commands, cancellation, and the interactive
+prompt after a visible command. Check the error on a system without WSL.
 Also verify the physical hotkey with
 IT/US layouts, focus and placement across monitors and mixed DPI, installed
 app discovery/launch and icon fallbacks with real apps, and visual rendering
@@ -344,7 +352,8 @@ with `cmd`:
 | `buddybar-query` | `text` | updates Buddybar's clipboard, snippet, app, and catalog search results |
 | `buddybar-select` | `index` | executes the selected simulated result |
 | `buddybar-close` | none | closes Buddybar |
-| `action` (Shell settings) | `name` = `settings-toggle-buddybar-shell` or `settings-set-buddybar-shell-terminal` (`index` 0 PowerShell, 1 CMD) | changes the Buddybar Shell preferences |
+| `action` (Shell settings) | `name` = `settings-toggle-buddybar-shell` or `settings-set-buddybar-shell-terminal` (`index` 0 PowerShell, 1 CMD, 2 WSL) | changes the Buddybar Shell preferences |
+| `action` (simulate Shell launch failure) | `name` = `buddybar-shell-unavailable`, `index` = 1 to fail or 0 to restore | simulates a missing shell executable for both routes |
 | `action` (Shell prefixes) | `name` = `settings-set-buddybar-shell-prefix`, `index` (0 inline, 1 terminal), `text` | saves the prefix if it is valid |
 | `wait` | `ms` | lets real timers (configured preview delay, 10 ms delivery) run |
 | `target-reset` | — | clears the `--real-io` target log |

@@ -63,6 +63,7 @@ fn executable(terminal: ShellTerminal) -> io::Result<PathBuf> {
     Ok(directory.join(match terminal {
         ShellTerminal::PowerShell => r"WindowsPowerShell\v1.0\powershell.exe",
         ShellTerminal::Cmd => "cmd.exe",
+        ShellTerminal::Wsl => "wsl.exe",
     }))
 }
 
@@ -74,10 +75,22 @@ pub(super) fn open_terminal(terminal: ShellTerminal, command: Option<&str>) -> i
             ShellTerminal::Cmd => process
                 .args(["/D", "/S", "/K"])
                 .raw_arg(format!("\"{command}\"")),
+            ShellTerminal::Wsl => process.raw_arg(wsl_command_line(command, true)),
         };
     }
     process.creation_flags(CREATE_NEW_CONSOLE.0).spawn()?;
     Ok(())
+}
+
+fn wsl_command_line(command: &str, visible: bool) -> String {
+    let command = quote_argument(command);
+    if visible {
+        // Run the command separately so even `exit` leaves an interactive prompt.
+        let wrapper = quote_argument(r#"/bin/sh -c "$1"; exec "${SHELL:-/bin/sh}" -i"#);
+        format!("--exec /bin/sh -c {wrapper} buddybar {command}")
+    } else {
+        format!("--exec /bin/sh -c {command}")
+    }
 }
 
 pub(super) fn run_inline(
@@ -102,6 +115,7 @@ pub(super) fn run_inline(
         }
         // /S removes the outer quotes and leaves the typed command for CMD to parse.
         ShellTerminal::Cmd => format!("/D /S /C \"{command}\""),
+        ShellTerminal::Wsl => wsl_command_line(command, false),
     };
     let mut command_line: Vec<u16> = "\""
         .encode_utf16()
@@ -237,7 +251,7 @@ pub(super) fn run_inline(
         }
     }
     Ok(Output {
-        text: decode_output(&bytes),
+        text: decode_output(&bytes, terminal),
         exit_code,
         truncated,
     })
@@ -299,8 +313,21 @@ fn quote_argument(argument: &str) -> String {
     quoted
 }
 
-fn decode_output(bytes: &[u8]) -> String {
-    let text = if let Ok(utf8) = std::str::from_utf8(bytes) {
+fn decode_output(bytes: &[u8], terminal: ShellTerminal) -> String {
+    // wsl.exe can emit UTF-16LE startup diagnostics before Linux starts.
+    let (pairs, _) = bytes.as_chunks::<2>();
+    let wsl_utf16 = terminal == ShellTerminal::Wsl
+        && (bytes.starts_with(&[0xff, 0xfe])
+            || pairs
+                .iter()
+                .take(24)
+                .filter(|pair| pair[0] != 0 && pair[1] == 0)
+                .count()
+                >= 4);
+    let text = if wsl_utf16 {
+        let wide: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
+        String::from_utf16_lossy(wide.strip_prefix(&[0xfeff]).unwrap_or(&wide))
+    } else if let Ok(utf8) = std::str::from_utf8(bytes) {
         utf8.trim_start_matches('\u{feff}').to_owned()
     } else {
         let mut wide = vec![0; bytes.len()];
@@ -326,6 +353,33 @@ fn decode_output(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wsl_keeps_quoted_linux_commands_in_a_single_argument() {
+        let command = r#"printf '%s\n' "due parole" | cat"#;
+        assert_eq!(
+            wsl_command_line(command, false),
+            r#"--exec /bin/sh -c "printf '%s\n' \"due parole\" | cat""#
+        );
+        assert_eq!(
+            wsl_command_line(command, true),
+            r#"--exec /bin/sh -c "/bin/sh -c \"$1\"; exec \"${SHELL:-/bin/sh}\" -i" buddybar "printf '%s\n' \"due parole\" | cat""#
+        );
+    }
+
+    #[test]
+    fn wsl_decodes_linux_output_and_windows_startup_diagnostics() {
+        let diagnostic = "La distribuzione non è installata.\r\n";
+        let utf16: Vec<u8> = diagnostic
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(
+            decode_output(&utf16, ShellTerminal::Wsl),
+            "La distribuzione non è installata.\n"
+        );
+        assert_eq!(decode_output("π\n".as_bytes(), ShellTerminal::Wsl), "π\n");
+    }
 
     #[test]
     fn inline_shell_captures_output_and_exit_status_in_both_terminals() {
