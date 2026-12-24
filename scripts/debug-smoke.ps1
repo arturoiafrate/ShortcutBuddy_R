@@ -1596,30 +1596,44 @@ function Test-BuddybarMode {
         Invoke-Action $app 'open-buddybar' | Out-Null
         Invoke-Action $app 'buddybar-query' @{ text = '> echo hello' } | Out-Null
         Invoke-Command $app 'key' @{ key = 'Enter' } | Out-Null
-        Assert-True ((Get-State $app).debug.shell_launches.Count -eq 0) 'disabled Shell cannot launch a command'
+        $s = Get-State $app
+        Assert-True ($s.debug.shell_launches.Count -eq 0 -and $s.debug.inline_shell_runs.Count -eq 0) 'disabled Shell cannot launch a command'
 
         Invoke-Action $app 'settings-toggle-buddybar-shell' | Out-Null
-        foreach ($query in @('>echo hello', '> ', '> echo cancelled')) {
+        foreach ($query in @('>echo hello', '.shellecho hello', '> ', '.shell ', '> echo cancelled')) {
             Invoke-Action $app 'buddybar-query' @{ text = $query } | Out-Null
             $key = if ($query -eq '> echo cancelled') { 'Esc' } else { 'Enter' }
             Invoke-Command $app 'key' @{ key = $key } | Out-Null
         }
         $s = Get-State $app
-        Assert-True (!$s.runtime.buddybar_visible -and $s.debug.shell_launches.Count -eq 0) 'missing space, empty command and Escape do not launch Shell'
+        Assert-True (!$s.runtime.buddybar_visible -and $s.debug.shell_launches.Count -eq 0 -and $s.debug.inline_shell_runs.Count -eq 0) 'missing space, empty command and Escape do not launch Shell'
 
         Invoke-Action $app 'open-buddybar' | Out-Null
         Invoke-Action $app 'buddybar-query' @{ text = '> echo hello' } | Out-Null
+        Assert-True ((Get-State $app).debug.inline_shell_runs.Count -eq 0) 'typing an inline command does not run it'
         Invoke-Command $app 'key' @{ key = 'Enter' } | Out-Null
         $s = Get-State $app
-        Assert-True (!$s.runtime.buddybar_visible -and $s.debug.shell_launches.Count -eq 1) 'Enter launches Shell and closes Buddybar'
-        Assert-True ($s.debug.shell_launches[0][0] -eq 'powershell' -and $s.debug.shell_launches[0][1] -eq 'echo hello') 'PowerShell receives the exact command without the prefix'
+        Assert-True ($s.runtime.buddybar_visible -and $s.debug.shell_launches.Count -eq 0) 'inline execution keeps Buddybar open without a terminal'
+        Assert-True ($s.debug.inline_shell_runs[0][0] -eq 'powershell' -and $s.runtime.buddybar_shell_output -eq 'hello' -and $s.runtime.buddybar_shell_status -match ': 0$') 'PowerShell output and exit code appear in Buddybar'
 
         Invoke-Action $app 'settings-set-buddybar-shell-terminal' @{ index = 1 } | Out-Null
-        Invoke-Action $app 'open-buddybar' | Out-Null
-        Invoke-Action $app 'buddybar-query' @{ text = 'Shell' } | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '> comando-inesistente' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_shell_output -eq '') 'editing the query clears the previous output'
         Invoke-Command $app 'key' @{ key = 'Enter' } | Out-Null
         $s = Get-State $app
-        Assert-True ($s.debug.shell_launches.Count -eq 2 -and $s.debug.shell_launches[1][0] -eq 'cmd' -and $null -eq $s.debug.shell_launches[1][1]) 'searching for Shell opens CMD without a command'
+        Assert-True ($s.debug.inline_shell_runs[1][0] -eq 'cmd' -and $s.runtime.buddybar_shell_status -match ': 1$' -and $s.runtime.buddybar_shell_output -eq 'simulated error') 'CMD errors appear with a nonzero exit code'
+
+        Invoke-Action $app 'buddybar-query' @{ text = '.shell echo hello' } | Out-Null
+        Invoke-Command $app 'key' @{ key = 'Enter' } | Out-Null
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_visible -and $s.debug.shell_launches.Count -eq 1) '.shell launches the terminal and closes Buddybar'
+        Assert-True ($s.debug.shell_launches[0][0] -eq 'cmd' -and $s.debug.shell_launches[0][1] -eq 'echo hello') 'visible terminal receives the exact command without the prefix'
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.shell' } | Out-Null
+        Invoke-Command $app 'key' @{ key = 'Enter' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.shell_launches.Count -eq 2 -and $s.debug.shell_launches[1][0] -eq 'cmd' -and $null -eq $s.debug.shell_launches[1][1]) 'bare .shell opens CMD without a command'
 
         $quit = Invoke-Command $app 'quit'
         Assert-True ($quit.ok -eq $true) 'Buddybar app quits'

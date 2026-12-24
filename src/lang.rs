@@ -631,10 +631,9 @@ const EN_PAIRS: &[(&str, &str)] = &[
     ("Microsoft Store", "Microsoft Store"),
     ("App di test", "Test app"),
     ("MODULO SHELL", "SHELL MODULE"),
-    ("Esegui in PowerShell", "Run in PowerShell"),
-    ("Esegui in CMD", "Run in CMD"),
-    ("Apri PowerShell", "Open PowerShell"),
-    ("Apri CMD", "Open CMD"),
+    ("Esegui nella Buddybar · {}", "Run in Buddybar · {}"),
+    ("Esegui nel terminale · {}", "Run in terminal · {}"),
+    ("Apri {}", "Open {}"),
     (
         "Apri il terminale senza eseguire un comando.",
         "Open the terminal without running a command.",
@@ -644,12 +643,25 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "Enable Shell in Settings → Buddybar → Available actions.",
     ),
     (
-        "Scrivi un comando dopo il prefisso > seguito da uno spazio.",
-        "Type a command after the > prefix and a space.",
+        "Scrivi un comando dopo > e lo spazio.",
+        "Type a command after > and a space.",
+    ),
+    (
+        "Scrivi un comando dopo .shell e lo spazio.",
+        "Type a command after .shell and a space.",
     ),
     (
         "Impossibile aprire il terminale.",
         "Could not open the terminal.",
+    ),
+    ("Codice di uscita: {}", "Exit code: {}"),
+    ("In esecuzione…", "Running…"),
+    ("Tempo limite raggiunto", "Time limit reached"),
+    ("Nessun output.", "No output."),
+    ("Output troncato.", "Output truncated."),
+    (
+        "Impossibile eseguire il comando.",
+        "Could not run the command.",
     ),
 ];
 

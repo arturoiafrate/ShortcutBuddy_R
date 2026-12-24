@@ -5262,7 +5262,7 @@
                                                 font-weight: 600;
                                             }
                                             Text {
-                                                text: @tr("Digita > comando e premi Invio. Il terminale resta aperto.");
+                                                text: @tr("Usa > comando per vedere l’output nella Buddybar. Usa .shell comando per aprire il terminale.");
                                                 color: #8c93a8;
                                                 font-size: 10.5px;
                                                 wrap: word-wrap;
@@ -5645,11 +5645,25 @@
         in property<int> selected-y;
         in property<bool> compact;
         in property<bool> shell-mode;
+        in property<bool> shell-inline;
+        in property<bool> shell-running;
+        in property<string> shell-status;
+        in property<string> shell-output;
+        in property<bool> shell-error;
         in property<string> message;
         callback action(int, int, string);
         public function focus_search() {
             search-input.focus();
         }
+
+        function scroll-output(delta: length) {
+            inline-output-scroll.content-y = max(
+                min(0px, inline-output-scroll.visible-height - inline-output-scroll.content-height),
+                min(0px, inline-output-scroll.content-y + delta)
+            );
+        }
+
+        changed shell-output => { inline-output-scroll.content-y = 0px; }
 
         changed visible => {
             if (root.visible) {
@@ -5697,11 +5711,21 @@
                             if (event.text == Key.Escape) {
                                 root.action(0, 0, "");
                                 accept
+                            } else if (root.shell-mode && event.text == Key.Return && event.repeat) {
+                                accept
                             } else if (event.text == Key.UpArrow) {
-                                root.action(3, 0, "");
+                                if (root.shell-output != "") { root.scroll-output(18px); }
+                                else { root.action(3, 0, ""); }
                                 accept
                             } else if (event.text == Key.DownArrow) {
-                                root.action(4, 0, "");
+                                if (root.shell-output != "") { root.scroll-output(-18px); }
+                                else { root.action(4, 0, ""); }
+                                accept
+                            } else if (root.shell-output != "" && event.text == Key.PageUp) {
+                                root.scroll-output(inline-output-scroll.visible-height);
+                                accept
+                            } else if (root.shell-output != "" && event.text == Key.PageDown) {
+                                root.scroll-output(-inline-output-scroll.visible-height);
                                 accept
                             } else {
                                 reject
@@ -5743,7 +5767,7 @@
                 }
                 ScrollView {
                     width: 100%;
-                    height: 100%;
+                    height: root.shell-status == "" ? parent.height : root.results-height * 1px;
                     content-height: root.results-height * 1px;
                     content-y: min(0px, self.height - root.selected-y * 1px - 48px);
                     VerticalLayout {
@@ -5831,7 +5855,7 @@
                                             overflow: elide;
                                         }
                                     }
-                                    if index == root.selected: VerticalLayout {
+                                    if index == root.selected && !root.shell-running: VerticalLayout {
                                         width: 39px;
                                         vertical-stretch: 1;
                                         alignment: center;
@@ -5855,6 +5879,61 @@
                         }
                     }
                 }
+                Rectangle {
+                    visible: root.shell-status != "";
+                    x: 10px;
+                    y: root.results-height * 1px;
+                    width: parent.width - 20px;
+                    height: root.shell-output == "" ? 34px : max(34px, parent.height - self.y - 10px);
+                    background: #0b0e15;
+                    border-color: #292e3d;
+                    border-width: 1px;
+                    border-radius: 9px;
+                    HorizontalLayout {
+                        width: parent.width;
+                        height: 32px;
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        Text {
+                            text: @tr("Output");
+                            color: #f0f2f8;
+                            font-size: 11px;
+                            font-weight: 650;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.shell-status;
+                            color: root.shell-error ? #fda4af : (root.shell-running ? #8c93a8 : #84d9b2);
+                            font-size: 11px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        visible: root.shell-output != "";
+                        y: 32px;
+                        width: parent.width;
+                        height: 1px;
+                        background: #292e3d;
+                    }
+                    inline-output-scroll := ScrollView {
+                        visible: root.shell-output != "";
+                        y: 33px;
+                        width: parent.width;
+                        height: max(0px, parent.height - self.y - 1px);
+                        content-width: self.visible-width;
+                        Text {
+                            x: 10px;
+                            y: 8px;
+                            width: inline-output-scroll.visible-width - 26px;
+                            text: root.shell-output;
+                            color: #f0f2f8;
+                            font-family: "Consolas";
+                            font-size: 12px;
+                            wrap: char-wrap;
+                        }
+                    }
+                }
             }
             Rectangle {
                 visible: !root.compact || root.query != "";
@@ -5869,13 +5948,16 @@
                     spacing: 20px;
                     alignment: start;
                     if root.results.length > 1 && root.message == "": Text { text: @tr("↑ ↓ seleziona"); color: #c2c8da; font-size: 11px; vertical-alignment: center; }
-                    if root.results.length > 0: Text {
-                        text: root.message != "" ? root.message : (root.shell-mode ? @tr("Invio esegui subito") : @tr("Invio apri"));
+                    if root.shell-output != "": Text { text: @tr("↑ ↓ scorri l’output"); color: #c2c8da; font-size: 11px; vertical-alignment: center; }
+                    if root.results.length > 0 && !root.shell-running: Text {
+                        text: root.message != "" ? root.message
+                            : (root.shell-inline ? @tr("Invio esegui nella Buddybar")
+                                : (root.results[root.selected].kind == 4 ? @tr("Invio apri nel terminale") : @tr("Invio apri")));
                         color: root.message != "" ? #fda4af : #c2c8da;
                         font-size: 11px;
                         vertical-alignment: center;
                     }
-                    Text { text: @tr("Esc chiudi"); color: #c2c8da; font-size: 11px; vertical-alignment: center; }
+                    Text { text: root.shell-running ? @tr("Esc annulla") : @tr("Esc chiudi"); color: #c2c8da; font-size: 11px; vertical-alignment: center; }
                 }
             }
         }

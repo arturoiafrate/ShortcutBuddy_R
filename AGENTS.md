@@ -110,9 +110,9 @@ outside the first Windows release.
 merge into `main` until the user confirms the feature is complete. The current
 UI follows `prototypes/ui-prototype.html`; README.md documents its behavior
 and remaining desktop acceptance checks. Keep subsequent Buddybar changes on
-the same branch. Shell is an opt-in Buddybar action: `> command` runs in the
-selected terminal. The debug driver records Shell requests without starting
-processes, including in `--real-io`.
+the same branch. Shell is an opt-in Buddybar action: `> command` shows output
+inline; `.shell command` opens the selected terminal. The debug driver
+simulates both routes without starting processes, including in `--real-io`.
 
 ## Development checks
 

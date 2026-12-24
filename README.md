@@ -47,12 +47,17 @@ reference is `prototypes/ui-prototype.html` (Barra comandi).
 
 **Shell:** In Settings → Buddybar → Available actions, enable **Shell** and
 select **PowerShell** (the default) or **CMD** on the same row. The module is
-off by default. Search for `Shell` to open the selected terminal without a
-command. To run a command, type `> echo Hello` and press Enter. Buddybar shows
-the selected terminal and command before you run it. Enter runs the command
-immediately and leaves the terminal open. Type a space after `>`: without it,
-Buddybar treats the text as a regular search. An empty command does not launch
-a terminal.
+off by default. Type `> echo Hello` and press Enter to run the command in
+Buddybar. The bar stays open and shows the combined output and exit code.
+Use the arrow keys to scroll through the output. Inline commands run without
+interactive input or a PowerShell profile. Buddybar keeps up to 64 KiB of
+output and stops the command after 15 seconds. Press Esc or edit the query to
+cancel a running command. Buddybar does not save or log the output.
+
+Use `.shell echo Hello` to run a command in a visible terminal that stays open.
+Search for `Shell` or type `.shell` to open the terminal without a command.
+Buddybar previews the command before Enter. Include a space between the prefix
+and command; `>echo` and `.shellecho` are regular searches.
 
 **Continuation:** This feature remains on `feature/command-bar-mock`; do not
 merge it into `main` yet. The simulated debug smoke suite covers search,
@@ -350,8 +355,8 @@ destination are recorded in `debug.delivered` instead of reaching the desktop;
 foreground windows are virtual and the clipboard lives in memory. Quick
 actions that open links or compose email are recorded in `debug.opened` and
 never launch external applications in debug mode. Buddybar Shell records
-the terminal and command in `debug.shell_launches` instead of starting a
-process, including in `--real-io`.
+terminal launches in `debug.shell_launches` and simulates inline results in
+`debug.inline_shell_runs`. It does not start commands, even in `--real-io`.
 
 Run the automated acceptance script after building:
 

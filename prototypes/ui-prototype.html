@@ -1551,6 +1551,33 @@
     .command-shell-action code { color: #b7c5ff; font: 12px Consolas, monospace; overflow-wrap: anywhere; }
     .command-message { margin: 0; padding: 8px; color: var(--muted); font-size: 12px; }
     #command-shell-feedback { color: var(--green); overflow-wrap: anywhere; }
+    .command-shell-output {
+      margin-top: 8px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #0b0e15;
+    }
+    .command-shell-output header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 9px 11px;
+      border-bottom: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .command-shell-output header strong { color: var(--text); }
+    .command-shell-output [data-status="success"] { color: var(--green); }
+    .command-shell-output [data-status="error"] { color: #fda4af; }
+    .command-shell-output pre {
+      max-height: 220px;
+      margin: 0;
+      padding: 10px 11px;
+      overflow: auto;
+      color: var(--text);
+      font: 12px/1.5 Consolas, monospace;
+    }
     .command-foot {
       display: flex;
       flex-wrap: wrap;
@@ -2005,6 +2032,13 @@ ORDER BY created_at DESC;'>
                     </button>
                     <p class="command-message" id="command-shell-hint" role="status" hidden></p>
                     <p class="command-message" id="command-shell-feedback" role="status" hidden></p>
+                    <section class="command-shell-output" id="command-shell-output" aria-labelledby="command-shell-output-label" hidden>
+                      <header>
+                        <strong id="command-shell-output-label">Output · simulazione</strong>
+                        <span id="command-shell-exit" role="status"></span>
+                      </header>
+                      <pre id="command-shell-text" tabindex="0" aria-label="Testo dell’output"></pre>
+                    </section>
                   </div>
                   <div class="command-label">SHORTCUTBUDDY</div>
                   <div class="command-result selected">
@@ -2051,13 +2085,13 @@ ORDER BY created_at DESC;'>
                 <footer class="command-foot">
                   <span id="command-search-nav"><b>↑ ↓</b> seleziona</span>
                   <span id="command-search-enter"><b>Invio</b> apri</span>
-                  <span id="command-shell-enter" hidden><b>Invio</b> esegui subito</span>
+                   <span id="command-shell-enter" hidden><b>Invio</b> <span id="command-shell-verb"></span></span>
                   <span><b>Esc</b> chiudi</span>
                 </footer>
               </section>
             </div>
           </div>
-          <p class="prototype-note">Per provare Shell, attiva il modulo in <b>Impostazioni → Buddybar → Azioni disponibili</b>. Poi cerca <code>Shell</code> o digita <code>&gt; echo Ciao</code> e premi Invio. Il mock non avvia app o terminali.</p>
+          <p class="prototype-note">Attiva Shell in <b>Impostazioni → Buddybar → Azioni disponibili</b>. Prova <code>&gt; dir</code> per vedere l’output nella barra o <code>.shell dir</code> per aprire il terminale. Premi Invio per confermare. Il mock simula entrambe le azioni.</p>
         </section>
 
         <section class="page" id="settings">
@@ -2208,7 +2242,7 @@ ORDER BY created_at DESC;'>
                       <div class="setting-row">
                         <div class="setting-copy">
                           <strong id="setting-shell-label">Shell</strong>
-                          <p>Cerca Shell per aprire il terminale. Digita <code>&gt; comando</code> e premi Invio per eseguirlo. Il terminale resta aperto.</p>
+                          <p>Usa <code>&gt; comando</code> per vedere l’output nella Buddybar. Usa <code>.shell comando</code> per aprire il terminale.</p>
                         </div>
                         <div class="setting-control shell-controls">
                           <div class="settings-segments" role="group" aria-label="Terminale Shell">
@@ -4517,6 +4551,7 @@ ORDER BY created_at DESC;'>
     const commandShellAction = document.querySelector("#command-shell-action");
     const commandShellHint = document.querySelector("#command-shell-hint");
     const commandShellFeedback = document.querySelector("#command-shell-feedback");
+    const commandShellOutput = document.querySelector("#command-shell-output");
     const settingsShellToggle = document.querySelector("#setting-shell");
     const shellTerminalButtons = [...document.querySelectorAll("[data-shell-terminal]")];
     const settingsCaptureToggle = document.querySelector("#setting-capture");
@@ -4800,6 +4835,14 @@ ORDER BY created_at DESC;'>
       settingsTrySave(() => { settingsState.animations = button.dataset.animationsMode; });
     }));
 
+    function shellRequest(input) {
+      if (input.startsWith("> ")) return { inline: true, command: input.slice(2).trim() };
+      const lower = input.toLowerCase();
+      if (lower === ".shell") return { inline: false, command: "", openEmpty: true };
+      if (lower.startsWith(".shell ")) return { inline: false, command: input.slice(7).trim() };
+      return null;
+    }
+
     function renderBuddybarMode() {
       const input = commandSearch.value;
       const query = input.trim().toLowerCase();
@@ -4812,20 +4855,23 @@ ORDER BY created_at DESC;'>
         button.setAttribute("aria-pressed", String(active));
       });
 
-      const shellMode = input.startsWith("> ");
-      const command = shellMode ? input.slice(2).trim() : "";
+      const request = shellRequest(input);
+      const command = request?.command;
       const shellMatch = settingsState.shellEnabled && hasQuery && "shell".startsWith(query);
-      const shellReady = settingsState.shellEnabled && (shellMatch || Boolean(command));
+      const shellReady = settingsState.shellEnabled && (shellMatch || Boolean(command || request?.openEmpty));
       const terminal = settingsState.shellTerminal;
-      commandShellResults.hidden = !shellMode && !shellMatch;
+      commandShellResults.hidden = !request && !shellMatch;
       commandShellAction.hidden = !shellReady;
-      commandShellHint.hidden = !shellMode || shellReady;
+      commandShellHint.hidden = !request || shellReady;
       commandShellFeedback.hidden = true;
-      document.querySelector("#command-shell-title").textContent = command ? `Esegui in ${terminal}` : `Apri ${terminal}`;
+      commandShellOutput.hidden = true;
+      document.querySelector("#command-shell-title").textContent = request?.inline
+        ? `Esegui nella Buddybar · ${terminal}`
+        : command ? `Esegui nel terminale · ${terminal}` : `Apri ${terminal}`;
       document.querySelector("#command-shell-preview").textContent = command || "Apri il terminale senza eseguire un comando.";
-      commandShellHint.textContent = settingsState.shellEnabled
-        ? "Scrivi un comando dopo il prefisso > seguito da uno spazio."
-        : "Il modulo Shell è disattivato. Attivalo in Impostazioni → Buddybar → Azioni disponibili.";
+      commandShellHint.textContent = !settingsState.shellEnabled
+        ? "Il modulo Shell è disattivato. Attivalo in Impostazioni → Buddybar → Azioni disponibili."
+        : request?.inline ? "Scrivi un comando dopo > e lo spazio." : "Scrivi un comando dopo .shell e lo spazio.";
 
       let label;
       let hasMatches = false;
@@ -4835,16 +4881,18 @@ ORDER BY created_at DESC;'>
           label.hidden = true;
           continue;
         }
-        row.hidden = shellMode || !row.querySelector(".command-result-copy").textContent.toLowerCase().includes(query);
+        row.hidden = Boolean(request) || !row.querySelector(".command-result-copy").textContent.toLowerCase().includes(query);
         if (!row.hidden) {
           label.hidden = false;
           hasMatches = true;
         }
       }
-      document.querySelector("#command-search-empty").hidden = shellMode || shellMatch || hasMatches;
+      document.querySelector("#command-search-empty").hidden = Boolean(request) || shellMatch || hasMatches;
       document.querySelector("#command-search-nav").hidden = !hasMatches;
       document.querySelector("#command-search-enter").hidden = shellReady || !hasMatches;
-      document.querySelector("#command-shell-enter").hidden = !shellReady || !shellMode;
+      document.querySelector("#command-shell-enter").hidden = !shellReady;
+      document.querySelector("#command-shell-verb").textContent = request?.inline
+        ? "esegui nella Buddybar" : "apri nel terminale";
     }
 
     buddybarModeButtons.forEach(button => button.addEventListener("click", () => {
@@ -4855,7 +4903,37 @@ ORDER BY created_at DESC;'>
     commandShellAction.addEventListener("click", () => {
       if (commandShellAction.hidden) return;
       const terminal = settingsState.shellTerminal;
-      const command = commandSearch.value.startsWith("> ") ? commandSearch.value.slice(2).trim() : "";
+      const request = shellRequest(commandSearch.value);
+      const command = request?.command;
+      if (request?.inline) {
+        const echo = /^echo +(.+)$/i.exec(command);
+        const isDirectory = command.toLowerCase() === "dir";
+        const failed = command.toLowerCase() === "comando-inesistente";
+        const output = document.querySelector("#command-shell-text");
+        const status = document.querySelector("#command-shell-exit");
+        commandShellOutput.hidden = false;
+        if (failed) {
+          output.textContent = `${terminal}: comando «${command}» non trovato.`;
+          status.textContent = "Codice di uscita: 1";
+          status.dataset.status = "error";
+        } else if (isDirectory || echo) {
+          output.textContent = echo?.[1] ?? [
+            "Directory: C:\\Demo",
+            "",
+            "Nome                       Byte",
+            "appunti.txt                 128",
+            "esempio.md                  256",
+            "progetti                      —"
+          ].join("\n");
+          status.textContent = "Codice di uscita: 0";
+          status.dataset.status = "success";
+        } else {
+          output.textContent = "Prova dir, echo Ciao o comando-inesistente per vedere un esempio.";
+          status.textContent = "Output non disponibile nel mock";
+          status.dataset.status = "";
+        }
+        return;
+      }
       commandShellFeedback.textContent = command
         ? `Simulazione: ${terminal} esegue «${command}» e resta aperto.`
         : `Simulazione: ${terminal} si apre senza eseguire comandi.`;

@@ -2,8 +2,8 @@ use crate::{
     app::{self, Action, Key, MonitorState, Session, WindowId},
     shortcuts::{self, Key as ShortcutKey, KeyEvent, NamedKey},
     ui::{
-        self, BuddybarRowView, CatalogEditorView, CatalogProfileRowView, CatalogShortcutRowView,
-        Overlay, SettingsView,
+        self, BuddybarRowView, BuddybarShellView, CatalogEditorView, CatalogProfileRowView,
+        CatalogShortcutRowView, Overlay, SettingsView,
     },
 };
 use crate::{
@@ -25,16 +25,16 @@ use crate::{
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
-    ffi::{OsString, c_void},
+    ffi::c_void,
     fs::{File, OpenOptions},
     io::Read,
-    os::windows::{
-        ffi::{OsStrExt, OsStringExt},
-        process::CommandExt,
-    },
+    os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 use windows::Win32::Foundation::{
@@ -59,9 +59,8 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
-use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Threading::{
-    AttachThreadInput, CREATE_NEW_CONSOLE, GetCurrentThreadId, OpenProcess, PROCESS_NAME_FORMAT,
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_FORMAT,
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
@@ -101,6 +100,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[cfg(debug_assertions)]
 mod debug;
+mod shell;
 
 const TO_UNICODE_NO_STATE_CHANGE: u32 = 4;
 const CF_UNICODETEXT: u32 = 13;
@@ -140,6 +140,7 @@ struct Runtime {
     buddybar_selected: usize,
     buddybar_targets: Vec<BuddybarTarget>,
     buddybar_shell_launch_failed: bool,
+    buddybar_inline_shell: Option<InlineShell>,
     buddybar_apps: Vec<InstalledApp>,
     buddybar_apps_loaded: bool,
     buddybar_apps_loading: bool,
@@ -246,10 +247,22 @@ enum BuddybarTarget {
     Snippet(i64),
     Application(String),
     Shell(Option<String>),
+    InlineShell(String),
     Catalog,
     History,
     SnippetSearch,
     Settings,
+}
+
+enum InlineShell {
+    Running(Arc<AtomicBool>),
+    Finished(Result<shell::Output, ()>),
+}
+
+fn cancel_inline_shell(runtime: &mut Runtime) {
+    if let Some(InlineShell::Running(cancelled)) = runtime.buddybar_inline_shell.take() {
+        cancelled.store(true, Ordering::Relaxed);
+    }
 }
 
 struct InstalledApp {
@@ -596,6 +609,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             buddybar_selected: 0,
             buddybar_targets: Vec::new(),
             buddybar_shell_launch_failed: false,
+            buddybar_inline_shell: None,
             buddybar_apps: Vec::new(),
             buddybar_apps_loaded: false,
             buddybar_apps_loading: false,
@@ -2947,7 +2961,10 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         _ => {}
     }
     if matches!(action, 41 | 42) && with_runtime(|runtime| runtime.buddybar_visible) {
-        with_runtime(|runtime| runtime.buddybar_shell_launch_failed = false);
+        with_runtime(|runtime| {
+            runtime.buddybar_shell_launch_failed = false;
+            cancel_inline_shell(runtime);
+        });
         refresh_buddybar_view();
     }
     if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
@@ -6177,41 +6194,59 @@ fn close_buddybar() {
         runtime.buddybar_targets.clear();
         runtime.buddybar_selected = 0;
         runtime.buddybar_shell_launch_failed = false;
+        cancel_inline_shell(runtime);
         runtime.history_destination = None;
     });
     ui::hide_buddybar();
 }
 
 fn refresh_buddybar_view() {
-    let (query, selected, compact, rows, shell_mode, message) = with_runtime(|runtime| {
+    let (query, selected, compact, rows, shell_view) = with_runtime(|runtime| {
         let query = runtime.buddybar_query.clone();
         let mut rows = Vec::new();
         let mut targets = Vec::new();
         let compact = runtime.settings.buddybar_mode() == settings::BuddybarMode::Compact;
-        if let Some(command) = query.strip_prefix("> ") {
-            let command = command.trim();
+        let request = query
+            .strip_prefix("> ")
+            .map(|command| (true, Some(command.trim())))
+            .or_else(|| {
+                query
+                    .get(..7)
+                    .filter(|prefix| prefix.eq_ignore_ascii_case(".shell "))
+                    .map(|_| (false, Some(query[7..].trim())))
+            })
+            .or_else(|| {
+                query
+                    .eq_ignore_ascii_case(".shell")
+                    .then_some((false, None))
+            });
+        if let Some((inline, command)) = request {
             let message = if !runtime.settings.buddybar_shell_enabled {
                 crate::lang::t("Attiva Shell in Impostazioni → Buddybar → Azioni disponibili.")
-            } else if command.is_empty() {
-                crate::lang::t("Scrivi un comando dopo il prefisso > seguito da uno spazio.")
+            } else if command == Some("") {
+                if inline {
+                    crate::lang::t("Scrivi un comando dopo > e lo spazio.")
+                } else {
+                    crate::lang::t("Scrivi un comando dopo .shell e lo spazio.")
+                }
             } else {
                 rows.push(buddybar_shell_row(
                     runtime.settings.buddybar_shell_terminal,
-                    Some(command),
+                    command,
+                    inline,
                 ));
-                targets.push(BuddybarTarget::Shell(Some(command.to_owned())));
+                targets.push(match (inline, command) {
+                    (true, Some(command)) => BuddybarTarget::InlineShell(command.to_owned()),
+                    _ => BuddybarTarget::Shell(command.map(str::to_owned)),
+                });
                 ""
             };
             runtime.buddybar_targets = targets;
             runtime.buddybar_selected = 0;
-            return (
-                query,
-                0,
-                compact,
-                rows,
-                true,
-                buddybar_shell_message(runtime, message),
-            );
+            let mut view = buddybar_shell_view(runtime, message);
+            view.request = true;
+            view.inline = inline;
+            return (query, 0, compact, rows, view);
         }
         let search = query.trim().to_lowercase();
         if runtime.settings.buddybar_shell_enabled
@@ -6221,6 +6256,7 @@ fn refresh_buddybar_view() {
             rows.push(buddybar_shell_row(
                 runtime.settings.buddybar_shell_terminal,
                 None,
+                false,
             ));
             targets.push(BuddybarTarget::Shell(None));
         }
@@ -6359,30 +6395,68 @@ fn refresh_buddybar_view() {
             runtime.buddybar_selected,
             compact,
             rows,
-            false,
-            buddybar_shell_message(runtime, ""),
+            buddybar_shell_view(runtime, ""),
         )
     });
-    ui::set_buddybar(&query, &rows, selected, compact, shell_mode, message);
+    ui::set_buddybar(&query, &rows, selected, compact, shell_view);
 }
 
-fn buddybar_shell_message(runtime: &Runtime, otherwise: &'static str) -> &'static str {
-    if runtime.buddybar_shell_launch_failed {
-        crate::lang::t("Impossibile aprire il terminale.")
-    } else {
-        otherwise
+fn buddybar_shell_view(runtime: &Runtime, message: &'static str) -> BuddybarShellView {
+    use crate::lang::t;
+    let mut view = BuddybarShellView {
+        message: if runtime.buddybar_shell_launch_failed {
+            t("Impossibile aprire il terminale.")
+        } else {
+            message
+        },
+        ..Default::default()
+    };
+    match &runtime.buddybar_inline_shell {
+        Some(InlineShell::Running(_)) => {
+            view.status = t("In esecuzione…").into();
+            view.running = true;
+        }
+        Some(InlineShell::Finished(Ok(output))) => {
+            view.status = output.exit_code.map_or_else(
+                || t("Tempo limite raggiunto").into(),
+                |code| crate::lang::tf("Codice di uscita: {}", &[code.to_string()]),
+            );
+            view.error = output.exit_code != Some(0);
+            view.output = if output.text.is_empty() {
+                t("Nessun output.").into()
+            } else {
+                output.text.clone()
+            };
+            if output.truncated {
+                view.output.push_str("\n\n");
+                view.output.push_str(t("Output troncato."));
+            }
+        }
+        Some(InlineShell::Finished(Err(()))) => {
+            view.status = t("Impossibile eseguire il comando.").into();
+            view.error = true;
+        }
+        None => {}
     }
+    view
 }
 
-fn buddybar_shell_row(terminal: ShellTerminal, command: Option<&str>) -> BuddybarRowView {
-    let title = match (terminal, command.is_some()) {
-        (ShellTerminal::PowerShell, true) => "Esegui in PowerShell",
-        (ShellTerminal::Cmd, true) => "Esegui in CMD",
-        (ShellTerminal::PowerShell, false) => "Apri PowerShell",
-        (ShellTerminal::Cmd, false) => "Apri CMD",
+fn buddybar_shell_row(
+    terminal: ShellTerminal,
+    command: Option<&str>,
+    inline: bool,
+) -> BuddybarRowView {
+    let name = match terminal {
+        ShellTerminal::PowerShell => "PowerShell",
+        ShellTerminal::Cmd => "CMD",
+    };
+    let title = match (inline, command.is_some()) {
+        (true, _) => "Esegui nella Buddybar · {}",
+        (false, true) => "Esegui nel terminale · {}",
+        (false, false) => "Apri {}",
     };
     BuddybarRowView {
-        title: crate::lang::t(title).into(),
+        title: crate::lang::tf(title, &[name.into()]),
         detail: command
             .unwrap_or_else(|| crate::lang::t("Apri il terminale senza eseguire un comando."))
             .into(),
@@ -6403,6 +6477,7 @@ fn handle_buddybar_action(action: i32, index: i32, text: slint::SharedString) {
                 runtime.buddybar_query = text.to_string();
                 runtime.buddybar_selected = 0;
                 runtime.buddybar_shell_launch_failed = false;
+                cancel_inline_shell(runtime);
             });
             refresh_buddybar_view();
         }
@@ -6659,6 +6734,7 @@ fn execute_buddybar_selection(index: i32) {
                 }
             }
         }
+        Some(BuddybarTarget::InlineShell(command)) => start_inline_shell(command),
         None => {}
     }
 }
@@ -6676,44 +6752,57 @@ fn launch_buddybar_shell(terminal: ShellTerminal, command: Option<&str>) -> std:
     }) {
         return Ok(());
     }
-    buddybar_shell_process(terminal, command)?
-        .creation_flags(CREATE_NEW_CONSOLE.0)
-        .spawn()?;
-    Ok(())
+    shell::open_terminal(terminal, command)
 }
 
-fn buddybar_shell_process(
-    terminal: ShellTerminal,
-    command: Option<&str>,
-) -> std::io::Result<Command> {
-    let mut system_directory = [0; 260];
-    let length = unsafe { GetSystemDirectoryW(Some(&mut system_directory)) } as usize;
-    if length == 0 || length >= system_directory.len() {
-        return Err(std::io::Error::other(
-            "Could not locate the Windows system directory",
-        ));
-    }
-    let system_directory = PathBuf::from(OsString::from_wide(&system_directory[..length]));
-    let mut process = match terminal {
-        ShellTerminal::PowerShell => {
-            Command::new(system_directory.join(r"WindowsPowerShell\v1.0\powershell.exe"))
+fn start_inline_shell(command: String) {
+    let Some((terminal, cancelled)) = with_runtime(|runtime| {
+        if !runtime.settings.buddybar_shell_enabled
+            || matches!(runtime.buddybar_inline_shell, Some(InlineShell::Running(_)))
+        {
+            return None;
         }
-        ShellTerminal::Cmd => Command::new(system_directory.join("cmd.exe")),
+        let cancelled = Arc::new(AtomicBool::new(false));
+        runtime.buddybar_inline_shell = Some(InlineShell::Running(cancelled.clone()));
+        Some((runtime.settings.buddybar_shell_terminal, cancelled))
+    }) else {
+        return;
     };
-    if let Some(command) = command {
-        match terminal {
-            ShellTerminal::PowerShell => {
-                process.args(["-NoExit", "-Command", command]);
-            }
-            ShellTerminal::Cmd => {
-                // /S removes the outer quotes and leaves the typed command for CMD to parse.
-                process
-                    .args(["/D", "/S", "/K"])
-                    .raw_arg(format!("\"{command}\""));
-            }
-        }
+    #[cfg(debug_assertions)]
+    if let Some(result) = with_runtime(|runtime| {
+        runtime
+            .debug
+            .as_mut()
+            .map(|debug| debug.inline_shell(terminal, &command))
+    }) {
+        finish_inline_shell(&cancelled, Ok(result));
+        return;
     }
-    Ok(process)
+    refresh_buddybar_view();
+    let worker_token = cancelled.clone();
+    if std::thread::Builder::new()
+        .name("buddybar-shell".into())
+        .spawn(move || {
+            let result = shell::run_inline(terminal, &command, &worker_token).map_err(|_| ());
+            on_ui_thread(move || finish_inline_shell(&worker_token, result));
+        })
+        .is_err()
+    {
+        finish_inline_shell(&cancelled, Err(()));
+    }
+}
+
+fn finish_inline_shell(token: &Arc<AtomicBool>, result: Result<shell::Output, ()>) {
+    let updated = with_runtime(|runtime| match &runtime.buddybar_inline_shell {
+        Some(InlineShell::Running(current)) if Arc::ptr_eq(current, token) => {
+            runtime.buddybar_inline_shell = Some(InlineShell::Finished(result));
+            true
+        }
+        _ => false,
+    });
+    if updated {
+        refresh_buddybar_view();
+    }
 }
 
 fn refresh_history_filters(runtime: &mut Runtime) {

@@ -568,14 +568,26 @@ msgstr "↑ ↓ select"
 msgid "Invio apri"
 msgstr "Enter open"
 
-msgid "Invio esegui subito"
-msgstr "Enter run now"
+msgid "Invio esegui nella Buddybar"
+msgstr "Enter run in Buddybar"
 
-msgid "Digita > comando e premi Invio. Il terminale resta aperto."
-msgstr "Type > command and press Enter. The terminal stays open."
+msgid "Invio apri nel terminale"
+msgstr "Enter open in terminal"
+
+msgid "Usa > comando per vedere l’output nella Buddybar. Usa .shell comando per aprire il terminale."
+msgstr "Use > command to see the output in Buddybar. Use .shell command to open the terminal."
+
+msgid "Output"
+msgstr "Output"
+
+msgid "↑ ↓ scorri l’output"
+msgstr "↑ ↓ scroll output"
 
 msgid "Esc chiudi"
 msgstr "Esc close"
+
+msgid "Esc annulla"
+msgstr "Esc cancel"
 
 msgid "Vai alla cronologia degli appunti"
 msgstr "Open clipboard history"

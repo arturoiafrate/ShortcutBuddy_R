@@ -194,6 +194,17 @@ pub(crate) struct BuddybarRowView {
     pub(crate) glyph: String,
 }
 
+#[derive(Default)]
+pub(crate) struct BuddybarShellView {
+    pub(crate) request: bool,
+    pub(crate) inline: bool,
+    pub(crate) running: bool,
+    pub(crate) message: &'static str,
+    pub(crate) status: String,
+    pub(crate) output: String,
+    pub(crate) error: bool,
+}
+
 pub(crate) struct CatalogProfileRowView {
     pub(crate) name: String,
     pub(crate) exe: String,
@@ -584,8 +595,7 @@ pub(crate) fn set_buddybar(
     rows: &[BuddybarRowView],
     selected: usize,
     compact: bool,
-    shell_mode: bool,
-    message: &str,
+    shell: BuddybarShellView,
 ) {
     BUDDYBAR.with(|buddybar| {
         if let Some(component) = buddybar.borrow().as_ref() {
@@ -620,8 +630,36 @@ pub(crate) fn set_buddybar(
             component.set_results_height(results_height);
             component.set_selected_y(selected_y);
             component.set_compact(compact);
-            component.set_shell_mode(shell_mode);
-            component.set_message(message.into());
+            let was_shell = component.get_shell_mode();
+            component.set_shell_mode(shell.request);
+            component.set_shell_inline(shell.inline);
+            component.set_shell_running(shell.running);
+            component.set_message(shell.message.into());
+            if (shell.request || was_shell) && !is_headless() {
+                let window = component.window();
+                let size = window.size().to_logical(window.scale_factor());
+                let height = if shell.request {
+                    if !shell.output.is_empty() {
+                        370.0
+                    } else if !shell.status.is_empty() {
+                        225.0
+                    } else if rows.is_empty() {
+                        150.0
+                    } else {
+                        190.0
+                    }
+                } else if compact && query.is_empty() {
+                    70.0
+                } else {
+                    560.0
+                };
+                if (size.height - height).abs() >= 1.0 {
+                    window.set_size(slint::LogicalSize::new(size.width.max(480.0), height));
+                }
+            }
+            component.set_shell_status(shell.status.into());
+            component.set_shell_output(shell.output.into());
+            component.set_shell_error(shell.error);
         }
     });
 }

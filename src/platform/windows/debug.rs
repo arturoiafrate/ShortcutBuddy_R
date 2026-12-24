@@ -173,6 +173,7 @@ pub(crate) struct Runtime {
     pub(crate) delivered: Vec<Delivery>,
     pub(crate) opened: Vec<String>,
     pub(crate) shell_launches: Vec<(&'static str, Option<String>)>,
+    pub(crate) inline_shell_runs: Vec<(&'static str, String)>,
     pub(crate) real_target: Option<isize>,
 }
 
@@ -188,12 +189,26 @@ impl Runtime {
             delivered: Vec::new(),
             opened: Vec::new(),
             shell_launches: Vec::new(),
+            inline_shell_runs: Vec::new(),
             real_target: None,
         }
     }
 
     pub(crate) fn record_opened(&mut self, uri: &str) {
         self.opened.push(uri.to_owned());
+    }
+
+    pub(super) fn inline_shell(&mut self, terminal: ShellTerminal, command: &str) -> shell::Output {
+        self.inline_shell_runs
+            .push((terminal.as_str(), command.into()));
+        shell::Output {
+            text: command
+                .strip_prefix("echo ")
+                .unwrap_or("simulated error")
+                .into(),
+            exit_code: Some(u32::from(!command.starts_with("echo "))),
+            truncated: false,
+        }
     }
 
     pub(crate) fn key_down(&self, vk: u32) -> bool {
@@ -1122,6 +1137,7 @@ fn snapshot() -> Value {
             MonitorState::Paused => "paused",
             MonitorState::Exited => "exited",
         };
+        let shell = buddybar_shell_view(runtime, "");
         json!({
             "monitor": monitor,
             "capture_enabled": runtime.capture_enabled,
@@ -1137,6 +1153,8 @@ fn snapshot() -> Value {
             "buddybar_close_after_execution": runtime.settings.buddybar_close_after_execution(),
             "buddybar_shell_enabled": runtime.settings.buddybar_shell_enabled,
             "buddybar_shell_terminal": runtime.settings.buddybar_shell_terminal.as_str(),
+            "buddybar_shell_output": shell.output,
+            "buddybar_shell_status": shell.status,
             "history_destination": runtime.history_destination.map(|window| window.0),
             "snippet_editor_visible": runtime.snippet_editor_visible,
             "clipboard_editor_visible": matches!(
@@ -1258,6 +1276,7 @@ fn snapshot() -> Value {
                 },
                 "opened": debug.opened,
                 "shell_launches": debug.shell_launches,
+                "inline_shell_runs": debug.inline_shell_runs,
                 "delivered": debug.delivered.iter().map(|delivery| json!({
                     "destination": delivery.destination.map(|window| window.0),
                     "label": delivery.label,
