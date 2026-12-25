@@ -159,6 +159,14 @@ pub(crate) struct SettingsView {
     pub(crate) buddybar_scripts_enabled: bool,
     pub(crate) buddybar_script_prefix: String,
     pub(crate) buddybar_scripts: Vec<(String, String)>,
+    pub(crate) expansion_date_format: String,
+    pub(crate) expansion_time_format: String,
+    pub(crate) expansion_enabled: bool,
+    pub(crate) expansions: Vec<(String, String)>,
+    pub(crate) expansion_editor_open: bool,
+    pub(crate) expansion_editor_name: String,
+    pub(crate) expansion_editor_content: String,
+    pub(crate) expansion_delete_open: bool,
     pub(crate) script_editor_open: bool,
     pub(crate) script_editor_name: String,
     pub(crate) script_editor_description: String,
@@ -588,6 +596,8 @@ pub(crate) fn init_settings(
         slint::SharedString,
     ) -> slint::SharedString
     + 'static,
+    on_save_expansion: impl FnMut(slint::SharedString, slint::SharedString) -> slint::SharedString
+    + 'static,
     on_close: impl FnMut() -> slint::CloseRequestResponse + 'static,
 ) -> Result<(), slint::PlatformError> {
     let component = SettingsWindow::new()?;
@@ -605,6 +615,7 @@ pub(crate) fn init_settings(
     component.on_save_shell_prefix(on_save_shell_prefix);
     component.on_save_script_prefix(on_save_script_prefix);
     component.on_save_script(on_save_script);
+    component.on_save_expansion(on_save_expansion);
     component.on_script_line_numbers(|source| crate::script_editor::line_numbers(&source).into());
     let indent_history = history.clone();
     component.on_script_indent(move |source, anchor, cursor, shift, newline| {
@@ -834,6 +845,22 @@ pub(crate) fn set_settings(view: SettingsView) {
                     })
                     .collect::<Vec<_>>(),
             ))));
+            component.set_expansion_date_format(view.expansion_date_format.into());
+            component.set_expansion_time_format(view.expansion_time_format.into());
+            component.set_expansion_enabled(view.expansion_enabled);
+            component.set_expansions(ModelRc::from(Rc::new(VecModel::from(
+                view.expansions
+                    .into_iter()
+                    .map(|(name, preview)| SettingsScriptRow {
+                        name: name.into(),
+                        description: preview.into(),
+                    })
+                    .collect::<Vec<_>>(),
+            ))));
+            component.set_expansion_editor_name(view.expansion_editor_name.into());
+            component.set_expansion_editor_content(view.expansion_editor_content.into());
+            component.set_expansion_editor_open(view.expansion_editor_open);
+            component.set_expansion_delete_open(view.expansion_delete_open);
             component.set_script_editor_name(view.script_editor_name.into());
             component.set_script_editor_description(view.script_editor_description.into());
             component.set_script_editor_source(view.script_editor_source.into());

@@ -7,6 +7,69 @@ msgstr ""
 msgid "ShortcutBuddy"
 msgstr "ShortcutBuddy"
 
+msgid "Dettagli Espansione testo"
+msgstr "Text expansion details"
+
+msgid "Espansione testo"
+msgstr "Text expansion"
+
+msgid "Digita : nella Buddybar per inserire testo nell’app di origine."
+msgstr "Type : in Buddybar to insert text into the original app."
+
+msgid "Formati predefiniti · :date, :time, :datetime, :weekday"
+msgstr "Built-in formats · :date, :time, :datetime, :weekday"
+
+msgid "Data"
+msgstr "Date"
+
+msgid "Ora"
+msgstr "Time"
+
+msgid "Giorno mese anno"
+msgstr "Day month year"
+
+msgid "24 ore"
+msgstr "24-hour"
+
+msgid "12 ore"
+msgstr "12-hour"
+
+msgid ":datetime usa i formati scelti; :weekday restituisce il giorno in italiano."
+msgstr ":datetime uses the selected formats; :weekday returns the weekday in Italian."
+
+msgid "Espansioni personali"
+msgstr "Personal expansions"
+
+msgid "+ Nuova"
+msgstr "+ New"
+
+msgid "Nessuna espansione personale."
+msgstr "No personal expansions."
+
+msgid "Nuova espansione"
+msgstr "New expansion"
+
+msgid "Modifica espansione"
+msgstr "Edit expansion"
+
+msgid "Il prefisso : è automatico. I comandi predefiniti non si possono modificare."
+msgstr "The : prefix is automatic. Built-in commands cannot be edited."
+
+msgid "Comando"
+msgstr "Command"
+
+msgid "Testo da inserire"
+msgstr "Text to insert"
+
+msgid "Salva espansione"
+msgstr "Save expansion"
+
+msgid "Eliminare l’espansione?"
+msgstr "Delete expansion?"
+
+msgid "Invio inserisci nell’app di origine"
+msgstr "Enter insert into original app"
+
 msgid "Scorciatoie"
 msgstr "Shortcuts"
 

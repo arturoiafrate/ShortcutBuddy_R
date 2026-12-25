@@ -707,6 +707,35 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "Impossibile eseguire il comando.",
         "Could not run the command.",
     ),
+    ("ESPANSIONE TESTO", "TEXT EXPANSION"),
+    (
+        "Impossibile leggere le espansioni salvate.",
+        "Could not read saved expansions.",
+    ),
+    (
+        "Nessuna espansione corrispondente.",
+        "No matching expansion.",
+    ),
+    (
+        "Il prefisso : è riservato alle espansioni di testo.",
+        "The : prefix is reserved for text expansions.",
+    ),
+    (
+        "Usa un nome diverso dai comandi predefiniti: lettere, numeri, trattino o underscore.",
+        "Choose a name other than a built-in command: letters, numbers, hyphens or underscores.",
+    ),
+    (
+        "Inserisci un testo non vuoto di massimo 1 MiB.",
+        "Enter nonempty text of at most 1 MiB.",
+    ),
+    (
+        "Questo comando è già in uso.",
+        "This command is already in use.",
+    ),
+    (
+        "Attiva Espansione testo in Impostazioni → Buddybar → Azioni disponibili.",
+        "Enable Text expansion in Settings → Buddybar → Available actions.",
+    ),
 ];
 
 #[cfg(test)]

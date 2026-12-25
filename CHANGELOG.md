@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Add `:` text expansions to Buddybar with four built-in local date/time
+  commands and encrypted, editable personal entries. Live filtering and Enter
+  paste to the captured original window; missing or changed destinations
+  cancel delivery. Date and time formats are configurable in Buddybar settings.
+  The HTML prototype was approved before implementation.
+  Keep the Buddybar result window at its normal height for `:` queries and
+  provide a default-on enable switch aligned with the other Buddybar actions.
+  Recognize the default Ctrl+\ shortcut on Italian keyboards, where its key
+  reports a different Windows virtual-key code than on US keyboards. Activate
+  Buddybar before focusing its search field so typed keys stay in the command
+  bar.
+
 - Add an optional Script action to Buddybar. Type `.exec ` to list saved scripts
   and filter by name, then press Enter to run a selection. Quoted and escaped
   command-line arguments are passed as separate strings to `main(args)`. Each

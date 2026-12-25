@@ -20,6 +20,9 @@ pub(crate) const BUDDYBAR_SHELL_ENABLED_KEY: &str = "buddybar_shell_enabled";
 pub(crate) const BUDDYBAR_SHELL_TERMINAL_KEY: &str = "buddybar_shell_terminal";
 pub(crate) const BUDDYBAR_SCRIPTS_ENABLED_KEY: &str = "buddybar_scripts_enabled";
 pub(crate) const BUDDYBAR_SCRIPT_PREFIX_KEY: &str = "buddybar_script_prefix";
+pub(crate) const EXPANSION_DATE_FORMAT_KEY: &str = "expansion_date_format";
+pub(crate) const EXPANSION_TIME_FORMAT_KEY: &str = "expansion_time_format";
+pub(crate) const EXPANSION_ENABLED_KEY: &str = "expansion_enabled";
 const BUDDYBAR_SHELL_INLINE_PREFIX_KEY: &str = "buddybar_shell_inline_prefix";
 const BUDDYBAR_SHELL_TERMINAL_PREFIX_KEY: &str = "buddybar_shell_terminal_prefix";
 pub(crate) const SHORTCUT_EXCLUSIONS_KEY: &str = "reminder_excluded_apps";
@@ -485,6 +488,9 @@ pub(crate) struct Settings {
     pub(crate) buddybar_shell_prefixes: ShellPrefixes,
     pub(crate) buddybar_scripts_enabled: bool,
     pub(crate) buddybar_script_prefix: String,
+    pub(crate) expansion_date_format: String,
+    pub(crate) expansion_time_format: String,
+    pub(crate) expansion_enabled: bool,
     shortcut_exclusions: ExcludedApps,
     clipboard_exclusions: ExcludedApps,
     animations: AnimationMode,
@@ -517,6 +523,9 @@ impl Default for Settings {
             buddybar_shell_prefixes: ShellPrefixes::default(),
             buddybar_scripts_enabled: false,
             buddybar_script_prefix: ".exec".into(),
+            expansion_date_format: "short".into(),
+            expansion_time_format: "24".into(),
+            expansion_enabled: true,
             shortcut_exclusions: ExcludedApps::default(),
             clipboard_exclusions: ExcludedApps::default(),
             animations: AnimationMode::System,
@@ -641,6 +650,17 @@ impl Settings {
             buddybar_shell_prefixes: shell_prefixes,
             buddybar_scripts_enabled: stored_bool(values.get(BUDDYBAR_SCRIPTS_ENABLED_KEY), false),
             buddybar_script_prefix: script_prefix,
+            expansion_date_format: values
+                .get(EXPANSION_DATE_FORMAT_KEY)
+                .filter(|value| matches!(value.as_str(), "short" | "iso" | "long"))
+                .cloned()
+                .unwrap_or_else(|| "short".into()),
+            expansion_time_format: values
+                .get(EXPANSION_TIME_FORMAT_KEY)
+                .filter(|value| matches!(value.as_str(), "24" | "12"))
+                .cloned()
+                .unwrap_or_else(|| "24".into()),
+            expansion_enabled: stored_bool(values.get(EXPANSION_ENABLED_KEY), true),
             shortcut_exclusions: ExcludedApps::from_json(
                 values.get(SHORTCUT_EXCLUSIONS_KEY).map(String::as_str),
             ),
@@ -1279,6 +1299,28 @@ mod tests {
 
         let collision = Settings::load(&preferences(&[(BUDDYBAR_SCRIPT_PREFIX_KEY, ".SHELL")]));
         assert_eq!(collision.buddybar_script_prefix, ".exec");
+    }
+
+    #[test]
+    fn expansion_formats_ignore_invalid_stored_values() {
+        let defaults = Settings::load(&HashMap::new());
+        assert_eq!(defaults.expansion_date_format, "short");
+        assert_eq!(defaults.expansion_time_format, "24");
+        assert!(defaults.expansion_enabled);
+        let loaded = Settings::load(&preferences(&[
+            (EXPANSION_DATE_FORMAT_KEY, "iso"),
+            (EXPANSION_TIME_FORMAT_KEY, "12"),
+            (EXPANSION_ENABLED_KEY, "false"),
+        ]));
+        assert_eq!(loaded.expansion_date_format, "iso");
+        assert_eq!(loaded.expansion_time_format, "12");
+        assert!(!loaded.expansion_enabled);
+        let invalid = Settings::load(&preferences(&[
+            (EXPANSION_DATE_FORMAT_KEY, "%Y"),
+            (EXPANSION_TIME_FORMAT_KEY, "bad"),
+        ]));
+        assert_eq!(invalid.expansion_date_format, "short");
+        assert_eq!(invalid.expansion_time_format, "24");
     }
 
     #[test]

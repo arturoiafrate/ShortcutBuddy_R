@@ -1119,7 +1119,7 @@
     }
     .shell-prefixes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }
     .shell-prefixes > p { grid-column: 1 / -1; }
-    .shell-prefixes input, .script-prefix input {
+    .shell-prefixes input, .script-prefix input, .expansion-formats select {
       width: 100%;
       height: 34px;
       margin-top: 5px;
@@ -1130,7 +1130,12 @@
       color: var(--text);
       font: 12px Consolas, monospace;
     }
-    .shell-prefixes input:focus-visible, .script-prefix input:focus-visible { outline: 2px solid #8296ff88; }
+    .shell-prefixes input:focus-visible, .script-prefix input:focus-visible, .expansion-formats select:focus-visible { outline: 2px solid #8296ff88; }
+    .expansion-formats { display: flex; flex-wrap: wrap; gap: 12px; margin: 10px 0; }
+    .expansion-formats label { flex: 1 1 130px; color: var(--muted); font-size: 10px; }
+    .expansion-formats select { font-family: inherit; }
+    .expansion-preview { margin: 6px 0; color: var(--muted); font-size: 10px; }
+    .expansion-preview code { color: #dce2ff; }
     .setting-copy input[aria-invalid="true"] { border-color: #f43f5e88; }
     .setting-copy .shell-prefix-error { color: #fda4af; }
     .script-manager { display: grid; gap: 9px; margin-top: 12px; }
@@ -1611,6 +1616,7 @@
     .command-app-icon.catalog { color: #ffe1a6; background: #9c6a2c; }
     .command-app-icon.settings { color: #d3d8e8; background: #596173; }
     .command-app-icon.shell { color: #dce2ff; background: #364471; font-family: Consolas, monospace; }
+    .command-app-icon.expansion { color: #e2d4ff; background: #60427e; font-family: Consolas, monospace; }
     .command-app-icon.chrome { background: radial-gradient(circle, #f8d64e 0 24%, #3b9c68 26% 48%, #4285f4 50% 73%, #dc4c42 75%); }
     .command-app-icon.explorer { color: #ffe092; background: linear-gradient(160deg, #69b8ec 0 42%, #f3c45f 43%); }
     .command-app-icon.notepad { color: #d5eeff; background: #3574aa; }
@@ -1622,6 +1628,11 @@
     .command-shell-action:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     .command-shell-action code { color: #b7c5ff; font: 12px Consolas, monospace; overflow-wrap: anywhere; }
     #command-exec-results { display: grid; gap: 4px; }
+    #command-expansion-results { display: grid; gap: 4px; }
+    .command-expansion-item { width: 100%; text-align: left; cursor: pointer; }
+    .command-expansion-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .command-expansion-item code { color: #e2d4ff; font: 11px Consolas, monospace; }
+    .command-expansion-item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .command-exec-item { width: 100%; text-align: left; cursor: pointer; }
     .command-exec-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     .command-exec-item code { color: #b7c5ff; font: 11px Consolas, monospace; }
@@ -2123,6 +2134,12 @@ ORDER BY created_at DESC;'>
                     <p class="command-message" id="command-exec-empty" role="status" hidden></p>
                     <p class="command-message" id="command-exec-feedback" role="status" hidden></p>
                   </div>
+                  <div id="command-expansion-results" hidden aria-label="Espansioni disponibili">
+                    <div class="command-label">ESPANSIONE TESTO · :</div>
+                    <div id="command-expansion-list"></div>
+                    <p class="command-message" id="command-expansion-empty" role="status" hidden></p>
+                    <p class="command-message" id="command-expansion-feedback" role="status" hidden></p>
+                  </div>
                   <div class="command-label">SHORTCUTBUDDY</div>
                   <div class="command-result selected">
                     <span class="command-app-icon clipboard" aria-hidden="true">▣</span>
@@ -2168,13 +2185,14 @@ ORDER BY created_at DESC;'>
                 <footer class="command-foot">
                   <span id="command-search-nav"><b>↑ ↓</b> seleziona</span>
                   <span id="command-search-enter"><b>Invio</b> apri</span>
+                  <span id="command-expansion-enter" hidden><b>Invio</b> inserisci nell’app di origine (demo)</span>
                    <span id="command-shell-enter" hidden><b>Invio</b> <span id="command-shell-verb"></span></span>
                   <span><b>Esc</b> chiudi</span>
                 </footer>
               </section>
             </div>
           </div>
-          <p class="prototype-note">In <b>Impostazioni → Buddybar → Azioni disponibili</b>, attiva Shell per provare <code data-shell-example="shellInlinePrefix">&gt; dir</code> o <code data-shell-example="shellTerminalPrefix">.shell dir</code>. Attiva Script per vedere i suggerimenti digitando <code data-script-example="">.exec</code> seguito da uno spazio, oppure <code data-script-example=" sa">.exec sa</code> per filtrarli. Invio simula l’avvio dello script.</p>
+          <p class="prototype-note">Digita <code>:</code> per vedere tutte le espansioni, <code>:fi</code> per filtrare <code>:firma</code>; frecce e Invio simulano l’inserimento nell’app di origine, Esc annulla. Gestisci i testi e il formato di data/ora in <b>Impostazioni → Buddybar → Azioni disponibili</b>. Qui non si modificano appunti né altre app. Puoi anche attivare Shell e Script per provare i loro prefissi.</p>
         </section>
 
         <section class="page" id="settings">
@@ -2383,6 +2401,43 @@ ORDER BY created_at DESC;'>
                               <button type="button" id="script-new">+ Nuovo</button>
                             </div>
                             <div class="script-manager-list" id="script-manager-list" aria-live="polite"></div>
+                          </section>
+                        </div>
+                      </div>
+                      <div class="settings-group" role="group" aria-labelledby="setting-expansions-details">
+                        <div class="setting-row">
+                          <div class="setting-copy">
+                            <button class="shell-disclosure" id="setting-expansions-details" type="button" aria-expanded="false" aria-controls="setting-expansions-options"><span aria-hidden="true">▸</span> Espansione testo</button>
+                            <p>Digita <code>:</code> nella Buddybar e scegli un testo da inserire nell’app di origine.</p>
+                          </div>
+                          <div class="shell-toggle">
+                            <span class="setting-value" id="setting-expansions-state">Attivato</span>
+                            <button class="settings-switch on" id="setting-expansions" type="button" role="switch" aria-checked="true" aria-label="Attiva Espansione testo"><span></span></button>
+                          </div>
+                        </div>
+                        <div class="shell-options" id="setting-expansions-options" hidden>
+                          <div class="expansion-formats">
+                            <label for="expansion-date-format">Formato data
+                              <select id="expansion-date-format">
+                                <option value="short">GG/MM/AAAA</option>
+                                <option value="iso">AAAA-MM-GG</option>
+                                <option value="long">Giorno mese anno</option>
+                              </select>
+                            </label>
+                            <label for="expansion-time-format">Formato ora
+                              <select id="expansion-time-format">
+                                <option value="24">24 ore (14:30)</option>
+                                <option value="12">12 ore (02:30 PM)</option>
+                              </select>
+                            </label>
+                          </div>
+                          <p class="expansion-preview" id="expansion-builtins"></p>
+                          <section class="script-manager" aria-labelledby="expansion-manager-title">
+                            <div class="script-manager-head">
+                              <div><strong id="expansion-manager-title">Espansioni personali</strong><p>Il nome è univoco; quelle predefinite non si modificano o eliminano.</p></div>
+                              <button type="button" id="expansion-new">+ Nuova</button>
+                            </div>
+                            <div class="script-manager-list" id="expansion-manager-list" aria-live="polite"></div>
                           </section>
                         </div>
                       </div>
@@ -2652,6 +2707,34 @@ ORDER BY created_at DESC;'>
                     <button type="button" id="script-save">Salva script</button>
                   </div>
                 </form>
+              </dialog>
+              <dialog class="snippet-dialog" id="expansion-editor-dialog" aria-labelledby="expansion-editor-title">
+                <h3 id="expansion-editor-title">Nuova espansione</h3>
+                <p>Il testo viene inserito nell’app di origine quando selezioni il comando.</p>
+                <form class="snippet-form" id="expansion-editor" novalidate>
+                  <label class="form-field">
+                    <span class="field-label">Comando</span>
+                    <input name="name" placeholder="firma" required autocomplete="off" spellcheck="false">
+                    <span class="field-hint">Il prefisso : è automatico. Usa lettere, numeri, trattino o underscore.</span>
+                  </label>
+                  <label class="form-field">
+                    <span class="field-label">Testo da inserire</span>
+                    <textarea name="content" required placeholder="Saluti, Arturo Iafrate"></textarea>
+                  </label>
+                  <p class="script-editor-error" id="expansion-editor-error" role="alert" hidden></p>
+                  <div class="snippet-form-actions">
+                    <button type="button" id="expansion-cancel">Annulla</button>
+                    <button type="submit" id="expansion-save">Salva espansione</button>
+                  </div>
+                </form>
+              </dialog>
+              <dialog class="snippet-dialog settings-dialog" id="expansion-delete-dialog" aria-labelledby="expansion-delete-title">
+                <h3 id="expansion-delete-title">Eliminare l’espansione?</h3>
+                <p id="expansion-delete-summary"></p>
+                <div class="snippet-form-actions">
+                  <button type="button" id="expansion-delete-cancel">Annulla</button>
+                  <button class="apply-limit" type="button" id="expansion-delete-confirm">Elimina</button>
+                </div>
               </dialog>
               <dialog class="snippet-dialog settings-dialog" id="script-discard-dialog" aria-labelledby="script-discard-title">
                 <h3 id="script-discard-title">Scartare le modifiche?</h3>
@@ -4670,6 +4753,9 @@ ORDER BY created_at DESC;'>
       shellTerminalPrefix: ".shell",
       scriptsEnabled: false,
       scriptPrefix: ".exec",
+      expansionDateFormat: "short",
+      expansionTimeFormat: "24",
+      expansionEnabled: true,
       capture: false,
       captureImages: true,
       retention: 30,
@@ -4697,6 +4783,11 @@ ORDER BY created_at DESC;'>
   return 0;
 }`
     }];
+    const buddyExpansions = [{ name: "firma", content: "Saluti, Arturo Iafrate" }];
+    const expansionBuiltins = ["date", "time", "datetime", "weekday"];
+    let editingExpansion = null;
+    let pendingExpansionDelete = null;
+    let commandExpansionSelection = 0;
     let editingBuddyScript = null;
     let scriptEditorOriginal = null;
     let pendingBuddyScriptDelete = null;
@@ -4748,6 +4839,13 @@ ORDER BY created_at DESC;'>
     const commandExecResults = document.querySelector("#command-exec-results");
     const commandExecList = document.querySelector("#command-exec-list");
     const commandExecEmpty = document.querySelector("#command-exec-empty");
+    const commandExpansionResults = document.querySelector("#command-expansion-results");
+    const commandExpansionList = document.querySelector("#command-expansion-list");
+    const commandExpansionEmpty = document.querySelector("#command-expansion-empty");
+    const expansionManagerList = document.querySelector("#expansion-manager-list");
+    const expansionEditorDialog = document.querySelector("#expansion-editor-dialog");
+    const expansionEditor = document.querySelector("#expansion-editor");
+    const expansionEditorError = document.querySelector("#expansion-editor-error");
     const scriptManagerList = document.querySelector("#script-manager-list");
     const scriptEditorDialog = document.querySelector("#script-editor-dialog");
     const scriptDiscardDialog = document.querySelector("#script-discard-dialog");
@@ -4756,6 +4854,7 @@ ORDER BY created_at DESC;'>
     const settingsShellToggle = document.querySelector("#setting-shell");
     const shellTerminalButtons = [...document.querySelectorAll("[data-shell-terminal]")];
     const scriptsToggle = document.querySelector("#setting-scripts");
+    const expansionsToggle = document.querySelector("#setting-expansions");
     const commandPrefixInputs = [...document.querySelectorAll("[data-command-prefix]")];
     const shellExamples = document.querySelectorAll("[data-shell-example]");
     const scriptExamples = document.querySelectorAll("[data-script-example]");
@@ -4846,6 +4945,69 @@ ORDER BY created_at DESC;'>
           <button type="button" data-script-delete="${settingsEscape(script.name)}" aria-label="Elimina ${settingsEscape(script.name)}">Elimina</button>
         </div>
       `).join("") || '<p class="command-message">Nessuno script salvato.</p>';
+    }
+
+    function expansionValue(name, now = new Date()) {
+      const date = settingsState.expansionDateFormat === "iso"
+        ? [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-")
+        : now.toLocaleDateString("it-IT", settingsState.expansionDateFormat === "long"
+          ? { day: "numeric", month: "long", year: "numeric" }
+          : { day: "2-digit", month: "2-digit", year: "numeric" });
+      const time = now.toLocaleTimeString(settingsState.expansionTimeFormat === "12" ? "en-US" : "it-IT",
+        { hour: "2-digit", minute: "2-digit", hour12: settingsState.expansionTimeFormat === "12" });
+      if (name === "date") return date;
+      if (name === "time") return time;
+      if (name === "datetime") return `${date} ${time}`;
+      if (name === "weekday") return now.toLocaleDateString("it-IT", { weekday: "long" });
+      return buddyExpansions.find(item => item.name === name)?.content;
+    }
+
+    function renderBuddyExpansions() {
+      document.querySelector("#expansion-builtins").textContent =
+        `Predefiniti · ${expansionBuiltins.map(name => `:${name} → ${expansionValue(name)}`).join("  ·  ")}`;
+      expansionManagerList.innerHTML = buddyExpansions.map(item => `
+        <div class="script-manager-item">
+          <span><strong>:${settingsEscape(item.name)}</strong><small>${settingsEscape(item.content.replace(/\s+/g, " ").slice(0, 100))}</small></span>
+          <button type="button" data-expansion-edit="${settingsEscape(item.name)}">Modifica</button>
+          <button type="button" data-expansion-delete="${settingsEscape(item.name)}" aria-label="Elimina :${settingsEscape(item.name)}">Elimina</button>
+        </div>
+      `).join("") || '<p class="command-message">Nessuna espansione personale.</p>';
+      renderBuddybarMode();
+    }
+
+    function openExpansionEditor(item = null) {
+      editingExpansion = item?.name ?? null;
+      document.querySelector("#expansion-editor-title").textContent = item ? "Modifica espansione" : "Nuova espansione";
+      expansionEditor.reset();
+      expansionEditor.elements.name.value = item?.name ?? "";
+      expansionEditor.elements.content.value = item?.content ?? "";
+      expansionEditorError.hidden = true;
+      expansionEditorDialog.showModal();
+      expansionEditor.elements.name.focus();
+    }
+
+    function saveExpansion(event) {
+      event.preventDefault();
+      const name = expansionEditor.elements.name.value.trim().replace(/^:/, "");
+      const content = expansionEditor.elements.content.value;
+      let error = "";
+      if (!/^[A-Za-z0-9_-]+$/.test(name)) error = "Usa solo lettere, numeri, trattino o underscore.";
+      else if (expansionBuiltins.includes(name.toLowerCase())
+        || buddyExpansions.some(item => item.name.toLowerCase() === name.toLowerCase() && item.name !== editingExpansion)) {
+        error = "Questo comando è già in uso.";
+      } else if (!content.trim()) error = "Inserisci il testo da espandere.";
+      else if (settingsFailSave) error = "Salvataggio non riuscito. L’espansione è rimasta invariata. (Demo)";
+      if (error) {
+        expansionEditorError.textContent = error;
+        expansionEditorError.hidden = false;
+        return;
+      }
+      const index = buddyExpansions.findIndex(item => item.name === editingExpansion);
+      if (index < 0) buddyExpansions.push({ name, content });
+      else buddyExpansions[index] = { name, content };
+      expansionEditorDialog.close();
+      renderBuddyExpansions();
+      showSettingsToast("Espansione salvata (demo)");
     }
 
     function openBuddyScriptEditor(script = null) {
@@ -5025,6 +5187,9 @@ ORDER BY created_at DESC;'>
       scriptsToggle.classList.toggle("on", settingsState.scriptsEnabled);
       scriptsToggle.setAttribute("aria-checked", String(settingsState.scriptsEnabled));
       document.querySelector("#setting-scripts-state").textContent = settingsState.scriptsEnabled ? "Attivato" : "Disattivato";
+      expansionsToggle.classList.toggle("on", settingsState.expansionEnabled);
+      expansionsToggle.setAttribute("aria-checked", String(settingsState.expansionEnabled));
+      document.querySelector("#setting-expansions-state").textContent = settingsState.expansionEnabled ? "Attivato" : "Disattivato";
       commandPrefixInputs.forEach(input => {
         input.value = settingsState[input.dataset.commandPrefix];
         setCommandPrefixError(input, "");
@@ -5036,10 +5201,13 @@ ORDER BY created_at DESC;'>
         code.textContent = settingsState.scriptPrefix + code.dataset.scriptExample;
       });
       document.querySelector("#command-exec-label").textContent = `SCRIPT · ${settingsState.scriptPrefix}`;
+      document.querySelector("#expansion-date-format").value = settingsState.expansionDateFormat;
+      document.querySelector("#expansion-time-format").value = settingsState.expansionTimeFormat;
       renderBuddybarMode();
       renderSettingsHotkeys();
       renderSettingsExclusions();
       renderBuddyScripts();
+      renderBuddyExpansions();
     }
 
     function settingsTrySave(apply) {
@@ -5161,6 +5329,7 @@ ORDER BY created_at DESC;'>
     function renderBuddybarMode() {
       const input = commandSearch.value;
       const query = input.trim().toLowerCase();
+      const expansion = input.startsWith(":");
       const hasQuery = Boolean(query);
       commandWindow.classList.toggle("compact", settingsState.buddybarMode === "compact");
       commandWindow.classList.toggle("has-query", hasQuery);
@@ -5176,13 +5345,31 @@ ORDER BY created_at DESC;'>
       const shellMatch = settingsState.shellEnabled && hasQuery && "shell".startsWith(query);
       const shellReady = settingsState.shellEnabled && (shellMatch || Boolean(command || request?.openEmpty));
       const terminal = settingsState.shellTerminal;
-      commandShellResults.hidden = Boolean(exec) || (!request && !shellMatch);
-      commandShellAction.hidden = !shellReady;
-      commandShellHint.hidden = !request || shellReady;
+      commandShellResults.hidden = expansion || Boolean(exec) || (!request && !shellMatch);
+      commandShellAction.hidden = expansion || !shellReady;
+      commandShellHint.hidden = expansion || !request || shellReady;
       commandShellFeedback.hidden = true;
       commandShellOutput.hidden = true;
-      commandExecResults.hidden = !exec;
+      commandExecResults.hidden = expansion || !exec;
       document.querySelector("#command-exec-feedback").hidden = true;
+      commandExpansionResults.hidden = !expansion;
+      document.querySelector("#command-expansion-feedback").hidden = true;
+      const matchingExpansions = expansion && settingsState.expansionEnabled
+        ? [...expansionBuiltins, ...buddyExpansions.map(item => item.name)]
+          .filter(name => name.toLowerCase().startsWith(input.slice(1).toLowerCase()))
+        : [];
+      commandExpansionSelection = Math.min(commandExpansionSelection, Math.max(0, matchingExpansions.length - 1));
+      commandExpansionList.innerHTML = matchingExpansions.map((name, index) => `
+        <button type="button" class="command-result command-expansion-item${index === commandExpansionSelection ? " selected" : ""}" data-expansion-name="${settingsEscape(name)}" aria-pressed="${index === commandExpansionSelection}">
+          <span class="command-app-icon expansion" aria-hidden="true">:</span>
+          <span class="command-result-copy"><strong><code>:${settingsEscape(name)}</code></strong><small>${settingsEscape(expansionValue(name).replace(/\s+/g, " ").slice(0, 100))} · ${expansionBuiltins.includes(name) ? "Predefinito" : "Personale"}</small></span>
+          ${index === commandExpansionSelection ? "<kbd>Invio</kbd>" : ""}
+        </button>
+      `).join("");
+      commandExpansionEmpty.hidden = !expansion || matchingExpansions.length > 0;
+      commandExpansionEmpty.textContent = settingsState.expansionEnabled
+        ? "Nessuna espansione corrispondente."
+        : "Attiva Espansione testo in Impostazioni → Buddybar → Azioni disponibili.";
       const matchingScripts = exec && settingsState.scriptsEnabled
         ? buddyScripts.filter(script => script.name.toLowerCase().startsWith(exec.name))
         : [];
@@ -5219,16 +5406,17 @@ ORDER BY created_at DESC;'>
           label.hidden = true;
           continue;
         }
-        row.hidden = Boolean(request || exec) || !row.querySelector(".command-result-copy").textContent.toLowerCase().includes(query);
+        row.hidden = Boolean(request || exec || expansion) || !row.querySelector(".command-result-copy").textContent.toLowerCase().includes(query);
         if (!row.hidden) {
           label.hidden = false;
           hasMatches = true;
         }
       }
-      document.querySelector("#command-search-empty").hidden = Boolean(request || exec) || shellMatch || hasMatches;
-      document.querySelector("#command-search-nav").hidden = !hasMatches && matchingScripts.length === 0;
-      document.querySelector("#command-search-enter").hidden = shellReady || Boolean(exec) || !hasMatches;
-      document.querySelector("#command-shell-enter").hidden = !shellReady || Boolean(exec);
+      document.querySelector("#command-search-empty").hidden = Boolean(request || exec || expansion) || shellMatch || hasMatches;
+      document.querySelector("#command-search-nav").hidden = !hasMatches && matchingScripts.length === 0 && matchingExpansions.length === 0;
+      document.querySelector("#command-search-enter").hidden = shellReady || Boolean(exec || expansion) || !hasMatches;
+      document.querySelector("#command-expansion-enter").hidden = !expansion || matchingExpansions.length === 0;
+      document.querySelector("#command-shell-enter").hidden = expansion || !shellReady || Boolean(exec);
       document.querySelector("#command-shell-verb").textContent = request?.inline
         ? "esegui nella Buddybar" : "apri nel terminale";
     }
@@ -5237,7 +5425,21 @@ ORDER BY created_at DESC;'>
       settingsState.buddybarMode = button.dataset.buddybarMode;
       renderBuddybarMode();
     }));
-    commandSearch.addEventListener("input", renderBuddybarMode);
+    commandSearch.addEventListener("input", () => {
+      commandExpansionSelection = 0;
+      renderBuddybarMode();
+    });
+    commandExpansionList.addEventListener("click", event => {
+      const button = event.target.closest("[data-expansion-name]");
+      if (button) selectExpansion(button.dataset.expansionName);
+    });
+    function selectExpansion(name) {
+      const value = expansionValue(name);
+      if (value === undefined) return;
+      const feedback = document.querySelector("#command-expansion-feedback");
+      feedback.textContent = `Demo: inserirebbe nell’app di origine «${value}». Nessun testo è stato incollato.`;
+      feedback.hidden = false;
+    }
     commandExecList.addEventListener("click", event => {
       const button = event.target.closest("[data-exec-name]");
       if (button) runBuddyScript(button.dataset.execName, execRequest(commandSearch.value)?.args || "");
@@ -5298,8 +5500,20 @@ ORDER BY created_at DESC;'>
         event.preventDefault();
         commandSearch.value = "";
         commandExecSelection = 0;
+        commandExpansionSelection = 0;
         renderBuddybarMode();
         commandSearch.focus();
+      } else if (event.target === commandSearch && commandSearch.value.startsWith(":") && ["ArrowDown", "ArrowUp"].includes(event.key)) {
+        const count = commandExpansionList.querySelectorAll("[data-expansion-name]").length;
+        if (count) {
+          event.preventDefault();
+          commandExpansionSelection = (commandExpansionSelection + (event.key === "ArrowDown" ? 1 : -1) + count) % count;
+          renderBuddybarMode();
+        }
+      } else if (event.key === "Enter" && event.target === commandSearch && commandSearch.value.startsWith(":")) {
+        event.preventDefault();
+        const selected = commandExpansionList.querySelectorAll("[data-expansion-name]")[commandExpansionSelection];
+        if (selected) selectExpansion(selected.dataset.expansionName);
       } else if (event.target === commandSearch && execRequest(commandSearch.value) && ["ArrowDown", "ArrowUp"].includes(event.key)) {
         const count = commandExecList.querySelectorAll("[data-exec-name]").length;
         if (count) {
@@ -5324,6 +5538,9 @@ ORDER BY created_at DESC;'>
     });
     scriptsToggle.addEventListener("click", () => {
       settingsTrySave(() => { settingsState.scriptsEnabled = !settingsState.scriptsEnabled; });
+    });
+    expansionsToggle.addEventListener("click", () => {
+      settingsTrySave(() => { settingsState.expansionEnabled = !settingsState.expansionEnabled; });
     });
     document.querySelectorAll(".shell-disclosure").forEach(button => {
       button.addEventListener("click", () => {
@@ -5364,6 +5581,39 @@ ORDER BY created_at DESC;'>
       document.querySelector("#script-delete-dialog").close();
     });
     document.querySelector("#script-delete-confirm").addEventListener("click", deleteBuddyScript);
+    for (const [id, key] of [["expansion-date-format", "expansionDateFormat"], ["expansion-time-format", "expansionTimeFormat"]]) {
+      document.getElementById(id).addEventListener("change", event => {
+        settingsTrySave(() => { settingsState[key] = event.target.value; });
+      });
+    }
+    document.querySelector("#expansion-new").addEventListener("click", () => openExpansionEditor());
+    expansionManagerList.addEventListener("click", event => {
+      const edit = event.target.closest("[data-expansion-edit]");
+      const remove = event.target.closest("[data-expansion-delete]");
+      if (edit) openExpansionEditor(buddyExpansions.find(item => item.name === edit.dataset.expansionEdit));
+      if (remove) {
+        pendingExpansionDelete = remove.dataset.expansionDelete;
+        document.querySelector("#expansion-delete-summary").textContent = `Vuoi eliminare :${pendingExpansionDelete}?`;
+        document.querySelector("#expansion-delete-dialog").showModal();
+      }
+    });
+    expansionEditor.addEventListener("submit", saveExpansion);
+    document.querySelector("#expansion-cancel").addEventListener("click", () => expansionEditorDialog.close());
+    document.querySelector("#expansion-delete-cancel").addEventListener("click", () => {
+      document.querySelector("#expansion-delete-dialog").close();
+    });
+    document.querySelector("#expansion-delete-confirm").addEventListener("click", () => {
+      if (settingsFailSave) {
+        document.querySelector("#expansion-delete-dialog").close();
+        showSettingsError("Eliminazione non riuscita. L’espansione è rimasta invariata. (Demo)");
+        return;
+      }
+      const index = buddyExpansions.findIndex(item => item.name === pendingExpansionDelete);
+      if (index >= 0) buddyExpansions.splice(index, 1);
+      document.querySelector("#expansion-delete-dialog").close();
+      renderBuddyExpansions();
+      showSettingsToast("Espansione eliminata (demo)");
+    });
 
     function setCommandPrefixError(input, message) {
       const error = document.getElementById(`${input.id}-error`);
@@ -5376,8 +5626,8 @@ ORDER BY created_at DESC;'>
       const key = input.dataset.commandPrefix;
       input.addEventListener("change", () => {
         const prefix = input.value;
-        if (!prefix || /[\s\p{Cc}\uFEFF]/u.test(prefix)) {
-          setCommandPrefixError(input, "Inserisci un prefisso senza spazi.");
+        if (!prefix || /[\s\p{Cc}\uFEFF]/u.test(prefix) || prefix.startsWith(":")) {
+          setCommandPrefixError(input, "Inserisci un prefisso senza spazi e diverso da :.");
         } else if (commandPrefixInputs.some(other => other !== input
           && prefix.toLowerCase() === settingsState[other.dataset.commandPrefix].toLowerCase())) {
           setCommandPrefixError(input, "Questo prefisso è già in uso.");

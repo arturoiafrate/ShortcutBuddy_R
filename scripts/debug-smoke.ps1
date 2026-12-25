@@ -1790,11 +1790,103 @@ function Test-EnglishUi {
     }
 }
 
+function Test-TextExpansionMode {
+    Write-Host "== Text expansion debug mode =="
+    $dataDir = New-DebugDataDir 'expansion'
+    $app = Start-DebugApp $dataDir
+    try {
+        Invoke-Command $app 'foreground' @{ exe = 'notepad.exe' } | Out-Null
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = ':' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.expansion_enabled -and $s.runtime.buddybar_result_count -eq 4) ': lists four built-in expansions by default'
+        Invoke-Action $app 'settings-toggle-expansion' | Out-Null
+        $s = Get-State $app
+        Assert-True (!$s.runtime.expansion_enabled -and $s.runtime.buddybar_result_count -eq 0) 'disabled expansion clears visible results'
+        Tap-Key $app 'Enter'
+        Assert-True ((Get-State $app).debug.delivered.Count -eq 0) 'disabled expansion cannot paste'
+        Invoke-Action $app 'settings-toggle-expansion' | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 4) 'enabling expansion restores visible results'
+        Invoke-Action $app 'buddybar-query' @{ text = ':fi' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'unmatched prefix has no results'
+        Tap-Key $app 'Enter'
+        Tap-Key $app 'Esc'
+        Assert-True ((Get-State $app).debug.delivered.Count -eq 0) 'empty results and Escape do not paste'
+
+        Invoke-Action $app 'settings-new-expansion' | Out-Null
+        Assert-True ((Get-State $app).runtime.expansion_editor_open) 'new expansion opens an editor'
+        Invoke-Action $app 'settings-cancel-expansion' | Out-Null
+        Assert-True ((Get-State $app).runtime.expansion_names.Count -eq 0) 'cancel leaves saved entries unchanged'
+        $duplicate = Invoke-Command $app 'action' @{ name = 'settings-save-expansion'; text = 'date'; text2 = 'collisione' }
+        Assert-True (!$duplicate.ok) 'built-in name cannot be overwritten'
+        $reservedShell = Invoke-Command $app 'action' @{ name = 'settings-set-buddybar-shell-prefix'; index = 0; text = ':shell' }
+        $reservedScript = Invoke-Command $app 'action' @{ name = 'settings-set-buddybar-script-prefix'; text = ':exec' }
+        Assert-True (!$reservedShell.ok -and !$reservedScript.ok) 'new Shell and Script prefixes cannot shadow : expansions'
+        Invoke-Action $app 'settings-save-expansion' @{ text = 'firma'; text2 = "Saluti,`nArturo Iafrate" } | Out-Null
+        $duplicate = Invoke-Command $app 'action' @{ name = 'settings-save-expansion'; text = 'FIRMA'; text2 = 'collisione' }
+        Assert-True (!$duplicate.ok) 'custom names are unique without case'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = ':fi' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) 'typing :fi filters to :firma'
+        Tap-Key $app 'Down'
+        Tap-Key $app 'Up'
+        Tap-Key $app 'Enter'
+        Wait-Ms 100
+        $s = Get-State $app
+        Assert-True ($s.debug.clipboard -eq "Saluti,`nArturo Iafrate") 'expansion retains exact multiline text'
+        Assert-True ($s.debug.delivered.Count -eq 1 -and $s.debug.delivered[0].destination -eq $s.debug.foreground) 'Enter pastes into the original window'
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = ':firma' } | Out-Null
+        Invoke-Command $app 'foreground' @{ exe = 'other.exe' } | Out-Null
+        Tap-Key $app 'Enter'
+        $s = Get-State $app
+        Assert-True ($s.debug.delivered.Count -eq 1 -and !$s.runtime.buddybar_visible) 'focus switch cancels expansion'
+        Assert-True ($s.debug.clipboard -eq "Saluti,`nArturo Iafrate") 'canceled expansion does not touch clipboard'
+
+        Invoke-Action $app 'settings-set-expansion-date-format' @{ index = 1 } | Out-Null
+        Invoke-Action $app 'settings-set-expansion-time-format' @{ index = 1 } | Out-Null
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = ':datetime' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        Wait-Ms 100
+        Assert-True ((Get-State $app).debug.clipboard -match '^\d{4}-\d\d-\d\d \d\d:\d\d (AM|PM)$') ':datetime uses the selected date and time formats'
+        Invoke-Command $app 'foreground' @{ exe = 'notepad.exe' } | Out-Null
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = ':firma' } | Out-Null
+        $before = Get-State $app
+        Invoke-Command $app 'close-window' @{ id = $before.runtime.history_destination } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $after = Get-State $app
+        Assert-True ($after.debug.delivered.Count -eq $before.debug.delivered.Count -and $after.debug.clipboard -eq $before.debug.clipboard) 'closed destination cancels without replacing clipboard'
+        Invoke-Action $app 'settings-edit-expansion' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'settings-save-expansion' @{ text = 'firma2'; text2 = 'Testo modificato' } | Out-Null
+        Invoke-Action $app 'settings-toggle-expansion' | Out-Null
+
+        Invoke-Command $app 'quit' | Out-Null
+        Assert-True ($app.Process.WaitForExit(5000)) 'expansion app exits before restart'
+        Stop-DebugApp $app
+        $app = Start-DebugApp $dataDir
+        $s = Get-State $app
+        Assert-True ($s.runtime.expansion_names -contains 'firma2' -and !$s.runtime.expansion_enabled -and $s.runtime.expansion_date_format -eq 'iso' -and $s.runtime.expansion_time_format -eq '12') 'edits, disabled state and formats survive restart'
+        Invoke-Action $app 'settings-delete-expansion' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'settings-cancel-expansion-delete' | Out-Null
+        Assert-True ((Get-State $app).runtime.expansion_names -contains 'firma2') 'canceled deletion keeps the entry'
+        Invoke-Action $app 'settings-delete-expansion' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'settings-confirm-expansion-delete' | Out-Null
+        Assert-True ((Get-State $app).runtime.expansion_names.Count -eq 0) 'confirmed deletion removes the entry'
+    } finally {
+        Stop-DebugApp $app
+        try { Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue } catch {}
+    }
+}
+
 if (-not $SkipSimulated) {
     Test-SimulatedMode
     Test-ImageClipboardMode
     Test-SettingsMode
     Test-BuddybarMode
+    Test-TextExpansionMode
     Test-ExclusionsMode
     Test-EnglishUi
 }

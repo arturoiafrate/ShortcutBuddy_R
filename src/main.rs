@@ -29,6 +29,7 @@ mod snippet_transfer;
 mod snippets;
 #[cfg(any(windows, test))]
 mod storage;
+mod text_expansion;
 #[cfg(windows)]
 mod ui;
 #[cfg(any(windows, test))]

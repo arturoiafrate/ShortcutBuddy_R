@@ -1055,6 +1055,20 @@ fn run_action(request: &Value) -> Result<Value, String> {
                 .map(|()| Value::Null)
                 .map_err(str::to_owned);
         }
+        "settings-set-expansion-date-format" => handle_settings_action(50, index, "", ""),
+        "settings-set-expansion-time-format" => handle_settings_action(51, index, "", ""),
+        "settings-toggle-expansion" => handle_settings_action(58, 0, "", ""),
+        "settings-new-expansion" => handle_settings_action(52, 0, "", ""),
+        "settings-edit-expansion" => handle_settings_action(53, index, "", ""),
+        "settings-cancel-expansion" => handle_settings_action(54, 0, "", ""),
+        "settings-delete-expansion" => handle_settings_action(55, index, "", ""),
+        "settings-confirm-expansion-delete" => handle_settings_action(56, 0, "", ""),
+        "settings-cancel-expansion-delete" => handle_settings_action(57, 0, "", ""),
+        "settings-save-expansion" => {
+            return save_expansion(text, text2)
+                .map(|()| Value::Null)
+                .map_err(str::to_owned);
+        }
         "open-catalog-editor" => open_catalog_editor(),
         "open-settings" => open_settings(),
         "settings-tab" => handle_settings_action(0, index, "", ""),
@@ -1215,6 +1229,11 @@ fn snapshot() -> Value {
             "buddybar_shell_message": shell.message,
             "buddybar_scripts_enabled": runtime.settings.buddybar_scripts_enabled,
             "buddybar_script_prefix": runtime.settings.buddybar_script_prefix,
+            "expansion_date_format": runtime.settings.expansion_date_format,
+            "expansion_time_format": runtime.settings.expansion_time_format,
+            "expansion_enabled": runtime.settings.expansion_enabled,
+            "expansion_names": runtime.history.text_expansions().map(|items| items.into_iter().map(|item| item.name).collect::<Vec<_>>()).unwrap_or_default(),
+            "expansion_editor_open": runtime.settings_expansion_draft.is_some(),
             "history_destination": runtime.history_destination.map(|window| window.0),
             "snippet_editor_visible": runtime.snippet_editor_visible,
             "clipboard_editor_visible": matches!(

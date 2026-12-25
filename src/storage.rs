@@ -23,7 +23,8 @@ const ENCRYPTED_SCHEMA_VERSION: i64 = 9;
 const ICONS_SCHEMA_VERSION: i64 = 10;
 const IMAGE_SCHEMA_VERSION: i64 = 11;
 const SCRIPTS_SCHEMA_VERSION: i64 = 12;
-const SCHEMA_VERSION: i64 = SCRIPTS_SCHEMA_VERSION;
+const EXPANSIONS_SCHEMA_VERSION: i64 = 13;
+const SCHEMA_VERSION: i64 = EXPANSIONS_SCHEMA_VERSION;
 const SCRUB_PENDING_KEY: &str = "encryption_scrub_pending";
 
 pub(crate) const fn encrypted_schema_version() -> i64 {
@@ -75,6 +76,13 @@ pub(crate) struct BuddybarScript {
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) source: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct TextExpansion {
+    pub(crate) id: i64,
+    pub(crate) name: String,
+    pub(crate) content: String,
 }
 
 pub(crate) const SAMPLE_SCRIPT: &str = r#"export async function main(args) {
@@ -317,6 +325,15 @@ impl History {
                     "Esempio: argomenti, output e codice di uscita",
                     source
                 ],
+            )?;
+        }
+        if schema_version < EXPANSIONS_SCHEMA_VERSION {
+            connection.execute_batch(
+                "CREATE TABLE IF NOT EXISTS text_expansions (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                    content_cipher BLOB NOT NULL
+                );",
             )?;
         }
         connection.execute_batch(&format!(
@@ -1520,6 +1537,57 @@ impl History {
             != 0)
     }
 
+    pub(crate) fn text_expansions(&self) -> rusqlite::Result<Vec<TextExpansion>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, name, content_cipher FROM text_expansions ORDER BY name COLLATE NOCASE",
+        )?;
+        statement
+            .query_map([], |row| {
+                let ciphertext: Vec<u8> = row.get(2)?;
+                Ok(TextExpansion {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    content: self
+                        .cipher
+                        .open(&ciphertext, crypto::EXPANSION_CONTENT)
+                        .map_err(crypto_error)?,
+                })
+            })?
+            .collect()
+    }
+
+    pub(crate) fn save_text_expansion(
+        &self,
+        id: Option<i64>,
+        name: &str,
+        content: &str,
+    ) -> rusqlite::Result<Option<i64>> {
+        let sealed = self
+            .cipher
+            .seal(content, crypto::EXPANSION_CONTENT)
+            .map_err(crypto_error)?;
+        if let Some(id) = id {
+            let count = self.connection.execute(
+                "UPDATE text_expansions SET name = ?1, content_cipher = ?2 WHERE id = ?3",
+                params![name, sealed, id],
+            )?;
+            Ok((count != 0).then_some(id))
+        } else {
+            self.connection.execute(
+                "INSERT INTO text_expansions (name, content_cipher) VALUES (?1, ?2)",
+                params![name, sealed],
+            )?;
+            Ok(Some(self.connection.last_insert_rowid()))
+        }
+    }
+
+    pub(crate) fn delete_text_expansion(&self, id: i64) -> rusqlite::Result<bool> {
+        Ok(self
+            .connection
+            .execute("DELETE FROM text_expansions WHERE id = ?1", [id])?
+            != 0)
+    }
+
     pub(crate) fn snippets(&self) -> rusqlite::Result<Vec<Snippet>> {
         let cipher = &self.cipher;
         let mut statement = self.connection.prepare(
@@ -2170,6 +2238,50 @@ mod tests {
 
     fn open(path: &std::path::Path) -> History {
         History::open(path, test_cipher()).unwrap()
+    }
+
+    #[test]
+    fn text_expansions_survive_restart_without_plaintext_or_duplicates() {
+        let db = TempDb::new();
+        let history = open(&db.0);
+        assert!(history.text_expansions().unwrap().is_empty());
+        let id = history
+            .save_text_expansion(None, "firma", "Saluti,\nArturo Iafrate")
+            .unwrap()
+            .unwrap();
+        let ciphertext: Vec<u8> = history
+            .connection
+            .query_row(
+                "SELECT content_cipher FROM text_expansions WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            !ciphertext
+                .windows(b"Arturo".len())
+                .any(|bytes| bytes == b"Arturo")
+        );
+        assert!(
+            history
+                .save_text_expansion(None, "FIRMA", "duplicato")
+                .is_err()
+        );
+        history
+            .save_text_expansion(Some(id), "firma2", "Testo modificato")
+            .unwrap();
+        drop(history);
+        let history = open(&db.0);
+        assert_eq!(
+            history.text_expansions().unwrap(),
+            vec![TextExpansion {
+                id,
+                name: "firma2".into(),
+                content: "Testo modificato".into()
+            }]
+        );
+        assert!(history.delete_text_expansion(id).unwrap());
+        assert!(history.text_expansions().unwrap().is_empty());
     }
 
     #[test]

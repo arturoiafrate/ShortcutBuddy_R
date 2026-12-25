@@ -23,6 +23,7 @@ use crate::{
         CatalogProfile, CatalogShortcut, History, IconSource, SavedCapture, Snippet,
         UpdateEntryOutcome, encrypted_schema_version,
     },
+    text_expansion::{self, LocalDateTime},
     update,
     writer::Writer,
 };
@@ -63,6 +64,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_FORMAT,
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -173,6 +175,9 @@ struct Runtime {
     settings_script_edit_id: Option<i64>,
     settings_script_draft: Option<(String, String, String)>,
     settings_script_delete_id: Option<i64>,
+    settings_expansion_edit_id: Option<i64>,
+    settings_expansion_draft: Option<(String, String)>,
+    settings_expansion_delete_id: Option<i64>,
     update_checking: bool,
     update_check_id: u64,
     update_result: Option<Result<update::CheckResult, ()>>,
@@ -256,6 +261,8 @@ enum BuddybarTarget {
     Shell(Option<String>),
     InlineShell(String),
     Script(i64, Vec<String>),
+    ExpansionBuiltin(&'static str),
+    Expansion(i64),
     Catalog,
     History,
     SnippetSearch,
@@ -591,6 +598,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap_or("")
                 .into()
         },
+        |name, content| save_expansion(&name, &content).err().unwrap_or("").into(),
         || {
             if ui::request_settings_close() {
                 close_settings();
@@ -658,6 +666,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             settings_script_edit_id: None,
             settings_script_draft: None,
             settings_script_delete_id: None,
+            settings_expansion_edit_id: None,
+            settings_expansion_draft: None,
+            settings_expansion_delete_id: None,
             update_checking: false,
             update_check_id: 0,
             update_result: None,
@@ -1820,6 +1831,7 @@ fn settings_hotkey_error_message(error: settings::HotkeyError) -> String {
 
 fn settings_view(runtime: &Runtime) -> SettingsView {
     let scripts = runtime.history.buddybar_scripts();
+    let expansions = runtime.history.text_expansions();
     let stats = runtime.history.history_stats().unwrap_or_default();
     let recording = runtime
         .settings_recording
@@ -1922,6 +1934,8 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
         tab: runtime.settings_tab,
         error_text: if scripts.is_err() {
             crate::lang::t("Impossibile leggere gli script salvati.").into()
+        } else if expansions.is_err() {
+            crate::lang::t("Impossibile leggere le espansioni salvate.").into()
         } else {
             runtime.settings_error.clone()
         },
@@ -2001,6 +2015,35 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
                     .collect()
             },
         ),
+        expansion_date_format: runtime.settings.expansion_date_format.clone(),
+        expansion_time_format: runtime.settings.expansion_time_format.clone(),
+        expansion_enabled: runtime.settings.expansion_enabled,
+        expansions: expansions.map_or_else(
+            |_| Vec::new(),
+            |items| {
+                items
+                    .into_iter()
+                    .map(|item| {
+                        (
+                            item.name,
+                            item.content.lines().next().unwrap_or("").to_owned(),
+                        )
+                    })
+                    .collect()
+            },
+        ),
+        expansion_editor_open: runtime.settings_expansion_draft.is_some(),
+        expansion_editor_name: runtime
+            .settings_expansion_draft
+            .as_ref()
+            .map_or("", |draft| draft.0.as_str())
+            .into(),
+        expansion_editor_content: runtime
+            .settings_expansion_draft
+            .as_ref()
+            .map_or("", |draft| draft.1.as_str())
+            .into(),
+        expansion_delete_open: runtime.settings_expansion_delete_id.is_some(),
         script_editor_open: runtime.settings_script_draft.is_some(),
         script_editor_name: runtime
             .settings_script_draft
@@ -3087,9 +3130,71 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
             }
         }),
         49 => with_runtime(|runtime| runtime.settings_script_delete_id = None),
+        50 | 51 => {
+            let (key, value) = if action == 50 {
+                (
+                    settings::EXPANSION_DATE_FORMAT_KEY,
+                    ["short", "iso", "long"].get(index as usize),
+                )
+            } else {
+                (
+                    settings::EXPANSION_TIME_FORMAT_KEY,
+                    ["24", "12"].get(index as usize),
+                )
+            };
+            if let Some(value) = value {
+                with_runtime(|runtime| {
+                    let mut candidate = runtime.settings.clone();
+                    if action == 50 {
+                        candidate.expansion_date_format = (*value).into();
+                    } else {
+                        candidate.expansion_time_format = (*value).into();
+                    }
+                    save_settings_candidate(runtime, candidate, key, value);
+                });
+            }
+        }
+        52 => with_runtime(|runtime| {
+            runtime.settings_expansion_edit_id = None;
+            runtime.settings_expansion_draft = Some((String::new(), String::new()));
+        }),
+        53 | 55 => with_runtime(|runtime| {
+            if let Ok(index) = usize::try_from(index)
+                && let Ok(Some(item)) = runtime
+                    .history
+                    .text_expansions()
+                    .map(|items| items.into_iter().nth(index))
+            {
+                if action == 53 {
+                    runtime.settings_expansion_edit_id = Some(item.id);
+                    runtime.settings_expansion_draft = Some((item.name, item.content));
+                } else {
+                    runtime.settings_expansion_delete_id = Some(item.id);
+                }
+            }
+        }),
+        54 => with_runtime(|runtime| {
+            runtime.settings_expansion_draft = None;
+            runtime.settings_expansion_edit_id = None;
+        }),
+        56 => with_runtime(|runtime| {
+            if let Some(id) = runtime.settings_expansion_delete_id {
+                match runtime.history.delete_text_expansion(id) {
+                    Ok(true) => runtime.settings_expansion_delete_id = None,
+                    _ => runtime.settings_error = settings_save_error().into(),
+                }
+            }
+        }),
+        57 => with_runtime(|runtime| runtime.settings_expansion_delete_id = None),
+        58 => with_runtime(|runtime| {
+            let mut candidate = runtime.settings.clone();
+            candidate.expansion_enabled = !candidate.expansion_enabled;
+            let value = candidate.expansion_enabled.to_string();
+            save_settings_candidate(runtime, candidate, settings::EXPANSION_ENABLED_KEY, &value);
+        }),
         _ => {}
     }
-    if matches!(action, 41..=43) {
+    if matches!(action, 41..=43 | 58) {
         refresh_buddybar_after_shell_setting();
     }
     if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
@@ -3098,6 +3203,11 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
 }
 
 fn save_shell_prefix(index: i32, prefix: &str) -> Result<(), &'static str> {
+    if prefix.starts_with(':') {
+        return Err(crate::lang::t(
+            "Il prefisso : è riservato alle espansioni di testo.",
+        ));
+    }
     let route = ShellRoute::from_index(index).ok_or("Unknown Shell prefix")?;
     let changed = with_runtime(|runtime| {
         if runtime.settings.buddybar_shell_prefixes.get(route) == prefix {
@@ -3131,6 +3241,11 @@ fn save_shell_prefix(index: i32, prefix: &str) -> Result<(), &'static str> {
 }
 
 fn save_script_prefix(prefix: &str) -> Result<(), &'static str> {
+    if prefix.starts_with(':') {
+        return Err(crate::lang::t(
+            "Il prefisso : è riservato alle espansioni di testo.",
+        ));
+    }
     let changed = with_runtime(|runtime| {
         if runtime.settings.buddybar_script_prefix == prefix {
             return Ok(false);
@@ -3199,6 +3314,43 @@ fn save_script(name: &str, description: &str, source: &str) -> Result<(), &'stat
             Ok(())
         }
         _ => Err(settings_save_error()),
+    }
+}
+
+fn save_expansion(name: &str, content: &str) -> Result<(), &'static str> {
+    let name = name.trim().strip_prefix(':').unwrap_or(name.trim());
+    if !text_expansion::valid_name(name) {
+        return Err(crate::lang::t(
+            "Usa un nome diverso dai comandi predefiniti: lettere, numeri, trattino o underscore.",
+        ));
+    }
+    if content.trim().is_empty() || content.len() > 1024 * 1024 {
+        return Err(crate::lang::t(
+            "Inserisci un testo non vuoto di massimo 1 MiB.",
+        ));
+    }
+    let result = with_runtime(|runtime| {
+        let id = runtime.settings_expansion_edit_id;
+        let duplicate =
+            runtime.history.text_expansions()?.iter().any(|item| {
+                item.id != id.unwrap_or_default() && item.name.eq_ignore_ascii_case(name)
+            });
+        if duplicate {
+            return Ok(None);
+        }
+        runtime.history.save_text_expansion(id, name, content)
+    });
+    match result {
+        Ok(Some(_)) => {
+            with_runtime(|runtime| {
+                runtime.settings_expansion_draft = None;
+                runtime.settings_expansion_edit_id = None;
+            });
+            refresh_settings_view();
+            Ok(())
+        }
+        Ok(None) => Err(crate::lang::t("Questo comando è già in uso.")),
+        Err(_) => Err(settings_save_error()),
     }
 }
 
@@ -5992,7 +6144,8 @@ fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> boo
     if with_runtime(|runtime| runtime.settings_visible && runtime.settings_recording.is_some()) {
         return false;
     }
-    if let Some((swallow, toggle)) = global_hotkey_step(HotkeyAction::Capture, vk, down) {
+    if let Some((swallow, toggle)) = global_hotkey_step(HotkeyAction::Capture, vk, scan_code, down)
+    {
         if toggle {
             on_ui_thread(|| {
                 toggle_capture();
@@ -6003,7 +6156,8 @@ fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> boo
         }
     }
     if with_runtime(|runtime| runtime.settings.buddybar_enabled())
-        && let Some((swallow, open)) = global_hotkey_step(HotkeyAction::Buddybar, vk, down)
+        && let Some((swallow, open)) =
+            global_hotkey_step(HotkeyAction::Buddybar, vk, scan_code, down)
     {
         if open {
             on_ui_thread(open_buddybar);
@@ -6012,7 +6166,7 @@ fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> boo
             return true;
         }
     }
-    if let Some((swallow, open)) = global_hotkey_step(HotkeyAction::History, vk, down) {
+    if let Some((swallow, open)) = global_hotkey_step(HotkeyAction::History, vk, scan_code, down) {
         if open {
             capture_history_destination(app_foreground());
             on_ui_thread(open_history);
@@ -6021,7 +6175,7 @@ fn process_key_event(vk: u32, scan_code: u32, down: bool, extended: bool) -> boo
             return true;
         }
     }
-    if let Some((_, pause)) = global_hotkey_step(HotkeyAction::Pause, vk, down)
+    if let Some((_, pause)) = global_hotkey_step(HotkeyAction::Pause, vk, scan_code, down)
         && pause
     {
         on_ui_thread(toggle_monitor_pause);
@@ -6375,16 +6529,23 @@ fn open_buddybar() {
         let hwnd = HWND(hwnd as *mut _);
         position_buddybar(hwnd, with_runtime(|runtime| runtime.history_destination));
         set_window_icon(hwnd);
-        unsafe {
-            let _ = SetForegroundWindow(hwnd);
-            let _ = SetFocus(Some(hwnd));
-        }
+        activate_window(hwnd, true);
         BUDDYBAR_FOCUS_TIMER.with(|timer| {
             timer.borrow_mut().start(
                 slint::TimerMode::SingleShot,
                 Duration::from_millis(120),
                 || {
-                    if with_runtime(|runtime| runtime.buddybar_visible) {
+                    let (visible, destination) = with_runtime(|runtime| {
+                        (runtime.buddybar_visible, runtime.history_destination)
+                    });
+                    if visible
+                        && app_foreground().is_some_and(|foreground| {
+                            Some(foreground) == destination
+                                || Some(foreground.0) == ui::buddybar_hwnd()
+                        })
+                        && let Some(hwnd) = ui::buddybar_hwnd()
+                    {
+                        activate_window(HWND(hwnd as *mut _), true);
                         ui::focus_buddybar_search();
                     }
                 },
@@ -6450,6 +6611,81 @@ fn refresh_buddybar_view() {
         let mut targets = Vec::new();
         let compact = runtime.settings.buddybar_mode() == settings::BuddybarMode::Compact;
         let prefixes = &runtime.settings.buddybar_shell_prefixes;
+        if let Some(name_query) = query.strip_prefix(':').filter(|_| {
+            buddybar_script::parse_command(&query, &runtime.settings.buddybar_script_prefix)
+                .is_none()
+                && prefixes.request(&query).is_none()
+        }) {
+            if !runtime.settings.expansion_enabled {
+                runtime.buddybar_targets.clear();
+                runtime.buddybar_selected = 0;
+                let view = buddybar_shell_view(
+                    runtime,
+                    crate::lang::t(
+                        "Attiva Espansione testo in Impostazioni → Buddybar → Azioni disponibili.",
+                    ),
+                );
+                return (query, 0, compact, rows, view);
+            }
+            for name in text_expansion::BUILTINS {
+                if text_expansion::matches(name, name_query) {
+                    targets.push(BuddybarTarget::ExpansionBuiltin(name));
+                    rows.push(BuddybarRowView {
+                        title: format!(":{name}"),
+                        detail: builtin_expansion(runtime, name).unwrap_or_default(),
+                        target: (targets.len() - 1) as i32,
+                        kind: 5,
+                        section: crate::lang::t("ESPANSIONE TESTO").into(),
+                        section_start: rows.is_empty(),
+                        icon: None,
+                        glyph: ":".into(),
+                    });
+                }
+            }
+            match runtime.history.text_expansions() {
+                Ok(items) => {
+                    for item in items
+                        .into_iter()
+                        .filter(|item| text_expansion::matches(&item.name, name_query))
+                    {
+                        targets.push(BuddybarTarget::Expansion(item.id));
+                        rows.push(BuddybarRowView {
+                            title: format!(":{}", item.name),
+                            detail: item
+                                .content
+                                .lines()
+                                .next()
+                                .unwrap_or("")
+                                .chars()
+                                .take(100)
+                                .collect(),
+                            target: (targets.len() - 1) as i32,
+                            kind: 5,
+                            section: crate::lang::t("ESPANSIONE TESTO").into(),
+                            section_start: rows.is_empty(),
+                            icon: None,
+                            glyph: ":".into(),
+                        });
+                    }
+                }
+                Err(_) => {
+                    runtime.buddybar_targets.clear();
+                    let view = buddybar_shell_view(
+                        runtime,
+                        crate::lang::t("Impossibile leggere le espansioni salvate."),
+                    );
+                    return (query, 0, compact, Vec::new(), view);
+                }
+            }
+            runtime.buddybar_targets = targets;
+            runtime.buddybar_selected = runtime.buddybar_selected.min(rows.len().saturating_sub(1));
+            let selected = runtime.buddybar_selected;
+            let mut view = buddybar_shell_view(runtime, "");
+            if rows.is_empty() {
+                view.message = crate::lang::t("Nessuna espansione corrispondente.").into();
+            }
+            return (query, selected, compact, rows, view);
+        }
         if let Some(script_tokens) =
             buddybar_script::parse_command(&query, &runtime.settings.buddybar_script_prefix)
         {
@@ -6699,6 +6935,23 @@ fn refresh_buddybar_view() {
         )
     });
     ui::set_buddybar(&query, &rows, selected, compact, shell_view);
+}
+
+fn builtin_expansion(runtime: &Runtime, name: &str) -> Option<String> {
+    let time = unsafe { GetLocalTime() };
+    text_expansion::expand_builtin(
+        name,
+        LocalDateTime {
+            year: time.wYear,
+            month: time.wMonth,
+            day: time.wDay,
+            weekday: time.wDayOfWeek,
+            hour: time.wHour,
+            minute: time.wMinute,
+        },
+        &runtime.settings.expansion_date_format,
+        &runtime.settings.expansion_time_format,
+    )
 }
 
 fn buddybar_shell_view(runtime: &Runtime, message: &str) -> BuddybarShellView {
@@ -6983,44 +7236,36 @@ fn execute_buddybar_selection(index: i32) {
             }
         }
         Some(BuddybarTarget::Snippet(id)) => {
-            let (snippet, destination) = with_runtime(|runtime| {
-                let snippet = runtime
+            let snippet = with_runtime(|runtime| {
+                runtime
                     .cache
                     .filter_snippets(&runtime.buddybar_query)
                     .into_iter()
                     .filter_map(|index| runtime.cache.snippet(index))
                     .find(|snippet| snippet.id == id)
-                    .map(|snippet| snippet.content.clone());
-                (snippet, runtime.history_destination)
+                    .map(|snippet| snippet.content.clone())
             });
             let Some(snippet) = snippet else { return };
-            let Some(destination) = destination.filter(|window| app_window_exists(*window)) else {
-                close_buddybar();
-                return;
-            };
-            let foreground_matches = if app_is_virtual() {
-                app_foreground() == Some(destination)
-            } else {
-                app_foreground() == ui::buddybar_hwnd().map(WindowId)
-            };
-            if !foreground_matches {
-                close_buddybar();
-                return;
+            paste_buddybar_text(&snippet);
+        }
+        Some(BuddybarTarget::ExpansionBuiltin(name)) => {
+            if let Some(text) = with_runtime(|runtime| builtin_expansion(runtime, name)) {
+                paste_buddybar_text(&text);
             }
-            if app_clipboard_write(&snippet).is_err() {
-                eprintln!("[buddybar] could not prepare selected snippet");
-                return;
-            }
-            let close = with_runtime(|runtime| runtime.settings.buddybar_close_after_execution());
-            if close {
-                close_buddybar();
-            }
-            app_set_foreground(destination);
-            with_runtime(|runtime| {
-                runtime.pending_history_paste =
-                    Some((destination, Instant::now() + Duration::from_secs(1)));
+        }
+        Some(BuddybarTarget::Expansion(id)) => {
+            let text = with_runtime(|runtime| {
+                runtime
+                    .history
+                    .text_expansions()
+                    .ok()?
+                    .into_iter()
+                    .find(|item| item.id == id)
+                    .map(|item| item.content)
             });
-            schedule_history_paste();
+            if let Some(text) = text {
+                paste_buddybar_text(&text);
+            }
         }
         Some(BuddybarTarget::Application(launch)) => {
             if app_open_uri(&launch).is_err() {
@@ -7051,6 +7296,41 @@ fn execute_buddybar_selection(index: i32) {
         Some(BuddybarTarget::Script(id, args)) => start_buddybar_script(id, args),
         None => {}
     }
+}
+
+fn paste_buddybar_text(text: &str) {
+    let (destination, close) = with_runtime(|runtime| {
+        (
+            runtime.history_destination,
+            runtime.settings.buddybar_close_after_execution(),
+        )
+    });
+    let Some(destination) = destination.filter(|window| app_window_exists(*window)) else {
+        close_buddybar();
+        return;
+    };
+    let foreground_matches = if app_is_virtual() {
+        app_foreground() == Some(destination)
+    } else {
+        app_foreground() == ui::buddybar_hwnd().map(WindowId)
+    };
+    if !foreground_matches {
+        close_buddybar();
+        return;
+    }
+    if app_clipboard_write(text).is_err() {
+        eprintln!("[buddybar] could not prepare selected text");
+        return;
+    }
+    if close {
+        close_buddybar();
+    }
+    app_set_foreground(destination);
+    with_runtime(|runtime| {
+        runtime.pending_history_paste =
+            Some((destination, Instant::now() + Duration::from_secs(1)));
+    });
+    schedule_history_paste();
 }
 
 fn launch_buddybar_shell(terminal: ShellTerminal, command: Option<&str>) -> std::io::Result<()> {
@@ -7952,18 +8232,24 @@ fn schedule_history_focus() {
 
 fn activate_history_window() {
     if let Some(hwnd) = ui::history_hwnd() {
-        let hwnd = HWND(hwnd as *mut _);
-        let current_thread = unsafe { GetCurrentThreadId() };
-        let foreground = unsafe { GetForegroundWindow() };
-        let foreground_thread = unsafe { GetWindowThreadProcessId(foreground, None) };
-        let attached = foreground_thread != 0
-            && foreground_thread != current_thread
-            && unsafe { AttachThreadInput(current_thread, foreground_thread, true).as_bool() };
-        let _ = unsafe { SetForegroundWindow(hwnd) };
+        activate_window(HWND(hwnd as *mut _), false);
+    }
+}
+
+fn activate_window(hwnd: HWND, focus: bool) {
+    let current_thread = unsafe { GetCurrentThreadId() };
+    let foreground = unsafe { GetForegroundWindow() };
+    let foreground_thread = unsafe { GetWindowThreadProcessId(foreground, None) };
+    let attached = foreground_thread != 0
+        && foreground_thread != current_thread
+        && unsafe { AttachThreadInput(current_thread, foreground_thread, true).as_bool() };
+    unsafe {
+        let _ = SetForegroundWindow(hwnd);
+        if focus {
+            let _ = SetFocus(Some(hwnd));
+        }
         if attached {
-            unsafe {
-                let _ = AttachThreadInput(current_thread, foreground_thread, false);
-            }
+            let _ = AttachThreadInput(current_thread, foreground_thread, false);
         }
     }
 }
@@ -10587,14 +10873,24 @@ fn hotkey_label(tokens: &[String]) -> String {
     tokens.join("+")
 }
 
-fn global_hotkey_step(action: HotkeyAction, vk: u32, down: bool) -> Option<(bool, bool)> {
+fn global_hotkey_step(
+    action: HotkeyAction,
+    vk: u32,
+    scan_code: u32,
+    down: bool,
+) -> Option<(bool, bool)> {
     let (primary, wants_ctrl, wants_shift, wants_alt) = with_runtime(|runtime| {
         let tokens = runtime.settings.hotkey(action);
-        let primary = tokens.last().and_then(|token| token_virtual_key(token))?;
+        let token = tokens.last()?;
         let wants = |name: &str| tokens.iter().any(|token| token == name);
-        Some((primary, wants("Ctrl"), wants("Shift"), wants("Alt")))
+        Some((
+            (token_virtual_key(token)?, token == "\\"),
+            wants("Ctrl"),
+            wants("Shift"),
+            wants("Alt"),
+        ))
     })?;
-    if primary != vk {
+    if !hotkey_primary_matches(primary, vk, scan_code) {
         return None;
     }
     let chord_down = global_hotkey_modifiers_match(wants_ctrl, wants_shift, wants_alt);
@@ -10607,6 +10903,10 @@ fn global_hotkey_step(action: HotkeyAction, vk: u32, down: bool) -> Option<(bool
         };
         hotkey_edge(state, down, chord_down)
     }))
+}
+
+fn hotkey_primary_matches(primary: (u32, bool), vk: u32, scan_code: u32) -> bool {
+    primary.0 == vk || (primary.1 && scan_code == 0x2B)
 }
 
 fn token_virtual_key(token: &str) -> Option<u32> {
@@ -10836,6 +11136,14 @@ mod tests {
         assert_eq!(token_virtual_key("Backspace"), Some(0x08));
         assert_eq!(token_virtual_key("NumpadDivide"), Some(0x6F));
         assert_eq!(token_virtual_key("?"), None);
+    }
+
+    #[test]
+    fn backslash_hotkey_accepts_italian_and_us_keycodes_at_the_same_key_position() {
+        assert!(hotkey_primary_matches((0xDC, true), 0xDC, 0x2B));
+        assert!(hotkey_primary_matches((0xDC, true), 0xBF, 0x2B));
+        assert!(!hotkey_primary_matches((0xDC, true), 0xBF, 0x35));
+        assert!(!hotkey_primary_matches((0xDC, false), 0xBF, 0x2B));
     }
 
     #[test]

@@ -3656,6 +3656,19 @@
         in property<bool> buddybar-scripts-enabled;
         in property<string> buddybar-script-prefix;
         in property<[SettingsScriptRow]> buddybar-scripts;
+        in property<string> expansion-date-format;
+        in property<string> expansion-time-format;
+        in property<bool> expansion-enabled;
+        in property<[SettingsScriptRow]> expansions;
+        in property<bool> expansion-editor-open;
+        in property<string> expansion-editor-name;
+        in property<string> expansion-editor-content;
+        in property<bool> expansion-delete-open;
+        property<bool> expansions-open;
+        property<string> expansion-name-draft: root.expansion-editor-name;
+        property<string> expansion-content-draft: root.expansion-editor-content;
+        property<string> expansion-error;
+        callback save-expansion(string, string) -> string;
         in property<bool> script-editor-open;
         in property<string> script-editor-name;
         in property<string> script-editor-description;
@@ -3722,7 +3735,8 @@
             + (root.clipboard-exclusion-error != "" ? 24px : 0px);
         property<length> shell-options-height: root.shell-prefixes-open ? 130px : 0px;
         property<length> script-options-height: root.scripts-open ? 206px + root.buddybar-scripts.length * 46px : 0px;
-        property<length> available-actions-height: 283px + root.shell-options-height + root.script-options-height;
+        property<length> expansion-options-height: root.expansions-open ? 244px + root.expansions.length * 46px : 0px;
+        property<length> available-actions-height: 354px + root.shell-options-height + root.script-options-height + root.expansion-options-height;
         property<length> pane-height: root.tab == 0 ? 395px
             : root.tab == 1 ? 503px
             : root.tab == 2 ? 515px
@@ -3757,6 +3771,15 @@
                 settings-key-scope.focus();
             }
         }
+        changed expansion-editor-open => {
+            if (root.expansion-editor-open) {
+                root.expansion-name-draft = root.expansion-editor-name;
+                root.expansion-content-draft = root.expansion-editor-content;
+                root.expansion-error = "";
+            } else {
+                settings-key-scope.focus();
+            }
+        }
         changed script-help-open => {
             if (root.script-help-open) {
                 settings-script-help-scope.focus();
@@ -3776,6 +3799,14 @@
         }
 
         public function request-close() -> bool {
+            if (root.expansion-delete-open) {
+                root.action(57, 0, "", "");
+                return false;
+            }
+            if (root.expansion-editor-open) {
+                root.action(54, 0, "", "");
+                return false;
+            }
             if (root.script-help-open) {
                 root.script-help-open = false;
                 return false;
@@ -3883,7 +3914,7 @@
                 }
             }
             key-pressed(event) => {
-                if (root.limit-open || root.script-editor-open || root.script-delete-open || root.script-help-open) {
+                if (root.limit-open || root.script-editor-open || root.script-delete-open || root.script-help-open || root.expansion-editor-open || root.expansion-delete-open) {
                     reject
                 } else if (root.recording >= 0) {
                     reject
@@ -5790,6 +5821,166 @@
                                         }
                                     }
                                 }
+                                Rectangle { height: 1px; background: #ffffff0b; }
+                                Rectangle {
+                                    height: 70px;
+                                    HorizontalLayout {
+                                        height: 100%;
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 16px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Rectangle {
+                                                height: 19px;
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: 0px;
+                                                    width: 160px;
+                                                    height: 100%;
+                                                    border-width: expansion-disclosure.has-focus ? 1px : 0px;
+                                                    border-color: #8296ff88;
+                                                    border-radius: 4px;
+                                                    accessible-role: button;
+                                                    accessible-label: @tr("Dettagli Espansione testo");
+                                                    accessible-expanded: root.expansions-open;
+                                                    accessible-action-default => { root.expansions-open = !root.expansions-open; }
+                                                    HorizontalLayout {
+                                                        width: 100%;
+                                                        height: 100%;
+                                                        alignment: start;
+                                                        spacing: 7px;
+                                                        Text {
+                                                            width: 10px;
+                                                            text: root.expansions-open ? "▾" : "▸";
+                                                            color: #9eafff;
+                                                            font-family: "Segoe UI Symbol";
+                                                            font-size: 13px;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        Text {
+                                                            text: @tr("Espansione testo");
+                                                            color: expansion-disclosure-touch.has-hover ? #9eafff : #dce2ff;
+                                                            font-size: 12px;
+                                                            font-weight: 600;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                    expansion-disclosure := FocusScope {
+                                                        key-pressed(event) => {
+                                                            if (event.text == Key.Return || event.text == Key.Space) {
+                                                                if (!event.repeat) { root.expansions-open = !root.expansions-open; }
+                                                                accept
+                                                            } else { reject }
+                                                        }
+                                                    }
+                                                    expansion-disclosure-touch := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => {
+                                                            expansion-disclosure.focus();
+                                                            root.expansions-open = !root.expansions-open;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Text {
+                                                text: @tr("Digita : nella Buddybar per inserire testo nell’app di origine.");
+                                                color: #8c93a8;
+                                                font-size: 10.5px;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SettingsSwitch {
+                                                checked: root.expansion-enabled;
+                                                toggled => { root.action(58, 0, "", ""); }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    visible: root.expansions-open;
+                                    height: root.expansion-options-height;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        padding-bottom: 12px;
+                                        Rectangle {
+                                            background: #0b0e1544;
+                                            border-width: 1px;
+                                            border-color: #292e3d;
+                                            border-radius: 9px;
+                                            VerticalLayout {
+                                                padding: 11px;
+                                                spacing: 8px;
+                                                alignment: start;
+                                                Text {
+                                                    text: @tr("Formati predefiniti · :date, :time, :datetime, :weekday");
+                                                    color: #dce2ff;
+                                                    font-size: 11px;
+                                                }
+                                                HorizontalLayout {
+                                                    spacing: 7px;
+                                                    Text { text: @tr("Data"); color: #8c93a8; font-size: 11px; vertical-alignment: center; }
+                                                    ManagerButton { width: 110px; height: 29px; label: "GG/MM/AAAA"; selected: root.expansion-date-format == "short"; clicked => { root.action(50, 0, "", ""); } }
+                                                    ManagerButton { width: 110px; height: 29px; label: "AAAA-MM-GG"; selected: root.expansion-date-format == "iso"; clicked => { root.action(50, 1, "", ""); } }
+                                                    ManagerButton { width: 105px; height: 29px; label: @tr("Giorno mese anno"); selected: root.expansion-date-format == "long"; clicked => { root.action(50, 2, "", ""); } }
+                                                }
+                                                HorizontalLayout {
+                                                    spacing: 7px;
+                                                    Text { text: @tr("Ora"); color: #8c93a8; font-size: 11px; vertical-alignment: center; }
+                                                    ManagerButton { width: 110px; height: 29px; label: @tr("24 ore"); selected: root.expansion-time-format == "24"; clicked => { root.action(51, 0, "", ""); } }
+                                                    ManagerButton { width: 110px; height: 29px; label: @tr("12 ore"); selected: root.expansion-time-format == "12"; clicked => { root.action(51, 1, "", ""); } }
+                                                }
+                                                Text {
+                                                    text: @tr(":datetime usa i formati scelti; :weekday restituisce il giorno in italiano.");
+                                                    color: #8c93a8;
+                                                    font-size: 10px;
+                                                }
+                                                HorizontalLayout {
+                                                    VerticalLayout {
+                                                        horizontal-stretch: 1;
+                                                        alignment: center;
+                                                        Text { text: @tr("Espansioni personali"); color: #dce2ff; font-size: 12px; font-weight: 600; }
+                                                    }
+                                                    ManagerButton {
+                                                        width: 80px;
+                                                        height: 30px;
+                                                        label: @tr("+ Nuova");
+                                                        clicked => { root.action(52, 0, "", ""); }
+                                                    }
+                                                }
+                                                if root.expansions.length == 0: Text {
+                                                    text: @tr("Nessuna espansione personale.");
+                                                    color: #8c93a8;
+                                                    font-size: 11px;
+                                                }
+                                                for item[index] in root.expansions: Rectangle {
+                                                    height: 40px;
+                                                    background: #ffffff04;
+                                                    border-width: 1px;
+                                                    border-color: #ffffff0b;
+                                                    border-radius: 8px;
+                                                    HorizontalLayout {
+                                                        padding-left: 8px;
+                                                        padding-right: 5px;
+                                                        spacing: 5px;
+                                                        VerticalLayout {
+                                                            horizontal-stretch: 1;
+                                                            alignment: center;
+                                                            Text { text: ":" + item.name; color: #dce2ff; font-family: "Consolas"; font-size: 11px; }
+                                                            Text { text: item.description; color: #8c93a8; font-size: 10px; overflow: elide; }
+                                                        }
+                                                        ManagerButton { width: 72px; height: 26px; label: @tr("Modifica"); quiet: true; clicked => { root.action(53, index, "", ""); } }
+                                                        ManagerButton { width: 65px; height: 26px; label: @tr("Elimina"); danger: true; clicked => { root.action(55, index, "", ""); } }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -5997,6 +6188,111 @@
             }
         }
 
+        Rectangle {
+            visible: root.expansion-editor-open;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #05070bcc;
+            TouchArea { width: 100%; height: 100%; }
+            Rectangle {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: min(500px, root.width - 28px);
+                height: min(370px, root.height - 28px);
+                background: #141720;
+                border-width: 1px;
+                border-color: #ffffff20;
+                border-radius: 16px;
+                VerticalLayout {
+                    padding: 22px;
+                    spacing: 10px;
+                    Text {
+                        text: root.expansion-editor-name == "" ? @tr("Nuova espansione") : @tr("Modifica espansione");
+                        color: #f0f2f8;
+                        font-size: 17px;
+                        font-weight: 650;
+                    }
+                    Text { text: @tr("Il prefisso : è automatico. I comandi predefiniti non si possono modificare."); color: #8c93a8; font-size: 11px; }
+                    Text { text: @tr("Comando"); color: #dce2ff; font-size: 11px; }
+                    Rectangle {
+                        height: 36px;
+                        background: #0b0e15;
+                        border-width: 1px;
+                        border-color: expansion-name-field.has-focus ? #8296ff88 : #292e3d;
+                        border-radius: 8px;
+                        expansion-name-field := TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: 100%;
+                            text <=> root.expansion-name-draft;
+                            color: #f0f2f8;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text { text: @tr("Testo da inserire"); color: #dce2ff; font-size: 11px; }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: #0b0e15;
+                        border-width: 1px;
+                        border-color: expansion-content-field.has-focus ? #8296ff88 : #292e3d;
+                        border-radius: 8px;
+                        expansion-content-field := TextInput {
+                            x: 10px;
+                            y: 8px;
+                            width: parent.width - 20px;
+                            height: parent.height - 16px;
+                            text <=> root.expansion-content-draft;
+                            single-line: false;
+                            wrap: word-wrap;
+                            color: #f0f2f8;
+                        }
+                    }
+                    if root.expansion-error != "": Text { text: root.expansion-error; color: #fda4af; font-size: 11px; wrap: word-wrap; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        ManagerButton { width: 85px; label: @tr("Annulla"); quiet: true; clicked => { root.action(54, 0, "", ""); } }
+                        ManagerButton {
+                            width: 125px;
+                            label: @tr("Salva espansione");
+                            clicked => { root.expansion-error = root.save-expansion(root.expansion-name-draft, root.expansion-content-draft); }
+                        }
+                    }
+                }
+            }
+        }
+        if root.expansion-delete-open: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #05070bcc;
+            TouchArea { width: 100%; height: 100%; }
+            Rectangle {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: min(420px, root.width - 28px);
+                height: 155px;
+                background: #141720;
+                border-width: 1px;
+                border-color: #ffffff20;
+                border-radius: 16px;
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Text { text: @tr("Eliminare l’espansione?"); color: #f0f2f8; font-size: 17px; }
+                    Text { text: @tr("L'operazione non può essere annullata."); color: #8c93a8; font-size: 12px; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        ManagerButton { width: 90px; label: @tr("Annulla"); quiet: true; clicked => { root.action(57, 0, "", ""); } }
+                        ManagerButton { width: 95px; label: @tr("Elimina"); danger: true; clicked => { root.action(56, 0, "", ""); } }
+                    }
+                }
+            }
+        }
         Rectangle {
             visible: root.script-editor-open;
             x: 0px;
@@ -6671,7 +6967,7 @@
                                         Rectangle {
                                             width: 30px;
                                             height: 30px;
-                                            background: row.kind == 4 ? #364471 : (row.kind == 3 ? #283550 : (row.kind == 1 || row.glyph == "✎" ? #267c5c : (row.glyph == "▤" ? #9c6a2c : (row.glyph == "⚙" ? #596173 : #596cbb))));
+                                             background: row.kind == 5 ? #60427e : (row.kind == 4 ? #364471 : (row.kind == 3 ? #283550 : (row.kind == 1 || row.glyph == "✎" ? #267c5c : (row.glyph == "▤" ? #9c6a2c : (row.glyph == "⚙" ? #596173 : #596cbb)))));
                                             border-width: 1px;
                                             border-color: #ffffff1a;
                                             border-radius: 10px;
@@ -6679,7 +6975,7 @@
                                                 width: 100%;
                                                 height: 100%;
                                                 text: row.has-icon ? "" : row.glyph;
-                                                font-family: row.kind == 4 ? "Consolas" : "Segoe UI Symbol";
+                                                 font-family: row.kind == 4 || row.kind == 5 ? "Consolas" : "Segoe UI Symbol";
                                                 color: #e2e8ff;
                                                 font-size: 15px;
                                                 horizontal-alignment: center;
@@ -6811,8 +7107,9 @@
                     if root.shell-output != "": Text { text: @tr("↑ ↓ scorri l’output"); color: #c2c8da; font-size: 11px; vertical-alignment: center; }
                     if root.results.length > 0 && !root.shell-running: Text {
                         text: root.message != "" ? root.message
-                            : (root.shell-inline ? @tr("Invio esegui nella Buddybar")
-                                : (root.results[root.selected].kind == 4 ? @tr("Invio apri nel terminale") : @tr("Invio apri")));
+                             : (root.shell-inline ? @tr("Invio esegui nella Buddybar")
+                                 : (root.results[root.selected].kind == 5 ? @tr("Invio inserisci nell’app di origine")
+                                     : (root.results[root.selected].kind == 4 ? @tr("Invio apri nel terminale") : @tr("Invio apri"))));
                         color: root.message != "" ? #fda4af : #c2c8da;
                         font-size: 11px;
                         vertical-alignment: center;

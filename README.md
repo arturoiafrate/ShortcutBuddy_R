@@ -45,6 +45,22 @@ results come from Start Menu shortcuts and registered Windows apps; selecting
 one launches it. Windows shell icons are shown when available. The UI design
 reference is `prototypes/ui-prototype.html` (Barra comandi).
 
+**Text expansion:** Type `:` to list `:date`, `:time`, `:datetime`,
+`:weekday`, and your saved expansions. Keep typing to filter by command name
+(for example, `:fi` finds `:firma`); choose with ↑/↓ and Enter or cancel with
+Esc. Enter pastes the exact text into the app that was active when Buddybar
+opened, only while that original window is still available and focus has not
+switched to another app. Settings → Buddybar → Available actions → Text
+expansion lets you add, edit and delete personal commands and choose the date
+format (DD/MM/YYYY, ISO or long Italian) and 24/12-hour time format.
+`:datetime` combines those formats; `:weekday` returns an Italian weekday.
+Text expansion is enabled by default; turn it off using its switch in
+Available actions without deleting saved entries.
+Names are unique without case, built-in names are reserved, and personal text
+is encrypted in the local database. The text is copied to the clipboard to
+paste; it is not written to logs. Existing Shell/Script prefixes starting
+with `:` take precedence; new prefixes starting with `:` cannot be saved.
+
 **Shell:** In Settings → Buddybar → Available actions, enable **Shell** and
 select **PowerShell** (the default), **CMD**, or **WSL** on the same row. The
 module is off by default. Type `> echo Hello` and press Enter to run the command
@@ -85,17 +101,19 @@ available in Slint's plain-text input.
 
 **Continuation:** This feature remains on `feature/command-bar-mock`; do not
 merge it into `main` yet. The simulated debug smoke suite covers search,
-selection, clipboard-only restore, snippet delivery and cancellation after a
-focus change, and Shell and Script routing and settings. Before finishing the
-feature, verify that Shell opens a visible terminal and leaves it open after
-execution.
+selection, clipboard-only restore, snippet and text expansion delivery and
+cancellation after a focus change, and Shell and Script routing and settings.
+Before finishing the feature, verify that Shell opens a visible terminal and
+leaves it open after execution.
 On a Windows system with WSL, also verify the default distribution, inline
 output and exit codes, quoted commands, cancellation, and the interactive
 prompt after a visible command. Check the error on a system without WSL.
 Also verify the physical hotkey with
 IT/US layouts, focus and placement across monitors and mixed DPI, installed
 app discovery/launch and icon fallbacks with real apps, and visual rendering
-on a Windows desktop. Further Buddybar work can continue on this same branch.
+on a Windows desktop. Also test text expansion and clipboard paste with
+third-party apps, including multiline text, changed focus and a closed
+destination. Further Buddybar work can continue on this same branch.
 
 Clipboard capture is off on first launch. Press **Ctrl+Shift+F11**, use the
 tray menu or toggle it in Settings to enable or disable it; that choice
@@ -368,13 +386,14 @@ with `cmd`:
 | `clipboard-get` | — | reads the simulated (or real) clipboard and reports `text`, `kind` (`text`/`image`/`empty`) and image metadata (`width`, `height`, `bytes`) |
 | `action` | `name`, optional `index`/`text`/`text2` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-buddybar`, `open-catalog-editor`, `open-settings`, `settings-set-delay`, `settings-set-scale`, `settings-set-animations` (`index` 0 on, 1 off, 2 Windows), `settings-set-language` (`index` 0 auto, 1 Italian, 2 English), `settings-tab`, `settings-toggle-capture`, `settings-toggle-images`, `settings-toggle-auto-update`, `settings-toggle-buddybar`, `settings-toggle-buddybar-mode` (`index` 0 compact, 1 expanded), `settings-toggle-buddybar-content`, `settings-toggle-buddybar-apps`, `settings-toggle-buddybar-close`, `settings-check-updates`, `settings-open-releases`, `settings-pick-shortcut-window`, `settings-pick-clipboard-window`, `settings-finish-window-pick` (with `index` as a simulated window id), `settings-cancel-window-pick`, `settings-retention-step`, `settings-max-entries-step`, `settings-max-history-step`, `settings-start-record`, `settings-record-key` (with `text` as the key token and `text2` = `down`/`up`), `settings-confirm-limit`, `settings-cancel-limit`, `settings-open-folder`, `settings-close`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `editor-upload-icon`, `editor-extract-icon`, `editor-reset-icon`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute`. The icon actions stage synthetic PNGs in simulated mode and never read personal files. Update checks use a synthetic newer release in simulated mode. |
 | `open-buddybar` | none | opens the command bar using synthetic app entries in simulated mode |
-| `buddybar-query` | `text` | updates Buddybar's clipboard, snippet, app, catalog, Shell, and Script results |
+| `buddybar-query` | `text` | updates Buddybar's clipboard, snippet, app, catalog, Shell, Script, and `:` text expansion results |
 | `buddybar-select` | `index` | executes the selected simulated result |
 | `buddybar-close` | none | closes Buddybar |
 | `action` (Shell settings) | `name` = `settings-toggle-buddybar-shell` or `settings-set-buddybar-shell-terminal` (`index` 0 PowerShell, 1 CMD, 2 WSL) | changes the Buddybar Shell preferences |
 | `action` (simulate Shell launch failure) | `name` = `buddybar-shell-unavailable`, `index` = 1 to fail or 0 to restore | simulates a missing shell executable for both routes |
 | `action` (Shell prefixes) | `name` = `settings-set-buddybar-shell-prefix`, `index` (0 inline, 1 terminal), `text` | saves the prefix if it is valid |
 | `action` (Script settings) | `name` = `settings-toggle-buddybar-scripts`, `settings-set-buddybar-script-prefix` (`text`), `settings-new-script`, or `settings-cancel-script` | toggles script routing, saves a non-colliding prefix, or opens/cancels a synthetic editor draft |
+| `action` (text expansion) | `name` = `settings-toggle-expansion`, `settings-set-expansion-date-format` (`index` 0 short, 1 ISO, 2 long), `settings-set-expansion-time-format` (`index` 0 24-hour, 1 12-hour), `settings-new-expansion`, `settings-edit-expansion` (`index`), `settings-save-expansion` (`text` name, `text2` content), `settings-cancel-expansion`, `settings-delete-expansion` (`index`), `settings-confirm-expansion-delete`, or `settings-cancel-expansion-delete` | enables/disables expansions and configures formats and CRUD in the synthetic settings flow; content is not returned in `/state` |
 | `focus` (Script editor) | `field` = `script-source` | focuses the editor so `key` exercises Tab, Shift+Tab, Enter and Undo without running a worker |
 | `wait` | `ms` | lets real timers (configured preview delay, 10 ms delivery) run |
 | `target-reset` | — | clears the `--real-io` target log |

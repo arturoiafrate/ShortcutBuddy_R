@@ -118,8 +118,13 @@ scripts and runs one in a separate Boa worker, passing quoted arguments as
 separate strings. The debug driver records simulated script invocations without
 starting the worker. Settings include a usage popup and a line-numbered editor
 with indentation shortcuts; Slint's plain TextInput has no syntax coloring.
-Keep Buddybar work on this branch and do not merge it into `main` without an
-explicit request.
+Text expansion is also available through `:` with built-in date/time commands,
+encrypted personal expansions and configurable formats. Its settings row has
+an enable switch and disclosure control. The default Ctrl+\ shortcut supports
+the Italian keyboard keycode; Buddybar activates before focusing search so
+typing stays in its field. These behaviors were tried on the user's Windows
+desktop. Keep remaining Buddybar desktop checks in README.md open and do not
+merge into `main` without an explicit request.
 
 ## Development checks
 
