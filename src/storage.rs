@@ -62,6 +62,10 @@ fn ai_key_location(provider: crate::ai::AiProvider) -> (&'static str, &'static [
             crate::settings::AI_CLAUDE_API_KEY_KEY,
             crypto::AI_CLAUDE_API_KEY,
         ),
+        crate::ai::AiProvider::Gemini => (
+            crate::settings::AI_GEMINI_API_KEY_KEY,
+            crypto::AI_GEMINI_API_KEY,
+        ),
     }
 }
 
@@ -2556,6 +2560,32 @@ mod tests {
         assert!(!stored.is_empty());
         history.set_ai_api_key(AiProvider::Claude, None).unwrap();
         assert_eq!(history.ai_api_key(AiProvider::Claude).unwrap(), None);
+    }
+
+    #[test]
+    fn gemini_api_key_is_encrypted_and_independent() {
+        use crate::ai::AiProvider;
+        let secret = "AIza-test-gemini-secret";
+        let db = TempDb::new();
+        let history = open(&db.0);
+        history
+            .set_ai_api_key(AiProvider::Gemini, Some(secret))
+            .unwrap();
+        assert_eq!(
+            history.ai_api_key(AiProvider::Gemini).unwrap().as_deref(),
+            Some(secret)
+        );
+        assert_eq!(history.ai_api_key(AiProvider::OpenAi).unwrap(), None);
+        assert_eq!(history.ai_api_key(AiProvider::Claude).unwrap(), None);
+        let stored = history
+            .preferences()
+            .unwrap()
+            .remove(crate::settings::AI_GEMINI_API_KEY_KEY)
+            .unwrap();
+        assert!(!stored.contains(secret));
+        assert!(!stored.is_empty());
+        history.set_ai_api_key(AiProvider::Gemini, None).unwrap();
+        assert_eq!(history.ai_api_key(AiProvider::Gemini).unwrap(), None);
     }
 
     #[test]

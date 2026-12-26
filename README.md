@@ -153,13 +153,15 @@ last 16 assisted edits. Syntax coloring and full assisted-edit redo are not
 available in Slint's plain-text input.
 
 **AI:** In Settings → Buddybar → Available actions, enable **AI**, expand its
-row and choose the **Provider** from the dropdown: **OpenAI**, **OpenCode Go**
-or **Claude**. Each provider keeps its own encrypted API key and model
-(defaults `gpt-4o-mini`, `deepseek-v4.1-flash` and `claude-sonnet-5-6`), so
-switching does not lose them. For OpenCode Go create a personal API key in
-OpenCode Console for the workspace with the Go subscription; the app sends a
-stable `x-opencode-session` header automatically. For Claude use an Anthropic
-API key from Claude Console. The prefix can be changed from `.ask`. Type `.ask <question>`
+row and choose the **Provider** from the dropdown: **OpenAI**, **OpenCode Go**,
+**Claude** or **Gemini**. Each provider keeps its own encrypted API key and
+model (defaults `gpt-4o-mini`, `deepseek-v4.1-flash`, `claude-sonnet-5-6` and
+`gemini-3.8-flash`), so switching does not lose them. For OpenCode Go create a
+personal API key in OpenCode Console for the workspace with the Go
+subscription; the app sends a stable `x-opencode-session` header automatically.
+For Claude use an Anthropic API key from Claude Console. For Gemini use a
+Gemini API key from Google AI Studio (OpenAI-compatible endpoint). The prefix
+can be changed from `.ask`. Type `.ask <question>`
 and press Enter: Buddybar closes, a notification says the model is being asked,
 and when the answer arrives it opens in the viewer with title, full answer and
 **Copia**. Questions and answers are sent to the selected provider and are not
@@ -195,8 +197,8 @@ app discovery/launch and icon fallbacks with real apps, and visual rendering
 on a Windows desktop. Also test text expansion and clipboard paste with
 third-party apps, including multiline text, changed focus and a closed
 destination. The clickable notification viewer, the AI settings panel including
-the provider dropdown, and real OpenAI, OpenCode Go and Claude requests still
-need manual verification on a Windows desktop; the debug driver simulates
+the provider dropdown, and real OpenAI, OpenCode Go, Claude and Gemini requests
+still need manual verification on a Windows desktop; the debug driver simulates
 script execution and AI responses.
 
 Clipboard capture is off on first launch. Press **Ctrl+Shift+F11**, use the

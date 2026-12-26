@@ -1959,6 +1959,23 @@ function Test-AiMode {
         $s = Get-State $app
         Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_body -eq 'Risposta Claude') 'Claude responses use the same viewer'
         Invoke-Command $app 'notification-viewer-close' | Out-Null
+
+        Invoke-Action $app 'settings-set-ai-provider' @{ index = 3 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_ai_provider -eq 'gemini' -and $s.runtime.buddybar_ai_model -eq 'gemini-3.8-flash' -and !$s.runtime.ai_api_key_set) 'Gemini has its own default model and no saved key'
+        Invoke-Action $app 'settings-set-ai-key' @{ text = 'AIza-test-gemini' } | Out-Null
+        Invoke-Action $app 'settings-set-ai-model' @{ text = 'gemini-3.6-flash' } | Out-Null
+        Assert-True ((Get-State $app).runtime.ai_api_key_set) 'Gemini saves its own key'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask domanda per Gemini' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.ai_request_details[6].provider -eq 'gemini' -and $s.debug.ai_request_details[6].model -eq 'gemini-3.6-flash') 'the Gemini request records the selected provider and model'
+        Invoke-Command $app 'ai-respond' @{ index = 6; title = 'Gemini'; answer = 'Risposta Gemini' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_body -eq 'Risposta Gemini') 'Gemini responses use the same viewer'
+        Invoke-Command $app 'notification-viewer-close' | Out-Null
+
         Invoke-Action $app 'settings-set-ai-provider' @{ index = 1 } | Out-Null
         $s = Get-State $app
         Assert-True ($s.runtime.buddybar_ai_provider -eq 'opencode_go' -and $s.runtime.buddybar_ai_model -eq 'kimi-k3' -and $s.runtime.ai_api_key_set) 'switching back to OpenCode Go keeps its model and key'
@@ -1986,6 +2003,8 @@ function Test-AiMode {
         Assert-True (!(Get-State $app).runtime.ai_api_key_set) 'removing the active provider key clears it'
         Invoke-Action $app 'settings-set-ai-provider' @{ index = 2 } | Out-Null
         Assert-True ((Get-State $app).runtime.ai_api_key_set) 'removing the OpenCode Go key keeps the Claude key'
+        Invoke-Action $app 'settings-set-ai-provider' @{ index = 3 } | Out-Null
+        Assert-True ((Get-State $app).runtime.ai_api_key_set) 'removing the OpenCode Go key keeps the Gemini key'
         Invoke-Action $app 'settings-set-ai-provider' @{ index = 0 } | Out-Null
         Assert-True ((Get-State $app).runtime.ai_api_key_set) 'removing the OpenCode Go key keeps the OpenAI key'
         Invoke-Action $app 'settings-set-ai-provider' @{ index = 1 } | Out-Null

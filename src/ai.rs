@@ -4,6 +4,8 @@ pub(crate) const MAX_QUESTION_CHARS: usize = 8_000;
 const OPENAI_ENDPOINT: &str = "https://api.openai.com/v1/chat/completions";
 const OPENCODE_GO_ENDPOINT: &str = "https://opencode.ai/inference/go/openai/v1/chat/completions";
 const CLAUDE_ENDPOINT: &str = "https://api.anthropic.com/v1/messages";
+const GEMINI_ENDPOINT: &str =
+    "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
 const CLAUDE_API_VERSION: &str = "2026-10-21";
 const CLAUDE_MAX_TOKENS: u32 = 8_192;
 #[cfg(windows)]
@@ -19,16 +21,18 @@ pub(crate) enum AiProvider {
     OpenAi,
     OpenCodeGo,
     Claude,
+    Gemini,
 }
 
 impl AiProvider {
-    pub(crate) const ALL: [Self; 3] = [Self::OpenAi, Self::OpenCodeGo, Self::Claude];
+    pub(crate) const ALL: [Self; 4] = [Self::OpenAi, Self::OpenCodeGo, Self::Claude, Self::Gemini];
 
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::OpenAi => "openai",
             Self::OpenCodeGo => "opencode_go",
             Self::Claude => "claude",
+            Self::Gemini => "gemini",
         }
     }
 
@@ -56,6 +60,7 @@ impl AiProvider {
             Self::OpenAi => "OpenAI",
             Self::OpenCodeGo => "OpenCode Go",
             Self::Claude => "Claude",
+            Self::Gemini => "Gemini",
         }
     }
 
@@ -64,6 +69,7 @@ impl AiProvider {
             Self::OpenAi => "gpt-4o-mini",
             Self::OpenCodeGo => "deepseek-v4.1-flash",
             Self::Claude => "claude-sonnet-5-6",
+            Self::Gemini => "gemini-3.8-flash",
         }
     }
 
@@ -105,6 +111,7 @@ fn endpoint(provider: AiProvider) -> &'static str {
         AiProvider::OpenAi => OPENAI_ENDPOINT,
         AiProvider::OpenCodeGo => OPENCODE_GO_ENDPOINT,
         AiProvider::Claude => CLAUDE_ENDPOINT,
+        AiProvider::Gemini => GEMINI_ENDPOINT,
     }
 }
 
@@ -348,7 +355,7 @@ mod tests {
         assert_eq!(AiProvider::default(), AiProvider::OpenAi);
         assert_eq!(AiProvider::from_stored("unknown"), None);
         assert_eq!(AiProvider::from_index(-1), None);
-        assert_eq!(AiProvider::from_index(3), None);
+        assert_eq!(AiProvider::from_index(4), None);
     }
 
     #[test]
@@ -387,6 +394,15 @@ mod tests {
         );
         assert!(!claude.iter().any(|(name, _)| *name == "Authorization"));
         assert!(!claude.iter().any(|(name, _)| *name == "x-opencode-session"));
+        assert_eq!(endpoint(AiProvider::Gemini), GEMINI_ENDPOINT);
+        let gemini = provider_headers(AiProvider::Gemini, "key", None);
+        assert!(
+            gemini
+                .iter()
+                .any(|(name, value)| *name == "Authorization" && value == "Bearer key")
+        );
+        assert!(!gemini.iter().any(|(name, _)| *name == "x-opencode-session"));
+        assert!(!gemini.iter().any(|(name, _)| *name == "x-api-key"));
     }
 
     #[test]
@@ -422,6 +438,20 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(body["model"], "deepseek-v4.1-flash");
+        assert_eq!(body["messages"][1]["content"], "Domanda");
+        assert!(body.get("response_format").is_none());
+    }
+
+    #[test]
+    fn gemini_request_uses_openai_compatible_body_without_response_format() {
+        let body: Value = serde_json::from_str(&request_body(
+            AiProvider::Gemini,
+            "gemini-3.8-flash",
+            "Domanda",
+        ))
+        .unwrap();
+        assert_eq!(body["model"], "gemini-3.8-flash");
+        assert_eq!(body["messages"][0]["role"], "system");
         assert_eq!(body["messages"][1]["content"], "Domanda");
         assert!(body.get("response_format").is_none());
     }
