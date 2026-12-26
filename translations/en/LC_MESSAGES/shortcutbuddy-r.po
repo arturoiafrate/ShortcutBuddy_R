@@ -880,3 +880,15 @@ msgstr "Choose a window"
 msgid "Fai clic sulla finestra dell’app da escludere per «%1». Esc o clic destro annullano."
 msgstr "Click the application window to exclude for “%1”. Esc or right-click cancels."
 
+
+msgid "Tema"
+msgstr "Theme"
+
+msgid "Colore dell’interfaccia e accento di Windows, applicati subito a tutte le finestre."
+msgstr "Interface color and Windows accent, applied immediately to all windows."
+
+msgid "Chiaro"
+msgstr "Light"
+
+msgid "Scuro"
+msgstr "Dark"

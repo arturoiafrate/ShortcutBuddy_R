@@ -1621,7 +1621,12 @@ function Test-BuddybarMode {
         Assert-True (!$s.runtime.buddybar_scripts_enabled -and $s.runtime.buddybar_result_count -eq 0 -and $s.debug.script_runs.Count -eq 0) 'disabled Script cannot run'
         Invoke-Action $app 'settings-toggle-buddybar-scripts' | Out-Null
         Invoke-Action $app 'buddybar-query' @{ text = '.exec sam' } | Out-Null
-        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) '.exec filters saved script names while typing'
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1) '.exec filters saved script names while typing'
+        Assert-True ($s.runtime.buddybar_completion -eq 'ple') '.exec offers the missing suffix of the best matching script'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_query -eq '.exec sample ' -and $s.runtime.buddybar_completion -eq '') 'Tab completes the script name and starts arguments'
         Invoke-Action $app 'buddybar-query' @{ text = '.exec sample arg1 "due parole"' } | Out-Null
         Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
         $s = Get-State $app
@@ -1812,6 +1817,14 @@ function Test-EnglishUi {
         Invoke-Action $app 'open-settings' | Out-Null
         $s = Get-State $app
         Assert-True ($s.settings.language_mode -eq 0) 'the language setting starts at Follow Windows'
+        Assert-True ($s.settings.theme_mode -eq 0 -and $s.runtime.theme_mode -eq 'system') 'the theme setting starts at Follow Windows'
+        Invoke-Action $app 'settings-set-theme' @{ index = 1 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.theme_mode -eq 'light' -and $s.runtime.theme_dark -eq $false) 'light theme applies immediately'
+        Invoke-Action $app 'settings-set-theme' @{ index = 2 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.theme_dark -eq $true) 'dark theme applies immediately'
+        Invoke-Action $app 'settings-set-theme' @{ index = 0 } | Out-Null
         Invoke-Action $app 'settings-set-language' @{ index = 2 } | Out-Null
         $s = Get-State $app
         Assert-True ($s.settings.language_mode -eq 2) 'English can be chosen in settings'

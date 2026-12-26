@@ -40,6 +40,8 @@ thread_local! {
     static DRAFT_ICON_CACHE: RefCell<Option<(u64, slint::Image)>> =
         const { RefCell::new(None) };
     static PREVIEW_IMAGE_CACHE: RefCell<Option<(i64, slint::Image)>> = const { RefCell::new(None) };
+    static THEME_PALETTE: RefCell<(bool, [u8; 3])> =
+        const { RefCell::new((true, [0x77, 0x8a, 0xfa])) };
 }
 
 pub(crate) fn preview_image(
@@ -132,6 +134,7 @@ pub(crate) struct SettingsView {
     pub(crate) overlay_scale: u32,
     pub(crate) overlay_scale_text: String,
     pub(crate) animations_mode: i32,
+    pub(crate) theme_mode: i32,
     pub(crate) language_mode: i32,
     pub(crate) capture_enabled: bool,
     pub(crate) capture_state: String,
@@ -222,6 +225,8 @@ pub(crate) struct SnippetPickRowView {
 pub(crate) struct BuddybarShellView {
     pub(crate) request: bool,
     pub(crate) inline: bool,
+    pub(crate) listing: bool,
+    pub(crate) completion: String,
     pub(crate) running: bool,
     pub(crate) message: String,
     pub(crate) status: String,
@@ -390,6 +395,62 @@ macro_rules! apply_motion_preferences {
     };
 }
 
+macro_rules! apply_theme {
+    ($component:expr) => {{
+        let (dark, [red, green, blue]) = THEME_PALETTE.with(|theme| *theme.borrow());
+        let theme = $component.global::<Theme>();
+        theme.set_dark(dark);
+        theme.set_accent(slint::Color::from_rgb_u8(red, green, blue));
+    }};
+}
+
+pub(crate) fn theme_is_dark() -> bool {
+    THEME_PALETTE.with(|theme| theme.borrow().0)
+}
+
+pub(crate) fn set_theme_palette(dark: bool, accent: [u8; 3]) {
+    THEME_PALETTE.with(|theme| *theme.borrow_mut() = (dark, accent));
+    refresh_theme();
+}
+
+fn refresh_theme() {
+    OVERLAY.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref().and_then(slint::Weak::upgrade) {
+            apply_theme!(component);
+        }
+    });
+    SPLASH.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            apply_theme!(component);
+        }
+    });
+    HISTORY.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            apply_theme!(component);
+        }
+    });
+    CATALOG_EDITOR.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            apply_theme!(component);
+        }
+    });
+    SETTINGS.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            apply_theme!(component);
+        }
+    });
+    BUDDYBAR.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            apply_theme!(component);
+        }
+    });
+    PICKER_PROMPT.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            apply_theme!(component);
+        }
+    });
+}
+
 pub(crate) fn refresh_motion_preferences() {
     let enabled = crate::platform::windows::animations_enabled();
     OVERLAY.with(|slot| {
@@ -421,6 +482,7 @@ pub(crate) fn refresh_motion_preferences() {
 
 pub(crate) fn show_splash() -> Result<(), slint::PlatformError> {
     let component = SplashScreen::new()?;
+    apply_theme!(component);
     component.window().show()?;
     SPLASH.with(|splash| *splash.borrow_mut() = Some(component));
     Ok(())
@@ -450,6 +512,7 @@ impl Overlay {
     pub(crate) fn new() -> Result<Self, slint::PlatformError> {
         let component = ShortcutOverlay::new()?;
         apply_motion_preferences!(component);
+        apply_theme!(component);
         let profile = crate::shortcuts::profile(crate::shortcuts::ProfileId::Generic);
         set_entries_on(
             &component,
@@ -477,6 +540,7 @@ pub(crate) fn init_history(
 ) -> Result<(), slint::PlatformError> {
     let component = ClipboardHistory::new()?;
     apply_motion_preferences!(component);
+    apply_theme!(component);
     component.on_action(on_action);
     component.on_quick_action(on_quick_action);
     HISTORY.with(|history| *history.borrow_mut() = Some(component));
@@ -489,6 +553,7 @@ pub(crate) fn init_catalog_editor(
 ) -> Result<(), slint::PlatformError> {
     let component = CatalogEditor::new()?;
     apply_motion_preferences!(component);
+    apply_theme!(component);
     component.on_action(on_action);
     component.window().on_close_requested(on_close);
     CATALOG_EDITOR.with(|editor| *editor.borrow_mut() = Some(component));
@@ -623,6 +688,7 @@ pub(crate) fn init_settings(
 ) -> Result<(), slint::PlatformError> {
     let component = SettingsWindow::new()?;
     apply_motion_preferences!(component);
+    apply_theme!(component);
     let history = Rc::new(RefCell::new(
         Vec::<(String, crate::script_editor::Edit)>::new(),
     ));
@@ -690,6 +756,7 @@ pub(crate) fn init_buddybar(
 ) -> Result<(), slint::PlatformError> {
     let component = BuddybarWindow::new()?;
     apply_motion_preferences!(component);
+    apply_theme!(component);
     component.on_action(on_action);
     BUDDYBAR.with(|buddybar| *buddybar.borrow_mut() = Some(component));
     Ok(())
@@ -738,8 +805,10 @@ pub(crate) fn set_buddybar(
             let was_shell = component.get_shell_mode();
             component.set_shell_mode(shell.request);
             component.set_shell_inline(shell.inline);
+            component.set_completion(shell.completion.clone().into());
             component.set_shell_running(shell.running);
             component.set_message(shell.message.into());
+            let listing = shell.listing && shell.status.is_empty() && shell.output.is_empty();
             if (shell.request || was_shell) && !is_headless() {
                 let window = component.window();
                 let size = window.size().to_logical(window.scale_factor());
@@ -747,7 +816,7 @@ pub(crate) fn set_buddybar(
                     450.0
                 } else if shell.snippet_pick_open || shell.dialog_open {
                     430.0
-                } else if shell.request {
+                } else if shell.request && !listing {
                     if !shell.output.is_empty() {
                         370.0
                     } else if !shell.status.is_empty() {
@@ -814,6 +883,7 @@ pub(crate) fn show_buddybar() -> bool {
     if is_headless() {
         return true;
     }
+    crate::platform::windows::refresh_theme_if_possible();
     BUDDYBAR.with(|buddybar| {
         buddybar.borrow().as_ref().is_some_and(|component| {
             apply_motion_preferences!(component);
@@ -871,6 +941,7 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_overlay_scale(view.overlay_scale as i32);
             component.set_overlay_scale_text(view.overlay_scale_text.into());
             component.set_animations_mode(view.animations_mode);
+            component.set_theme_mode(view.theme_mode);
             component.set_language_mode(view.language_mode);
             component.set_capture_enabled(view.capture_enabled);
             component.set_capture_state(view.capture_state.into());
@@ -965,10 +1036,15 @@ pub(crate) fn show_settings() -> bool {
     if is_headless() {
         return true;
     }
+    crate::platform::windows::refresh_theme_if_possible();
     SETTINGS.with(|settings| {
         settings.borrow().as_ref().is_some_and(|component| {
             apply_motion_preferences!(component);
-            component.window().show().is_ok()
+            let window = component.window();
+            if window.is_minimized() {
+                window.set_minimized(false);
+            }
+            window.show().is_ok()
         })
     })
 }
@@ -1029,6 +1105,7 @@ pub(crate) fn show_picker_prompt(destination: &str) -> bool {
         };
         component.set_destination(destination.into());
         apply_motion_preferences!(component);
+        apply_theme!(component);
         component.window().show().is_ok()
     })
 }
@@ -1060,10 +1137,15 @@ pub(crate) fn show_catalog_editor() -> bool {
     if is_headless() {
         return true;
     }
+    crate::platform::windows::refresh_theme_if_possible();
     CATALOG_EDITOR.with(|editor| {
         editor.borrow().as_ref().is_some_and(|component| {
             apply_motion_preferences!(component);
-            component.window().show().is_ok()
+            let window = component.window();
+            if window.is_minimized() {
+                window.set_minimized(false);
+            }
+            window.show().is_ok()
         })
     })
 }
@@ -1111,10 +1193,15 @@ pub(crate) fn show_history() -> bool {
     if is_headless() {
         return true;
     }
+    crate::platform::windows::refresh_theme_if_possible();
     HISTORY.with(|history| {
         history.borrow().as_ref().is_some_and(|component| {
             apply_motion_preferences!(component);
-            component.window().show().is_ok()
+            let window = component.window();
+            if window.is_minimized() {
+                window.set_minimized(false);
+            }
+            window.show().is_ok()
         })
     })
 }
@@ -1268,13 +1355,20 @@ fn snippet_tag_model(tags: &[crate::snippets::Tag]) -> ModelRc<SnippetTagView> {
 }
 
 fn tag_color(tag: &str) -> slint::Color {
-    match tag_color_index(tag) {
-        0 => slint::Color::from_rgb_u8(196, 181, 253),
-        1 => slint::Color::from_rgb_u8(125, 211, 252),
-        2 => slint::Color::from_rgb_u8(134, 239, 172),
-        3 => slint::Color::from_rgb_u8(253, 164, 175),
-        4 => slint::Color::from_rgb_u8(252, 211, 77),
-        _ => slint::Color::from_rgb_u8(253, 186, 116),
+    let dark = theme_is_dark();
+    match (tag_color_index(tag), dark) {
+        (0, true) => slint::Color::from_rgb_u8(196, 181, 253),
+        (0, false) => slint::Color::from_rgb_u8(109, 40, 217),
+        (1, true) => slint::Color::from_rgb_u8(125, 211, 252),
+        (1, false) => slint::Color::from_rgb_u8(3, 105, 161),
+        (2, true) => slint::Color::from_rgb_u8(134, 239, 172),
+        (2, false) => slint::Color::from_rgb_u8(21, 128, 61),
+        (3, true) => slint::Color::from_rgb_u8(253, 164, 175),
+        (3, false) => slint::Color::from_rgb_u8(190, 18, 60),
+        (4, true) => slint::Color::from_rgb_u8(252, 211, 77),
+        (4, false) => slint::Color::from_rgb_u8(180, 83, 9),
+        (_, true) => slint::Color::from_rgb_u8(253, 186, 116),
+        (_, false) => slint::Color::from_rgb_u8(194, 65, 12),
     }
 }
 
@@ -1829,6 +1923,7 @@ pub(crate) fn debug_snapshot_settings() -> serde_json::Value {
             "overlay_scale": component.get_overlay_scale(),
             "overlay_scale_text": component.get_overlay_scale_text().to_string(),
             "animations_mode": component.get_animations_mode(),
+            "theme_mode": component.get_theme_mode(),
             "language_mode": component.get_language_mode(),
             "capture_enabled": component.get_capture_enabled(),
             "capture_state": component.get_capture_state().to_string(),

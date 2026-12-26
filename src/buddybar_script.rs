@@ -114,6 +114,44 @@ pub(crate) fn parse_command(query: &str, prefix: &str) -> Option<Result<Vec<Stri
     Some(tokenize(rest))
 }
 
+// Returns the missing suffix of the first script name that extends the typed first argument.
+pub(crate) fn completion<'a>(
+    query: &str,
+    prefix: &str,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Option<String> {
+    let head = query.get(..prefix.len())?;
+    if !head.eq_ignore_ascii_case(prefix) {
+        return None;
+    }
+    let rest = query.get(prefix.len()..)?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let partial = rest.trim_start();
+    if partial.is_empty()
+        || partial
+            .chars()
+            .any(|character| character.is_whitespace() || matches!(character, '"' | '\'' | '\\'))
+    {
+        return None;
+    }
+    let typed_lower = partial.to_lowercase();
+    let typed_chars = partial.chars().count();
+    for name in names {
+        if !name.to_lowercase().starts_with(&typed_lower) {
+            continue;
+        }
+        let head = name.chars().take(typed_chars).collect::<String>();
+        if head.to_lowercase() != typed_lower {
+            continue;
+        }
+        let suffix = name.chars().skip(typed_chars).collect::<String>();
+        return (!suffix.is_empty()).then_some(suffix);
+    }
+    None
+}
+
 fn tokenize(input: &str) -> Result<Vec<String>, ()> {
     let mut tokens = Vec::new();
     let mut token = String::new();
@@ -1299,6 +1337,26 @@ mod tests {
             parse_command(".exec sample \"unfinished", ".exec"),
             Some(Err(()))
         );
+    }
+
+    #[test]
+    fn exec_completion_extends_only_a_partial_first_argument() {
+        let names = ["sample", "test_alpha", "test_beta"];
+        assert_eq!(
+            completion(".exec test_", ".exec", names),
+            Some("alpha".into())
+        );
+        assert_eq!(
+            completion(".EXEC test_b", ".exec", names),
+            Some("eta".into())
+        );
+        assert_eq!(completion(".exec sample", ".exec", names), None);
+        assert_eq!(completion(".exec ", ".exec", names), None);
+        assert_eq!(completion(".exec test_ ", ".exec", names), None);
+        assert_eq!(completion(".exec test_ arg", ".exec", names), None);
+        assert_eq!(completion(".exec missing", ".exec", names), None);
+        assert_eq!(completion(".exec test_\"", ".exec", names), None);
+        assert_eq!(completion(".executable test_", ".exec", names), None);
     }
 
     #[test]

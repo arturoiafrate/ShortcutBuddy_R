@@ -1104,6 +1104,7 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "settings-open-linkedin" => handle_settings_action(22, 0, "", ""),
         "settings-set-animations" => handle_settings_action(23, index, "", ""),
         "settings-set-language" => handle_settings_action(32, index, "", ""),
+        "settings-set-theme" => handle_settings_action(62, index, "", ""),
         "settings-toggle-auto-update" => handle_settings_action(33, 0, "", ""),
         "settings-check-updates" => handle_settings_action(34, 0, "", ""),
         "settings-open-releases" => handle_settings_action(35, 0, "", ""),
@@ -1219,7 +1220,25 @@ fn snapshot() -> Value {
             MonitorState::Exited => "exited",
         };
         let shell = buddybar_shell_view(runtime, "");
+        let completion = if runtime.settings.buddybar_scripts_enabled {
+            runtime
+                .history
+                .buddybar_scripts()
+                .ok()
+                .and_then(|scripts| {
+                    buddybar_script::completion(
+                        &runtime.buddybar_query,
+                        &runtime.settings.buddybar_script_prefix,
+                        scripts.iter().map(|script| script.name.as_str()),
+                    )
+                })
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         json!({
+            "theme_mode": runtime.settings.theme().as_str(),
+            "theme_dark": crate::ui::theme_is_dark(),
             "monitor": monitor,
             "capture_enabled": runtime.capture_enabled,
             "capture_paused": runtime.capture_paused,
@@ -1241,6 +1260,7 @@ fn snapshot() -> Value {
             "buddybar_shell_message": shell.message,
             "buddybar_scripts_enabled": runtime.settings.buddybar_scripts_enabled,
             "buddybar_script_prefix": runtime.settings.buddybar_script_prefix,
+            "buddybar_completion": completion,
             "buddybar_script_consent": runtime.buddybar_pending_script.as_ref().map(|pending| pending.name.as_str()),
             "buddybar_script_folders": runtime.buddybar_pending_script.as_ref().map(|pending| &pending.folders),
             "expansion_date_format": runtime.settings.expansion_date_format,

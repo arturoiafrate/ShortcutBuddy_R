@@ -69,6 +69,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_FORMAT,
@@ -574,6 +575,94 @@ fn system_ui_is_english() -> bool {
     lang_id & 0x3FF == 0x09
 }
 
+fn system_uses_dark_theme() -> bool {
+    let mut light_theme: u32 = 1;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            windows::core::w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            windows::core::w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut light_theme as *mut u32).cast()),
+            Some(&mut size),
+        )
+    };
+    status.0 == 0 && light_theme == 0
+}
+
+const FALLBACK_ACCENT: [u8; 3] = [0x77, 0x8a, 0xfa];
+
+fn windows_accent_color() -> [u8; 3] {
+    type DwmGetColorizationColorFn = unsafe extern "system" fn(*mut u32, *mut i32) -> i32;
+    let Ok(module) = (unsafe { GetModuleHandleW(windows::core::w!("dwmapi.dll")) }) else {
+        return FALLBACK_ACCENT;
+    };
+    let Some(function) =
+        (unsafe { GetProcAddress(module, windows::core::s!("DwmGetColorizationColor")) })
+    else {
+        return FALLBACK_ACCENT;
+    };
+    // SAFETY: dwmapi exports this function with the declared Win32 ABI.
+    let colorization: DwmGetColorizationColorFn = unsafe { std::mem::transmute(function) };
+    let mut color = 0u32;
+    let mut opaque_blend = 0i32;
+    if unsafe { colorization(&mut color, &mut opaque_blend) } < 0 {
+        return FALLBACK_ACCENT;
+    }
+    let rgb = [
+        ((color >> 16) & 0xff) as u8,
+        ((color >> 8) & 0xff) as u8,
+        (color & 0xff) as u8,
+    ];
+    if rgb == [0, 0, 0] {
+        FALLBACK_ACCENT
+    } else {
+        rgb
+    }
+}
+
+fn theme_palette(settings: &Settings) -> (bool, [u8; 3]) {
+    (
+        settings.theme().resolves_dark(system_uses_dark_theme()),
+        windows_accent_color(),
+    )
+}
+
+fn refresh_theme_from_runtime() {
+    let (dark, accent) = with_runtime(|runtime| theme_palette(&runtime.settings));
+    ui::set_theme_palette(dark, accent);
+    refresh_open_backdrops();
+}
+
+fn refresh_open_backdrops() {
+    if ui::is_headless() {
+        return;
+    }
+    if let Some(hwnd) = ui::hwnd() {
+        let hwnd = HWND(hwnd as *mut _);
+        ui::set_native_backdrop(set_acrylic_backdrop(hwnd));
+    }
+    if let Some(hwnd) = ui::history_hwnd() {
+        let hwnd = HWND(hwnd as *mut _);
+        ui::set_history_native_backdrop(set_acrylic_backdrop(hwnd));
+    }
+}
+
+pub(crate) fn refresh_theme_if_possible() {
+    let Some(runtime) = RUNTIME.get() else {
+        return;
+    };
+    let Ok(runtime) = runtime.try_lock() else {
+        return;
+    };
+    let (dark, accent) = theme_palette(&runtime.settings);
+    drop(runtime);
+    ui::set_theme_palette(dark, accent);
+    refresh_open_backdrops();
+}
+
 pub(crate) fn animations_enabled() -> bool {
     let preference = RUNTIME
         .get()
@@ -620,6 +709,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         .preferences()
         .map_err(|_| "could not read ShortcutBuddy settings")?;
     let settings = Settings::load(&preferences);
+    let (theme_dark, theme_accent) = theme_palette(&settings);
+    ui::set_theme_palette(theme_dark, theme_accent);
     #[cfg(debug_assertions)]
     let language = debug_config
         .as_ref()
@@ -1108,8 +1199,12 @@ fn set_acrylic_backdrop(hwnd: HWND) -> bool {
         let mut policy = AccentPolicy {
             state,
             flags: 0,
-            // Acrylic tint in ABGR: a translucent dark blue-gray.
-            gradient_color: 0xCC1A1311,
+            // Acrylic tint in ABGR, matching the active theme background.
+            gradient_color: if ui::theme_is_dark() {
+                0xCC1A1311
+            } else {
+                0xD9FAF4F1
+            },
             animation_id: 0,
         };
         let mut data = WindowCompositionAttributeData {
@@ -2018,6 +2113,7 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
         overlay_scale: runtime.settings.overlay_scale_percent(),
         overlay_scale_text: format!("{}%", runtime.settings.overlay_scale_percent()),
         animations_mode: runtime.settings.animations().index(),
+        theme_mode: runtime.settings.theme().index(),
         language_mode: runtime.settings.language().index(),
         capture_enabled: runtime.capture_enabled,
         capture_state: if runtime.capture_enabled {
@@ -3255,6 +3351,22 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
             }
         }
         61 => open_script_examples(),
+        62 => {
+            let Some(mode) = settings::ThemeMode::from_index(index) else {
+                return;
+            };
+            let updated = with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                if candidate.theme() == mode {
+                    return false;
+                }
+                candidate.set_theme(mode);
+                save_settings_candidate(runtime, candidate, settings::THEME_KEY, mode.as_str())
+            });
+            if updated {
+                refresh_theme_from_runtime();
+            }
+        }
         50 | 51 => {
             let (key, value) = if action == 50 {
                 (
@@ -7143,12 +7255,18 @@ fn refresh_buddybar_view() {
                 let mut view = buddybar_shell_view(runtime, message);
                 view.request = true;
                 view.inline = true;
+                view.listing = true;
                 return (query, 0, compact, rows, view);
             }
             let tokens = script_tokens.expect("validated script tokens");
             let name_query = tokens.first().map_or("", String::as_str);
             match runtime.history.buddybar_scripts() {
                 Ok(scripts) => {
+                    let completion = buddybar_script::completion(
+                        &query,
+                        &runtime.settings.buddybar_script_prefix,
+                        scripts.iter().map(|script| script.name.as_str()),
+                    );
                     for script in scripts.into_iter().filter(|script| {
                         script
                             .name
@@ -7177,6 +7295,26 @@ fn refresh_buddybar_view() {
                             glyph: "›_".into(),
                         });
                     }
+                    runtime.buddybar_targets = targets;
+                    runtime.buddybar_selected = 0;
+                    let mut view = buddybar_shell_view(runtime, "");
+                    if !name_query.is_empty() && rows.is_empty() {
+                        view.message = crate::lang::t("Nessuno script corrispondente.").into();
+                    } else if name_query.is_empty() && rows.is_empty() {
+                        view.message = crate::lang::t("Nessuno script salvato.").into();
+                    }
+                    view.completion = if view.consent_name.is_empty()
+                        && !view.snippet_pick_open
+                        && !view.dialog_open
+                    {
+                        completion.unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    view.request = true;
+                    view.inline = true;
+                    view.listing = true;
+                    return (query, 0, compact, rows, view);
                 }
                 Err(_) => {
                     let mut view = buddybar_shell_view(
@@ -7185,20 +7323,10 @@ fn refresh_buddybar_view() {
                     );
                     view.request = true;
                     view.inline = true;
+                    view.listing = true;
                     return (query, 0, compact, rows, view);
                 }
             }
-            runtime.buddybar_targets = targets;
-            runtime.buddybar_selected = 0;
-            let mut view = buddybar_shell_view(runtime, "");
-            if !name_query.is_empty() && rows.is_empty() {
-                view.message = crate::lang::t("Nessuno script corrispondente.").into();
-            } else if name_query.is_empty() && rows.is_empty() {
-                view.message = crate::lang::t("Nessuno script salvato.").into();
-            }
-            view.request = true;
-            view.inline = true;
-            return (query, 0, compact, rows, view);
         }
         if let Some((route, command)) = prefixes.request(&query) {
             let inline = route == ShellRoute::Inline;

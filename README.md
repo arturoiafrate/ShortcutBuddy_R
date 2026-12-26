@@ -86,7 +86,9 @@ stops the Windows WSL client. Detached Linux processes can continue running.
 **Scripts:** In Settings → Buddybar → Available actions, enable **Script**
 independently of Shell and expand its row to change the `.exec` prefix or manage
 saved JavaScript and PowerShell 7 scripts. Type `.exec ` to list scripts, then
-type a name to filter.
+type a name to filter. The list keeps the normal Buddybar results height. Typing
+a partial name shows the missing suffix of the best matching script as a ghost
+hint; press Tab to complete the name and start the argument list.
 Open the **ⓘ** beside the prefix for usage notes and synchronous and asynchronous
 examples. Press Enter to run the selected script. For example,
 `.exec sample first "two words"` passes `["first", "two words"]` to
@@ -301,8 +303,9 @@ editor is open and resumes on close if it was active before.
 Choose **Impostazioni…** from the tray menu to open the Settings window. It
 has six sections: **Generale** (Ctrl hold delay 200–1000 ms, overlay scale
 75–125%, animations: **Attive**, **Disattive** or **Segui Windows**, the
-default, and the interface **Lingua**: **Segui Windows** (default), **Italiano**
-or **Inglese**) , **Appunti** (capture switch, image capture switch, retention days,
+default, the interface **Tema**: **Segui Windows** (default), **Chiaro** or
+**Scuro** with the Windows accent color, and the interface **Lingua**:
+**Segui Windows** (default), **Italiano** or **Inglese**) , **Appunti** (capture switch, image capture switch, retention days,
 maximum entries and total size, with the current history summary), **Snippet**
 (backup and archive export, described below), **Esclusioni** (two independent
 lists, described below), **Tasti globali** (the three global shortcuts,
@@ -314,7 +317,12 @@ never downloads or installs an update. Changes are validated, applied and
 saved immediately; there is no Save button. A failed save keeps the previous
 value and shows an inline error. The language choice (**Segui Windows** default,
 **Italiano**, **Inglese**) is stored immediately and re-translates every open
-window on the spot. Lowering retention or a limit asks for
+window on the spot. The theme choice is stored immediately and applied to every
+open window without a restart. Settings, Catalog, and the Clipboard/Snippet
+manager show minimize, maximize/restore and close buttons; double-clicking a
+custom title bar toggles maximize. Settings and Catalog behave like normal
+windows instead of staying always on top; the Clipboard/Snippet manager keeps
+its previous always-on-top behavior. Lowering retention or a limit asks for
 confirmation and reports how many unpinned entries will be removed; pinned
 entries are never removed and still count toward limits, so they can exceed a
 lowered limit and block new captures until unpinned. Global shortcuts require
@@ -447,7 +455,7 @@ with `cmd`:
 | `close-window` | optional `id` | destroys the destination, as when the user closes it |
 | `clipboard-set` | `text`, or `image` (`width`, `height`, optional `seed`, `header_only`, `dib_only`) | simulates an external copy through the normal capture rules; `image` stages a synthetic PNG, `header_only` skips encoding for size-cap checks and `dib_only` writes only `CF_DIB` in `--real-io` |
 | `clipboard-get` | — | reads the simulated (or real) clipboard and reports `text`, `kind` (`text`/`image`/`empty`) and image metadata (`width`, `height`, `bytes`) |
-| `action` | `name`, optional `index`/`text`/`text2` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-buddybar`, `open-catalog-editor`, `open-settings`, `settings-set-delay`, `settings-set-scale`, `settings-set-animations` (`index` 0 on, 1 off, 2 Windows), `settings-set-language` (`index` 0 auto, 1 Italian, 2 English), `settings-tab`, `settings-toggle-capture`, `settings-toggle-images`, `settings-toggle-auto-update`, `settings-toggle-buddybar`, `settings-toggle-buddybar-mode` (`index` 0 compact, 1 expanded), `settings-toggle-buddybar-content`, `settings-toggle-buddybar-apps`, `settings-toggle-buddybar-close`, `settings-check-updates`, `settings-open-releases`, `settings-pick-shortcut-window`, `settings-pick-clipboard-window`, `settings-finish-window-pick` (with `index` as a simulated window id), `settings-cancel-window-pick`, `settings-retention-step`, `settings-max-entries-step`, `settings-max-history-step`, `settings-start-record`, `settings-record-key` (with `text` as the key token and `text2` = `down`/`up`), `settings-confirm-limit`, `settings-cancel-limit`, `settings-open-folder`, `settings-close`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `editor-upload-icon`, `editor-extract-icon`, `editor-reset-icon`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute`. The icon actions stage synthetic PNGs in simulated mode and never read personal files. Update checks use a synthetic newer release in simulated mode. |
+| `action` | `name`, optional `index`/`text`/`text2` | triggers tray or editor actions such as `toggle-capture`, `capture-pause`, `open-history`, `open-buddybar`, `open-catalog-editor`, `open-settings`, `settings-set-delay`, `settings-set-scale`, `settings-set-animations` (`index` 0 on, 1 off, 2 Windows), `settings-set-theme` (`index` 0 Windows, 1 light, 2 dark), `settings-set-language` (`index` 0 auto, 1 Italian, 2 English), `settings-tab`, `settings-toggle-capture`, `settings-toggle-images`, `settings-toggle-auto-update`, `settings-toggle-buddybar`, `settings-toggle-buddybar-mode` (`index` 0 compact, 1 expanded), `settings-toggle-buddybar-content`, `settings-toggle-buddybar-apps`, `settings-toggle-buddybar-close`, `settings-check-updates`, `settings-open-releases`, `settings-pick-shortcut-window`, `settings-pick-clipboard-window`, `settings-finish-window-pick` (with `index` as a simulated window id), `settings-cancel-window-pick`, `settings-retention-step`, `settings-max-entries-step`, `settings-max-history-step`, `settings-start-record`, `settings-record-key` (with `text` as the key token and `text2` = `down`/`up`), `settings-confirm-limit`, `settings-cancel-limit`, `settings-open-folder`, `settings-close`, `snippet-save`, `clipboard-edit`, `clipboard-save`, `clipboard-cancel`, `history-pin`, `editor-save-profile`, `editor-upload-icon`, `editor-extract-icon`, `editor-reset-icon`, `quick-primary`, `quick-menu-toggle`, `quick-menu-execute`. The icon actions stage synthetic PNGs in simulated mode and never read personal files. Update checks use a synthetic newer release in simulated mode. |
 | `open-buddybar` | none | opens the command bar using synthetic app entries in simulated mode |
 | `buddybar-query` | `text` | updates Buddybar's clipboard, snippet, app, catalog, Shell, Script, and `:` text expansion results |
 | `buddybar-select` | `index` | executes the selected simulated result |

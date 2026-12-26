@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Add an interface theme choice in Settings → Generale: **Segui Windows**
+  (default), **Chiaro** or **Scuro**, using the Windows accent color. Theme
+  changes apply immediately to every window, the shortcut overlay, Buddybar
+  and the clipboard manager without a restart. Settings, Catalog and the
+  Clipboard/Snippet manager now have minimize, maximize/restore and close
+  buttons, and double-clicking a custom title bar toggles maximize. Settings and
+  Catalog no longer stay always on top; the clipboard/snippet manager keeps its
+  previous always-on-top behavior. The `.exec` script list now keeps the normal
+  Buddybar results height instead of shrinking like an inline Shell, shows the
+  missing suffix of the best matching script as a ghost hint, and Tab completes
+  that script name and starts the argument list.
+
 - Require approval for new or changed Buddybar scripts. Existing JavaScript
   scripts retain execution access without automatically receiving new API
   permissions. Approved JavaScript scripts can read and write clipboard text

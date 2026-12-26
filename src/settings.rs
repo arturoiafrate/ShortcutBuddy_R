@@ -30,6 +30,7 @@ pub(crate) const CLIPBOARD_EXCLUSIONS_KEY: &str = "clipboard_excluded_apps";
 pub(crate) const ANIMATIONS_KEY: &str = "ui_animations";
 pub(crate) const CAPTURE_IMAGES_KEY: &str = "clipboard_capture_images";
 pub(crate) const LANGUAGE_KEY: &str = "ui_language";
+pub(crate) const THEME_KEY: &str = "ui_theme";
 pub(crate) const AUTO_UPDATE_CHECK_KEY: &str = "update_check_automatically";
 
 pub(crate) const HOLD_DELAY_MIN_MS: u32 = 200;
@@ -340,6 +341,58 @@ impl AnimationMode {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum ThemeMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeMode {
+    pub(crate) fn from_index(index: i32) -> Option<Self> {
+        match index {
+            0 => Some(Self::System),
+            1 => Some(Self::Light),
+            2 => Some(Self::Dark),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn index(self) -> i32 {
+        match self {
+            Self::System => 0,
+            Self::Light => 1,
+            Self::Dark => 2,
+        }
+    }
+
+    fn from_stored(value: &str) -> Option<Self> {
+        match value {
+            "system" => Some(Self::System),
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub(crate) fn resolves_dark(self, system_dark: bool) -> bool {
+        match self {
+            Self::System => system_dark,
+            Self::Light => false,
+            Self::Dark => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum LanguageMode {
     #[default]
     Auto,
@@ -496,6 +549,7 @@ pub(crate) struct Settings {
     animations: AnimationMode,
     capture_images: bool,
     language: LanguageMode,
+    theme: ThemeMode,
     auto_update_check: bool,
 }
 
@@ -531,6 +585,7 @@ impl Default for Settings {
             animations: AnimationMode::System,
             capture_images: true,
             language: LanguageMode::Auto,
+            theme: ThemeMode::System,
             auto_update_check: false,
         }
     }
@@ -678,6 +733,10 @@ impl Settings {
             language: values
                 .get(LANGUAGE_KEY)
                 .and_then(|value| LanguageMode::from_stored(value))
+                .unwrap_or_default(),
+            theme: values
+                .get(THEME_KEY)
+                .and_then(|value| ThemeMode::from_stored(value))
                 .unwrap_or_default(),
             auto_update_check: values
                 .get(AUTO_UPDATE_CHECK_KEY)
@@ -881,6 +940,14 @@ impl Settings {
 
     pub(crate) fn set_language(&mut self, mode: LanguageMode) {
         self.language = mode;
+    }
+
+    pub(crate) fn theme(&self) -> ThemeMode {
+        self.theme
+    }
+
+    pub(crate) fn set_theme(&mut self, mode: ThemeMode) {
+        self.theme = mode;
     }
 
     pub(crate) fn auto_update_check(&self) -> bool {
@@ -1367,6 +1434,38 @@ mod tests {
         assert!(apps.remove(0));
         assert!(!apps.remove(0));
         assert!(apps.names().is_empty());
+    }
+
+    #[test]
+    fn theme_loads_stores_and_resolves_system_light_and_dark() {
+        assert_eq!(
+            Settings::load(&preferences(&[(THEME_KEY, "light")])).theme(),
+            ThemeMode::Light
+        );
+        assert_eq!(
+            Settings::load(&preferences(&[(THEME_KEY, "dark")])).theme(),
+            ThemeMode::Dark
+        );
+        assert_eq!(
+            Settings::load(&preferences(&[(THEME_KEY, "system")])).theme(),
+            ThemeMode::System
+        );
+        assert_eq!(
+            Settings::load(&preferences(&[(THEME_KEY, "bogus")])).theme(),
+            ThemeMode::System
+        );
+        assert_eq!(Settings::default().theme(), ThemeMode::System);
+        assert_eq!(ThemeMode::from_index(0), Some(ThemeMode::System));
+        assert_eq!(ThemeMode::from_index(1), Some(ThemeMode::Light));
+        assert_eq!(ThemeMode::from_index(2), Some(ThemeMode::Dark));
+        assert_eq!(ThemeMode::from_index(3), None);
+        assert_eq!(ThemeMode::System.index(), 0);
+        assert_eq!(ThemeMode::Light.index(), 1);
+        assert_eq!(ThemeMode::Dark.index(), 2);
+        assert!(!ThemeMode::System.resolves_dark(false));
+        assert!(ThemeMode::System.resolves_dark(true));
+        assert!(!ThemeMode::Light.resolves_dark(true));
+        assert!(ThemeMode::Dark.resolves_dark(false));
     }
 
     #[test]
