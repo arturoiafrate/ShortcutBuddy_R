@@ -944,7 +944,7 @@ fn pwsh_wrapper(port: u16, token: &str, source: &str, args: &[String]) -> String
          $__buddy_script = [ScriptBlock]::Create($__buddy_source)\n\
          try {\n\
            if ($__buddy_args.Count -eq 0) { & $__buddy_script } else { & $__buddy_script $__buddy_args }\n\
-         } catch {\n  Write-Error $_\n  exit 1\n}\n",
+         } catch {\n  Write-Error $_\n  exit 1\n}\n\n",
     );
     script
 }
@@ -1074,6 +1074,7 @@ fn handle_pwsh_bridge(
     token: &str,
     waiting_for_host: &Arc<AtomicBool>,
 ) -> io::Result<()> {
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut writer = stream.try_clone()?;
@@ -1311,6 +1312,7 @@ mod tests {
         assert!(wrapper.contains(&hex_encode(source.as_bytes())));
         assert!(!wrapper.contains(source));
         assert!(wrapper.contains("& $__buddy_script $__buddy_args"));
+        assert!(wrapper.ends_with("\n\n"));
     }
 
     #[test]

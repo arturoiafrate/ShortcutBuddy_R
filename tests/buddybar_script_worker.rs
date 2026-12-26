@@ -361,6 +361,30 @@ fn choice_dialog_validates_options_before_host() {
 }
 
 #[test]
+fn installed_pwsh_runs_scripts_with_unicode_arguments_and_api_helpers() {
+    if Command::new("pwsh").arg("--version").output().is_err() {
+        return;
+    }
+    let args = ["due parole".to_string(), "è".to_string()];
+    let output = bridge::invoke_worker_language_with_binary(
+        Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),
+        "param([string[]]$Arguments)\nWrite-Output ($Arguments -join '|')\nWrite-Output (Buddy-ReadClipboard)",
+        &args,
+        &AtomicBool::new(false),
+        true,
+        "ps",
+        |operation, data| {
+            assert_eq!(operation, "clipboard.readText");
+            assert_eq!(data, None);
+            Ok(Some("testo".into()))
+        },
+    )
+    .unwrap();
+    assert_eq!(output.exit_code, Some(0));
+    assert_eq!(output.text.replace("\r\n", "\n"), "due parole|è\ntesto\n");
+}
+
+#[test]
 fn missing_pwsh_is_reported_before_running_the_script() {
     if Command::new("pwsh").arg("--version").output().is_ok() {
         return;

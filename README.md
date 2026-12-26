@@ -157,8 +157,9 @@ management, the searchable snippet picker and all script dialogs on the Windows
 desktop; the debug driver simulates script execution and does not open script
 dialogs or the picker or touch files. On 2026-12-26 the user confirmed the
 script editor language selector, PowerShell consent warning and missing-`pwsh`
-error on the Windows desktop. Real PowerShell execution with `pwsh` installed
-still needs a desktop check.
+error on the Windows desktop. The worker path with installed `pwsh` is covered
+by an integration test; running PowerShell scripts from the full UI still needs
+a desktop check.
 Before finishing the feature, verify that Shell opens a visible terminal and
 leaves it open after execution.
 On a Windows system with WSL, also verify the default distribution, inline
