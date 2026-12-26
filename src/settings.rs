@@ -22,6 +22,10 @@ pub(crate) const BUDDYBAR_SCRIPTS_ENABLED_KEY: &str = "buddybar_scripts_enabled"
 pub(crate) const BUDDYBAR_SCRIPT_PREFIX_KEY: &str = "buddybar_script_prefix";
 pub(crate) const BUDDYBAR_AI_ENABLED_KEY: &str = "buddybar_ai_enabled";
 pub(crate) const BUDDYBAR_AI_PREFIX_KEY: &str = "buddybar_ai_prefix";
+pub(crate) const BUDDYBAR_WEB_SEARCH_ENABLED_KEY: &str = "buddybar_web_search_enabled";
+pub(crate) const BUDDYBAR_WEB_SEARCH_ENGINE_KEY: &str = "buddybar_web_search_engine";
+pub(crate) const BUDDYBAR_WEB_SEARCH_PREFIX_KEY: &str = "buddybar_web_search_prefix";
+pub(crate) const BUDDYBAR_WEB_SEARCH_QUICK_PREFIX_KEY: &str = "buddybar_web_search_quick_prefix";
 pub(crate) const BUDDYBAR_AI_MODEL_KEY: &str = "buddybar_ai_model";
 pub(crate) const AI_PROVIDER_KEY: &str = "ai_provider";
 pub(crate) const AI_OPENCODE_MODEL_KEY: &str = "ai_opencode_model";
@@ -207,13 +211,6 @@ impl ShellRoute {
             _ => None,
         }
     }
-
-    pub(crate) fn preference_key(self) -> &'static str {
-        match self {
-            Self::Inline => BUDDYBAR_SHELL_INLINE_PREFIX_KEY,
-            Self::Terminal => BUDDYBAR_SHELL_TERMINAL_PREFIX_KEY,
-        }
-    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -237,51 +234,93 @@ impl Default for ShellPrefixes {
     }
 }
 
-impl ShellPrefixes {
-    fn load(values: &HashMap<String, String>) -> Self {
-        let defaults = Self::default();
-        let read = |route: ShellRoute| {
-            values
-                .get(route.preference_key())
-                .filter(|prefix| Self::valid(prefix))
-                .map_or_else(|| defaults.get(route).to_owned(), String::clone)
-        };
-        let inline = read(ShellRoute::Inline);
-        let terminal = read(ShellRoute::Terminal);
-        if inline.eq_ignore_ascii_case(&terminal) {
-            defaults
-        } else {
-            Self { inline, terminal }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PrefixSlot {
+    ShellInline,
+    ShellTerminal,
+    Script,
+    Ai,
+    Search,
+    SearchQuick,
+}
+
+impl PrefixSlot {
+    pub(crate) const ALL: [Self; 6] = [
+        Self::ShellInline,
+        Self::ShellTerminal,
+        Self::Script,
+        Self::Ai,
+        Self::Search,
+        Self::SearchQuick,
+    ];
+
+    pub(crate) fn default_prefix(self) -> &'static str {
+        match self {
+            Self::ShellInline => ">",
+            Self::ShellTerminal => ".shell",
+            Self::Script => ".exec",
+            Self::Ai => ".ask",
+            Self::Search => ".search",
+            Self::SearchQuick => "?",
         }
     }
 
-    fn valid(prefix: &str) -> bool {
-        !prefix.is_empty()
-            && !prefix
-                .chars()
-                .any(|c| c.is_whitespace() || c.is_control() || c == '\u{feff}')
+    pub(crate) fn preference_key(self) -> &'static str {
+        match self {
+            Self::ShellInline => BUDDYBAR_SHELL_INLINE_PREFIX_KEY,
+            Self::ShellTerminal => BUDDYBAR_SHELL_TERMINAL_PREFIX_KEY,
+            Self::Script => BUDDYBAR_SCRIPT_PREFIX_KEY,
+            Self::Ai => BUDDYBAR_AI_PREFIX_KEY,
+            Self::Search => BUDDYBAR_WEB_SEARCH_PREFIX_KEY,
+            Self::SearchQuick => BUDDYBAR_WEB_SEARCH_QUICK_PREFIX_KEY,
+        }
     }
+}
 
+fn valid_buddybar_prefix(prefix: &str) -> bool {
+    !prefix.is_empty()
+        && !prefix.starts_with(':')
+        && !prefix
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '\u{feff}')
+}
+
+fn load_buddybar_prefixes(values: &HashMap<String, String>) -> [String; 6] {
+    let defaults: [String; 6] =
+        std::array::from_fn(|index| PrefixSlot::ALL[index].default_prefix().to_owned());
+    let mut result: [String; 6] = std::array::from_fn(|index| {
+        values
+            .get(PrefixSlot::ALL[index].preference_key())
+            .filter(|prefix| valid_buddybar_prefix(prefix))
+            .cloned()
+            .unwrap_or_else(|| defaults[index].clone())
+    });
+    let mut conflicting = [false; 6];
+    for left in 0..result.len() {
+        for right in (left + 1)..result.len() {
+            if result[left].eq_ignore_ascii_case(&result[right]) {
+                conflicting[left] = true;
+                conflicting[right] = true;
+            }
+        }
+    }
+    for index in 0..result.len() {
+        if conflicting[index] {
+            result[index] = defaults[index].clone();
+        }
+    }
+    let unique = (0..result.len()).all(|left| {
+        ((left + 1)..result.len()).all(|right| !result[left].eq_ignore_ascii_case(&result[right]))
+    });
+    if unique { result } else { defaults }
+}
+
+impl ShellPrefixes {
     pub(crate) fn get(&self, route: ShellRoute) -> &str {
         match route {
             ShellRoute::Inline => &self.inline,
             ShellRoute::Terminal => &self.terminal,
         }
-    }
-
-    pub(crate) fn set(&mut self, route: ShellRoute, prefix: &str) -> Result<(), ShellPrefixError> {
-        if !Self::valid(prefix) {
-            return Err(ShellPrefixError::Invalid);
-        }
-        let (target, other) = match route {
-            ShellRoute::Inline => (&mut self.inline, &self.terminal),
-            ShellRoute::Terminal => (&mut self.terminal, &self.inline),
-        };
-        if prefix.eq_ignore_ascii_case(other) {
-            return Err(ShellPrefixError::Duplicate);
-        }
-        *target = prefix.to_owned();
-        Ok(())
     }
 
     pub(crate) fn request<'a>(&self, query: &'a str) -> Option<(ShellRoute, Option<&'a str>)> {
@@ -568,6 +607,10 @@ pub(crate) struct Settings {
     pub(crate) ai_opencode_model: String,
     pub(crate) ai_claude_model: String,
     pub(crate) ai_gemini_model: String,
+    pub(crate) buddybar_web_search_enabled: bool,
+    pub(crate) buddybar_web_search_engine: crate::search::SearchEngine,
+    pub(crate) buddybar_web_search_prefix: String,
+    pub(crate) buddybar_web_search_quick_prefix: String,
     pub(crate) expansion_date_format: String,
     pub(crate) expansion_time_format: String,
     pub(crate) expansion_enabled: bool,
@@ -611,6 +654,10 @@ impl Default for Settings {
             ai_opencode_model: crate::ai::AiProvider::OpenCodeGo.default_model().into(),
             ai_claude_model: crate::ai::AiProvider::Claude.default_model().into(),
             ai_gemini_model: crate::ai::AiProvider::Gemini.default_model().into(),
+            buddybar_web_search_enabled: false,
+            buddybar_web_search_engine: crate::search::SearchEngine::default(),
+            buddybar_web_search_prefix: PrefixSlot::Search.default_prefix().into(),
+            buddybar_web_search_quick_prefix: PrefixSlot::SearchQuick.default_prefix().into(),
             expansion_date_format: "short".into(),
             expansion_time_format: "24".into(),
             expansion_enabled: true,
@@ -626,41 +673,39 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub(crate) fn set_script_prefix(&mut self, prefix: &str) -> Result<(), ShellPrefixError> {
-        if !ShellPrefixes::valid(prefix) {
-            return Err(ShellPrefixError::Invalid);
+    pub(crate) fn prefix(&self, slot: PrefixSlot) -> &str {
+        match slot {
+            PrefixSlot::ShellInline => self.buddybar_shell_prefixes.get(ShellRoute::Inline),
+            PrefixSlot::ShellTerminal => self.buddybar_shell_prefixes.get(ShellRoute::Terminal),
+            PrefixSlot::Script => &self.buddybar_script_prefix,
+            PrefixSlot::Ai => &self.buddybar_ai_prefix,
+            PrefixSlot::Search => &self.buddybar_web_search_prefix,
+            PrefixSlot::SearchQuick => &self.buddybar_web_search_quick_prefix,
         }
-        if [ShellRoute::Inline, ShellRoute::Terminal]
-            .iter()
-            .any(|route| {
-                self.buddybar_shell_prefixes
-                    .get(*route)
-                    .eq_ignore_ascii_case(prefix)
-            })
-            || self.buddybar_ai_prefix.eq_ignore_ascii_case(prefix)
-        {
-            return Err(ShellPrefixError::Duplicate);
-        }
-        self.buddybar_script_prefix = prefix.to_owned();
-        Ok(())
     }
 
-    pub(crate) fn set_ai_prefix(&mut self, prefix: &str) -> Result<(), ShellPrefixError> {
-        if !ShellPrefixes::valid(prefix) {
+    pub(crate) fn set_prefix(
+        &mut self,
+        slot: PrefixSlot,
+        prefix: &str,
+    ) -> Result<(), ShellPrefixError> {
+        if !valid_buddybar_prefix(prefix) {
             return Err(ShellPrefixError::Invalid);
         }
-        if [ShellRoute::Inline, ShellRoute::Terminal]
-            .iter()
-            .any(|route| {
-                self.buddybar_shell_prefixes
-                    .get(*route)
-                    .eq_ignore_ascii_case(prefix)
-            })
-            || self.buddybar_script_prefix.eq_ignore_ascii_case(prefix)
+        if PrefixSlot::ALL
+            .into_iter()
+            .any(|other| other != slot && self.prefix(other).eq_ignore_ascii_case(prefix))
         {
             return Err(ShellPrefixError::Duplicate);
         }
-        self.buddybar_ai_prefix = prefix.to_owned();
+        match slot {
+            PrefixSlot::ShellInline => self.buddybar_shell_prefixes.inline = prefix.to_owned(),
+            PrefixSlot::ShellTerminal => self.buddybar_shell_prefixes.terminal = prefix.to_owned(),
+            PrefixSlot::Script => self.buddybar_script_prefix = prefix.to_owned(),
+            PrefixSlot::Ai => self.buddybar_ai_prefix = prefix.to_owned(),
+            PrefixSlot::Search => self.buddybar_web_search_prefix = prefix.to_owned(),
+            PrefixSlot::SearchQuick => self.buddybar_web_search_quick_prefix = prefix.to_owned(),
+        }
         Ok(())
     }
 
@@ -694,41 +739,18 @@ impl Settings {
         } else {
             Self::default().hotkeys
         };
-        let mut shell_prefixes = ShellPrefixes::load(values);
-        let mut script_prefix = values
-            .get(BUDDYBAR_SCRIPT_PREFIX_KEY)
-            .filter(|prefix| ShellPrefixes::valid(prefix))
-            .cloned()
-            .unwrap_or_else(|| ".exec".into());
-        if [ShellRoute::Inline, ShellRoute::Terminal]
-            .iter()
-            .any(|route| {
-                shell_prefixes
-                    .get(*route)
-                    .eq_ignore_ascii_case(&script_prefix)
-            })
-        {
-            shell_prefixes = ShellPrefixes::default();
-            script_prefix = ".exec".into();
-        }
-        let mut ai_prefix = values
-            .get(BUDDYBAR_AI_PREFIX_KEY)
-            .filter(|prefix| ShellPrefixes::valid(prefix) && !prefix.starts_with(':'))
-            .cloned()
-            .unwrap_or_else(|| ".ask".into());
-        let ai_collides = |ai: &str, shell: &ShellPrefixes, script: &str| {
-            [ShellRoute::Inline, ShellRoute::Terminal]
-                .iter()
-                .any(|route| shell.get(*route).eq_ignore_ascii_case(ai))
-                || script.eq_ignore_ascii_case(ai)
+        let [
+            shell_inline,
+            shell_terminal,
+            script_prefix,
+            ai_prefix,
+            search_prefix,
+            search_quick,
+        ] = load_buddybar_prefixes(values);
+        let shell_prefixes = ShellPrefixes {
+            inline: shell_inline,
+            terminal: shell_terminal,
         };
-        if ai_collides(&ai_prefix, &shell_prefixes, &script_prefix) {
-            if ai_collides(".ask", &shell_prefixes, &script_prefix) {
-                shell_prefixes = ShellPrefixes::default();
-                script_prefix = ".exec".into();
-            }
-            ai_prefix = ".ask".into();
-        }
         Self {
             hold_delay_ms: values
                 .get(HOLD_DELAY_KEY)
@@ -803,6 +825,16 @@ impl Settings {
                 .filter(|model| valid_ai_model(model))
                 .cloned()
                 .unwrap_or_else(|| crate::ai::AiProvider::Gemini.default_model().into()),
+            buddybar_web_search_enabled: stored_bool(
+                values.get(BUDDYBAR_WEB_SEARCH_ENABLED_KEY),
+                false,
+            ),
+            buddybar_web_search_engine: values
+                .get(BUDDYBAR_WEB_SEARCH_ENGINE_KEY)
+                .and_then(|value| crate::search::SearchEngine::from_stored(value))
+                .unwrap_or_default(),
+            buddybar_web_search_prefix: search_prefix,
+            buddybar_web_search_quick_prefix: search_quick,
             expansion_date_format: values
                 .get(EXPANSION_DATE_FORMAT_KEY)
                 .filter(|value| matches!(value.as_str(), "short" | "iso" | "long"))
@@ -1409,10 +1441,13 @@ mod tests {
     fn shell_prefixes_fall_back_to_defaults_for_invalid_or_colliding_preferences() {
         let values = HashMap::from([
             (
-                ShellRoute::Inline.preference_key().into(),
+                PrefixSlot::ShellInline.preference_key().into(),
                 "due parole".into(),
             ),
-            (ShellRoute::Terminal.preference_key().into(), ".term".into()),
+            (
+                PrefixSlot::ShellTerminal.preference_key().into(),
+                ".term".into(),
+            ),
         ]);
         let prefixes = Settings::load(&values).buddybar_shell_prefixes;
         assert_eq!(prefixes.get(ShellRoute::Inline), ">");
@@ -1427,8 +1462,14 @@ mod tests {
         assert_eq!(prefixes.request(".termdir"), None);
 
         let values = HashMap::from([
-            (ShellRoute::Inline.preference_key().into(), ".term".into()),
-            (ShellRoute::Terminal.preference_key().into(), ".TERM".into()),
+            (
+                PrefixSlot::ShellInline.preference_key().into(),
+                ".term".into(),
+            ),
+            (
+                PrefixSlot::ShellTerminal.preference_key().into(),
+                ".TERM".into(),
+            ),
         ]);
         let prefixes = Settings::load(&values).buddybar_shell_prefixes;
         assert_eq!(prefixes.get(ShellRoute::Inline), ">");
@@ -1441,14 +1482,14 @@ mod tests {
         assert!(!settings.buddybar_scripts_enabled);
         assert_eq!(settings.buddybar_script_prefix, ".exec");
         assert_eq!(
-            settings.set_script_prefix(".SHELL"),
+            settings.set_prefix(PrefixSlot::Script, ".SHELL"),
             Err(ShellPrefixError::Duplicate)
         );
         assert_eq!(
-            settings.set_script_prefix("two words"),
+            settings.set_prefix(PrefixSlot::Script, "two words"),
             Err(ShellPrefixError::Invalid)
         );
-        settings.set_script_prefix(".run").unwrap();
+        settings.set_prefix(PrefixSlot::Script, ".run").unwrap();
         let values = preferences(&[
             (BUDDYBAR_SCRIPTS_ENABLED_KEY, "true"),
             (BUDDYBAR_SCRIPT_PREFIX_KEY, ".run"),
@@ -1478,26 +1519,26 @@ mod tests {
         assert_eq!(settings.ai_claude_model, "claude-sonnet-5-6");
         assert_eq!(settings.ai_gemini_model, "gemini-3.8-flash");
         assert_eq!(
-            settings.set_ai_prefix(".EXEC"),
+            settings.set_prefix(PrefixSlot::Ai, ".EXEC"),
             Err(ShellPrefixError::Duplicate)
         );
         assert_eq!(
-            settings.set_ai_prefix(".SHELL"),
+            settings.set_prefix(PrefixSlot::Ai, ".SHELL"),
             Err(ShellPrefixError::Duplicate)
         );
         assert_eq!(
-            settings.set_ai_prefix(">"),
+            settings.set_prefix(PrefixSlot::Ai, ">"),
             Err(ShellPrefixError::Duplicate)
         );
         assert_eq!(
-            settings.set_ai_prefix("due parole"),
+            settings.set_prefix(PrefixSlot::Ai, "due parole"),
             Err(ShellPrefixError::Invalid)
         );
         assert_eq!(
-            settings.set_script_prefix(".ASK"),
+            settings.set_prefix(PrefixSlot::Script, ".ASK"),
             Err(ShellPrefixError::Duplicate)
         );
-        settings.set_ai_prefix(".chiedi").unwrap();
+        settings.set_prefix(PrefixSlot::Ai, ".chiedi").unwrap();
 
         let loaded = Settings::load(&preferences(&[
             (BUDDYBAR_AI_ENABLED_KEY, "true"),
@@ -1549,6 +1590,107 @@ mod tests {
         assert_eq!(invalid_model.ai_claude_model, "claude-sonnet-5-6");
         assert_eq!(invalid_model.ai_gemini_model, "gemini-3.8-flash");
         assert_eq!(invalid_model.buddybar_ai_provider, AiProvider::OpenAi);
+    }
+
+    #[test]
+    fn shared_prefix_matrix_rejects_every_duplicate_and_invalid_value() {
+        let defaults = PrefixSlot::ALL.map(|slot| slot.default_prefix());
+        assert_eq!(defaults, [">", ".shell", ".exec", ".ask", ".search", "?"]);
+        for slot in PrefixSlot::ALL {
+            let mut same = Settings::default();
+            assert_eq!(same.set_prefix(slot, slot.default_prefix()), Ok(()));
+            for other in PrefixSlot::ALL {
+                if other == slot {
+                    continue;
+                }
+                let mut settings = Settings::default();
+                let duplicate = settings.prefix(slot).to_owned();
+                assert_eq!(
+                    settings.set_prefix(other, &duplicate),
+                    Err(ShellPrefixError::Duplicate)
+                );
+                assert_eq!(
+                    settings.set_prefix(other, &duplicate.to_uppercase()),
+                    Err(ShellPrefixError::Duplicate)
+                );
+                assert_eq!(settings.prefix(other), other.default_prefix());
+            }
+            for invalid in ["", "due parole", ":", ":x", "a\tb", "a\u{feff}b"] {
+                let mut settings = Settings::default();
+                assert_eq!(
+                    settings.set_prefix(slot, invalid),
+                    Err(ShellPrefixError::Invalid)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn web_search_settings_persist_and_loaded_collisions_use_the_shared_matrix() {
+        use crate::search::SearchEngine;
+        let defaults = Settings::default();
+        assert!(!defaults.buddybar_web_search_enabled);
+        assert_eq!(
+            defaults.buddybar_web_search_engine,
+            SearchEngine::DuckDuckGo
+        );
+        assert_eq!(defaults.buddybar_web_search_prefix, ".search");
+        assert_eq!(defaults.buddybar_web_search_quick_prefix, "?");
+
+        let loaded = Settings::load(&preferences(&[
+            (BUDDYBAR_WEB_SEARCH_ENABLED_KEY, "true"),
+            (BUDDYBAR_WEB_SEARCH_ENGINE_KEY, "google"),
+            (BUDDYBAR_WEB_SEARCH_PREFIX_KEY, ".cerca"),
+            (BUDDYBAR_WEB_SEARCH_QUICK_PREFIX_KEY, "!c"),
+        ]));
+        assert!(loaded.buddybar_web_search_enabled);
+        assert_eq!(loaded.buddybar_web_search_engine, SearchEngine::Google);
+        assert_eq!(loaded.buddybar_web_search_prefix, ".cerca");
+        assert_eq!(loaded.buddybar_web_search_quick_prefix, "!c");
+
+        let invalid_engine =
+            Settings::load(&preferences(&[(BUDDYBAR_WEB_SEARCH_ENGINE_KEY, "bing")]));
+        assert_eq!(
+            invalid_engine.buddybar_web_search_engine,
+            SearchEngine::DuckDuckGo
+        );
+
+        let search_collision =
+            Settings::load(&preferences(&[(BUDDYBAR_WEB_SEARCH_PREFIX_KEY, ".ASK")]));
+        assert_eq!(search_collision.buddybar_web_search_prefix, ".search");
+        assert_eq!(search_collision.buddybar_ai_prefix, ".ask");
+
+        let quick_collision = Settings::load(&preferences(&[(
+            BUDDYBAR_WEB_SEARCH_QUICK_PREFIX_KEY,
+            ".exec",
+        )]));
+        assert_eq!(quick_collision.buddybar_web_search_quick_prefix, "?");
+        assert_eq!(quick_collision.buddybar_script_prefix, ".exec");
+
+        let conflicting_script = Settings::load(&preferences(&[
+            (BUDDYBAR_SCRIPT_PREFIX_KEY, "?"),
+            (BUDDYBAR_WEB_SEARCH_PREFIX_KEY, ".cerca"),
+        ]));
+        assert_eq!(conflicting_script.buddybar_script_prefix, ".exec");
+        assert_eq!(conflicting_script.buddybar_web_search_prefix, ".cerca");
+        assert_eq!(conflicting_script.buddybar_web_search_quick_prefix, "?");
+
+        let full_reset = Settings::load(&preferences(&[
+            (PrefixSlot::ShellTerminal.preference_key(), ".ask"),
+            (BUDDYBAR_AI_PREFIX_KEY, ".exec"),
+        ]));
+        assert_eq!(
+            full_reset.buddybar_shell_prefixes.get(ShellRoute::Inline),
+            ">"
+        );
+        assert_eq!(
+            full_reset.buddybar_shell_prefixes.get(ShellRoute::Terminal),
+            ".shell"
+        );
+        assert_eq!(full_reset.buddybar_script_prefix, ".exec");
+        assert_eq!(full_reset.buddybar_ai_prefix, ".ask");
+        assert_eq!(full_reset.buddybar_web_search_prefix, ".search");
+        assert_eq!(full_reset.buddybar_web_search_quick_prefix, "?");
     }
 
     #[test]

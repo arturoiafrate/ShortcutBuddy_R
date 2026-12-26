@@ -1121,6 +1121,13 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "settings-toggle-buddybar-scripts" => handle_settings_action(43, 0, "", ""),
         "settings-toggle-buddybar-ai" => handle_settings_action(63, 0, "", ""),
         "settings-set-ai-provider" => handle_settings_action(64, index, "", ""),
+        "settings-toggle-buddybar-web-search" => handle_settings_action(65, 0, "", ""),
+        "settings-set-web-search-engine" => handle_settings_action(66, index, "", ""),
+        "settings-set-web-search-prefix" => {
+            return save_search_prefix(index, text)
+                .map(|()| Value::Null)
+                .map_err(str::to_owned);
+        }
         "settings-set-ai-prefix" => {
             return save_ai_prefix(text)
                 .map(|()| Value::Null)
@@ -1358,6 +1365,10 @@ fn snapshot() -> Value {
             "buddybar_ai_prefix": runtime.settings.buddybar_ai_prefix,
             "buddybar_ai_provider": runtime.settings.buddybar_ai_provider.as_str(),
             "buddybar_ai_model": active_ai_model(&runtime.settings),
+            "buddybar_web_search_enabled": runtime.settings.buddybar_web_search_enabled,
+            "buddybar_web_search_engine": runtime.settings.buddybar_web_search_engine.as_str(),
+            "buddybar_web_search_prefix": runtime.settings.buddybar_web_search_prefix,
+            "buddybar_web_search_quick_prefix": runtime.settings.buddybar_web_search_quick_prefix,
             "ai_api_key_set": runtime.history.ai_api_key(runtime.settings.buddybar_ai_provider).ok().flatten().is_some(),
             "ai_request_active": runtime.ai_request.is_some(),
             "expansion_date_format": runtime.settings.expansion_date_format,

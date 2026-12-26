@@ -775,6 +775,30 @@ msgstr "Copied"
 msgid "Chiudi"
 msgstr "Close"
 
+msgid "Dettagli Ricerca web"
+msgstr "Web search details"
+
+msgid "Ricerca web"
+msgstr "Web search"
+
+msgid "Cerca sul web e apri il browser predefinito."
+msgstr "Search the web and open the default browser."
+
+msgid "Motore"
+msgstr "Engine"
+
+msgid "La ricerca si apre nel browser predefinito e non viene salvata."
+msgstr "The search opens in the default browser and is not saved."
+
+msgid "Prefisso ricerca"
+msgstr "Search prefix"
+
+msgid "Prefisso rapido"
+msgstr "Quick prefix"
+
+msgid "Scrivi il testo da cercare dopo il prefisso e uno spazio."
+msgstr "Type the search text after the prefix and a space."
+
 msgid "Dettagli AI"
 msgstr "AI details"
 

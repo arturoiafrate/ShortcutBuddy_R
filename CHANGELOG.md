@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Add the optional Web search module to Buddybar in Settings → Buddybar →
+  Available actions (after Shell). Choose DuckDuckGo (default) or Google from a
+  dropdown and optionally change the `.search` and `?` prefixes. A space is
+  required after the prefix; `.search <text>` or `? <text>` opens the encoded
+  query in the default browser and closes Buddybar according to the close
+  setting. Prefixes are validated in one shared registry across Shell, Script,
+  AI and Web search, both on save and when loading saved settings.
+
 - Use the Windows certificate store for HTTPS requests (AI and update
   checks), fixing TLS failures with the native provider. AI requests now allow
   responses up to 1 MiB and a 90-second timeout, show a short transport detail

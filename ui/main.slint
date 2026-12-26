@@ -4052,6 +4052,13 @@
         in property<bool> buddybar-scripts-enabled;
         in property<string> buddybar-script-prefix;
         in property<[BuddyScriptRow]> buddybar-scripts;
+        in property<bool> buddybar-web-search-enabled;
+        in property<[string]> web-search-engines;
+        in property<int> buddybar-web-search-engine;
+        in property<string> buddybar-web-search-prefix;
+        in property<string> buddybar-web-search-quick-prefix;
+        property<bool> search-open;
+        property<bool> web-search-engine-open;
         in property<bool> buddybar-ai-enabled;
         in property<string> buddybar-ai-prefix;
         in property<[string]> ai-providers;
@@ -4089,7 +4096,7 @@
         property<bool> script-discard-open;
         property<bool> script-help-open;
         callback save-script-prefix(string) -> string;
-        callback ai-action(string, string) -> string;
+        callback text-action(string, string) -> string;
         callback save-script(string, string, string, int) -> string;
         pure callback script-line-numbers(string) -> string;
         callback script-indent(string, int, int, bool, bool) -> ScriptEdit;
@@ -4142,11 +4149,13 @@
             + (root.shortcut-exclusion-error != "" ? 24px : 0px)
             + (root.clipboard-exclusion-error != "" ? 24px : 0px);
         property<length> shell-options-height: root.shell-prefixes-open ? 130px : 0px;
+        property<length> web-search-engine-list-height: root.web-search-engines.length * 32px + 8px;
+        property<length> search-options-height: root.search-open ? 180px + (root.web-search-engine-open ? root.web-search-engine-list-height : 0px) : 0px;
         property<length> script-options-height: root.scripts-open ? 206px + root.buddybar-scripts.length * 46px : 0px;
         property<length> ai-provider-list-height: root.ai-providers.length * 32px + 8px;
         property<length> ai-options-height: root.ai-open ? 250px + (root.ai-provider-open ? root.ai-provider-list-height : 0px) : 0px;
         property<length> expansion-options-height: root.expansions-open ? 244px + root.expansions.length * 46px : 0px;
-        property<length> available-actions-height: 425px + root.shell-options-height + root.script-options-height + root.ai-options-height + root.expansion-options-height;
+        property<length> available-actions-height: 496px + root.shell-options-height + root.search-options-height + root.script-options-height + root.ai-options-height + root.expansion-options-height;
         property<length> pane-height: root.tab == 0 ? 471px
             : root.tab == 1 ? 503px
             : root.tab == 2 ? 515px
@@ -6085,6 +6094,147 @@
                                         height: 100%;
                                         padding-left: 14px;
                                         padding-right: 14px;
+                                        spacing: 10px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Rectangle {
+                                                height: 19px;
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: 0px;
+                                                    width: 100px;
+                                                    height: 100%;
+                                                    border-width: search-disclosure.has-focus ? 1px : 0px;
+                                                    border-color: Theme.accent-focus;
+                                                    border-radius: 4px;
+                                                    accessible-role: button;
+                                                    accessible-label: @tr("Dettagli Ricerca web");
+                                                    accessible-expanded: root.search-open;
+                                                    accessible-action-default => { root.search-open = !root.search-open; }
+                                                    HorizontalLayout {
+                                                        width: 100%;
+                                                        height: 100%;
+                                                        alignment: start;
+                                                        spacing: 7px;
+                                                        Text {
+                                                            width: 10px;
+                                                            text: root.search-open ? "▾" : "▸";
+                                                            color: Theme.accent-text;
+                                                            font-family: "Segoe UI Symbol";
+                                                            font-size: 13px;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        Text {
+                                                            text: @tr("Ricerca web");
+                                                            color: search-disclosure-touch.has-hover ? Theme.accent-text : Theme.text-label;
+                                                            font-size: 12px;
+                                                            font-weight: 600;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                    search-disclosure := FocusScope {
+                                                        key-pressed(event) => {
+                                                            if (event.text == Key.Return || event.text == Key.Space) {
+                                                                if (!event.repeat) { root.search-open = !root.search-open; }
+                                                                accept
+                                                            } else {
+                                                                reject
+                                                            }
+                                                        }
+                                                    }
+                                                    search-disclosure-touch := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => {
+                                                            search-disclosure.focus();
+                                                            root.search-open = !root.search-open;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Text {
+                                                text: @tr("Cerca sul web e apri il browser predefinito.");
+                                                color: Theme.text-muted;
+                                                font-size: 10.5px;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SettingsSwitch {
+                                                checked: root.buddybar-web-search-enabled;
+                                                toggled => { root.action(65, 0, "", ""); }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    visible: root.search-open;
+                                    height: root.search-options-height;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        padding-bottom: 12px;
+                                        Rectangle {
+                                            background: Theme.field-muted;
+                                            border-width: 1px;
+                                            border-color: Theme.border;
+                                            border-radius: 9px;
+                                            VerticalLayout {
+                                                padding: 11px;
+                                                spacing: 8px;
+                                                alignment: start;
+                                                HorizontalLayout {
+                                                    spacing: 14px;
+                                                    SettingsDropdown {
+                                                        width: 240px;
+                                                        label: @tr("Motore");
+                                                        options: root.web-search-engines;
+                                                        selected: root.buddybar-web-search-engine;
+                                                        open <=> root.web-search-engine-open;
+                                                        select(index) => { root.action(66, index, "", ""); }
+                                                    }
+                                                    Text {
+                                                        horizontal-stretch: 1;
+                                                        text: @tr("La ricerca si apre nel browser predefinito e non viene salvata.");
+                                                        color: Theme.text-muted;
+                                                        font-size: 10px;
+                                                        wrap: word-wrap;
+                                                        vertical-alignment: bottom;
+                                                    }
+                                                }
+                                                HorizontalLayout {
+                                                    spacing: 14px;
+                                                    SettingsShellPrefixField {
+                                                        horizontal-stretch: 1;
+                                                        label: @tr("Prefisso ricerca");
+                                                        saved: root.buddybar-web-search-prefix;
+                                                        save(value) => { root.text-action("search.prefix", value) }
+                                                    }
+                                                    SettingsShellPrefixField {
+                                                        horizontal-stretch: 1;
+                                                        label: @tr("Prefisso rapido");
+                                                        saved: root.buddybar-web-search-quick-prefix;
+                                                        save(value) => { root.text-action("search.quick", value) }
+                                                    }
+                                                }
+                                                Text {
+                                                    text: @tr("Scrivi il testo da cercare dopo il prefisso e uno spazio.");
+                                                    color: Theme.text-muted;
+                                                    font-size: 10.5px;
+                                                    wrap: word-wrap;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: Theme.divider; }
+                                Rectangle {
+                                    height: 70px;
+                                    HorizontalLayout {
+                                        height: 100%;
+                                        padding-left: 14px;
+                                        padding-right: 14px;
                                         spacing: 16px;
                                         VerticalLayout {
                                             horizontal-stretch: 1;
@@ -6459,20 +6609,20 @@
                                                         horizontal-stretch: 1;
                                                         label: @tr("Modello");
                                                         saved: root.buddybar-ai-model;
-                                                        save(value) => { root.ai-action("model", value) }
+                                                        save(value) => { root.text-action("ai.model", value) }
                                                     }
                                                 }
                                                 SettingsShellPrefixField {
                                                     label: @tr("Prefisso di avvio");
                                                     saved: root.buddybar-ai-prefix;
-                                                    save(value) => { root.ai-action("prefix", value) }
+                                                    save(value) => { root.text-action("ai.prefix", value) }
                                                 }
                                                 SettingsAiKeyField {
                                                     label: root.ai-key-label;
                                                     placeholder: @tr("Inserisci la chiave API");
                                                     key-set: root.ai-api-key-set;
-                                                    save(value) => { root.ai-action("key", value) }
-                                                    remove => { root.ai-action("remove", ""); }
+                                                    save(value) => { root.text-action("ai.key", value) }
+                                                    remove => { root.text-action("ai.remove", ""); }
                                                 }
                                                 Text {
                                                     text: @tr("La chiave è salvata cifrata e usata solo per le domande .ask. Domanda e risposta non vengono salvate né registrate.");

@@ -91,21 +91,6 @@ pub(crate) enum AiError {
     InvalidResponse,
 }
 
-pub(crate) fn parse_command<'a>(query: &'a str, prefix: &str) -> Option<&'a str> {
-    let head = query.get(..prefix.len())?;
-    if !head.eq_ignore_ascii_case(prefix) {
-        return None;
-    }
-    let rest = &query[prefix.len()..];
-    if rest.is_empty() {
-        return Some("");
-    }
-    if !rest.chars().next().is_some_and(char::is_whitespace) {
-        return None;
-    }
-    Some(rest.trim())
-}
-
 fn endpoint(provider: AiProvider) -> &'static str {
     match provider {
         AiProvider::OpenAi => OPENAI_ENDPOINT,
@@ -411,11 +396,17 @@ mod tests {
 
     #[test]
     fn ask_prefix_requires_a_space_and_trims_the_question() {
-        assert_eq!(parse_command(".ask cosa fa?", ".ask"), Some("cosa fa?"));
-        assert_eq!(parse_command(".ASK   domanda  ", ".ask"), Some("domanda"));
-        assert_eq!(parse_command(".ask", ".ask"), Some(""));
-        assert_eq!(parse_command(".askcose", ".ask"), None);
-        assert_eq!(parse_command("altro", ".ask"), None);
+        assert_eq!(
+            crate::command::parse_command(".ask cosa fa?", ".ask"),
+            Some("cosa fa?")
+        );
+        assert_eq!(
+            crate::command::parse_command(".ASK   domanda  ", ".ask"),
+            Some("domanda")
+        );
+        assert_eq!(crate::command::parse_command(".ask", ".ask"), Some(""));
+        assert_eq!(crate::command::parse_command(".askcose", ".ask"), None);
+        assert_eq!(crate::command::parse_command("altro", ".ask"), None);
     }
 
     #[test]

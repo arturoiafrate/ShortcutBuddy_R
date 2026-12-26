@@ -821,6 +821,28 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "Impossibile preparare la sessione OpenCode Go.",
         "Could not prepare the OpenCode Go session.",
     ),
+    (
+        "Attiva Ricerca web in Impostazioni → Buddybar → Azioni disponibili.",
+        "Enable Web search in Settings → Buddybar → Available actions.",
+    ),
+    (
+        "Scrivi il testo da cercare dopo {} e lo spazio.",
+        "Write the search text after {} and a space.",
+    ),
+    (
+        "Il testo da cercare è troppo lungo (massimo {} caratteri).",
+        "The search text is too long (maximum {} characters).",
+    ),
+    (
+        "Impossibile aprire il browser predefinito.",
+        "Could not open the default browser.",
+    ),
+    ("Cerca \"{}\" con {}", "Search \"{}\" with {}"),
+    (
+        "Apre il risultato nel browser predefinito.",
+        "Opens the result in the default browser.",
+    ),
+    ("RICERCA WEB", "WEB SEARCH"),
 ];
 
 #[cfg(test)]

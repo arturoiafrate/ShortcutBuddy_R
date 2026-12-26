@@ -2017,6 +2017,98 @@ function Test-AiMode {
     }
 }
 
+function Test-WebSearchMode {
+    Write-Host "== Web search (simulated) =="
+    $dataDir = New-DebugDataDir 'search'
+    $app = Start-DebugApp $dataDir
+    try {
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_web_search_enabled -and $s.runtime.buddybar_web_search_engine -eq 'duckduckgo' -and $s.runtime.buddybar_web_search_prefix -eq '.search' -and $s.runtime.buddybar_web_search_quick_prefix -eq '?') 'web search starts disabled with DuckDuckGo and default prefixes'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.search ciao' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'disabled web search shows no row'
+
+        Invoke-Action $app 'settings-toggle-buddybar-web-search' | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_web_search_enabled) 'web search can be enabled'
+        Invoke-Action $app 'buddybar-query' @{ text = '.search' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'bare .search asks for text'
+        Invoke-Action $app 'buddybar-query' @{ text = '?' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'bare ? asks for text'
+        Invoke-Action $app 'buddybar-query' @{ text = '.searchciao' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) '.search without a space is not routed'
+        Invoke-Action $app 'buddybar-query' @{ text = '?ciao' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) '? without a space is not routed'
+        Invoke-Action $app 'buddybar-query' @{ text = ('? ' + ('x' * 2001)) } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'overlong search text is rejected'
+
+        Invoke-Action $app 'buddybar-query' @{ text = '.search ciao mondo' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1) '.search with text shows one result row'
+        $before = $s.debug.opened.Count
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.opened.Count -eq ($before + 1) -and $s.debug.opened[-1] -eq 'https://duckduckgo.com/?q=ciao%20mondo') 'DuckDuckGo search opens the encoded URL in the default browser'
+        Assert-True (!$s.runtime.buddybar_visible) 'executing a web search closes Buddybar'
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '? caffe & te #1' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1) '? with text shows one result row'
+        $before = $s.debug.opened.Count
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.opened.Count -eq ($before + 1) -and $s.debug.opened[-1] -eq 'https://duckduckgo.com/?q=caffe%20%26%20te%20%231') 'the quick prefix routes and encodes reserved characters'
+
+        Invoke-Action $app 'settings-set-web-search-engine' @{ index = 1 } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_web_search_engine -eq 'google') 'web search engine can be changed to Google'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.search prova' } | Out-Null
+        $before = (Get-State $app).debug.opened.Count
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.opened.Count -eq ($before + 1) -and $s.debug.opened[-1] -eq 'https://www.google.com/search?q=prova') 'Google search opens the Google URL'
+
+        Invoke-Action $app 'settings-set-web-search-prefix' @{ index = 0; text = '.cerca' } | Out-Null
+        Invoke-Action $app 'settings-set-web-search-prefix' @{ index = 1; text = '!c' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_web_search_prefix -eq '.cerca' -and $s.runtime.buddybar_web_search_quick_prefix -eq '!c') 'search prefixes can be customized'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.search prova' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'the old search prefix no longer routes'
+        Invoke-Action $app 'buddybar-query' @{ text = '.CERCA prova' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) 'the custom search prefix routes case insensitively'
+        Invoke-Action $app 'buddybar-query' @{ text = '!c prova' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) 'the custom quick prefix routes'
+
+        foreach ($request in @(
+            @{ name = 'settings-set-web-search-prefix'; index = 0; text = '.ask' },
+            @{ name = 'settings-set-web-search-prefix'; index = 1; text = '.exec' },
+            @{ name = 'settings-set-web-search-prefix'; index = 0; text = ':' },
+            @{ name = 'settings-set-web-search-prefix'; index = 0; text = 'due parole' },
+            @{ name = 'settings-set-buddybar-shell-prefix'; index = 0; text = '.cerca' },
+            @{ name = 'settings-set-buddybar-script-prefix'; text = '!c' },
+            @{ name = 'settings-set-ai-prefix'; text = '.cerca' }
+        )) {
+            $attempt = Invoke-Command $app 'action' $request
+            Assert-True (!$attempt.ok) "shared prefix matrix rejects $($request.name) $($request.text)"
+        }
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_web_search_prefix -eq '.cerca' -and $s.runtime.buddybar_web_search_quick_prefix -eq '!c' -and $s.runtime.buddybar_ai_prefix -eq '.ask' -and $s.runtime.buddybar_script_prefix -eq '.exec') 'rejected prefix changes leave every module unchanged'
+
+        Invoke-Command $app 'quit' | Out-Null
+        Assert-True ($app.Process.WaitForExit(5000)) 'web search app exits before restart'
+        $app = Start-DebugApp $dataDir
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_web_search_enabled -and $s.runtime.buddybar_web_search_engine -eq 'google' -and $s.runtime.buddybar_web_search_prefix -eq '.cerca' -and $s.runtime.buddybar_web_search_quick_prefix -eq '!c') 'web search settings survive restart'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.cerca prova' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) 'restored search prefixes still route'
+    } finally {
+        Stop-DebugApp $app
+        try { Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue } catch {}
+    }
+}
+
 function Test-EnglishUi {
     Write-Host "== English UI (simulated) =="
     $dataDir = New-DebugDataDir 'en'
@@ -2172,6 +2264,7 @@ if (-not $SkipSimulated) {
     Test-BuddybarMode
     Test-NotificationMode
     Test-AiMode
+    Test-WebSearchMode
     Test-TextExpansionMode
     Test-ExclusionsMode
     Test-EnglishUi

@@ -83,6 +83,17 @@ WSL requires a working default Linux distribution. Buddybar runs commands with
 opens an interactive prompt. Closing Buddybar or reaching the inline time limit
 stops the Windows WSL client. Detached Linux processes can continue running.
 
+**Web search:** In Settings → Buddybar → Available actions, enable **Web
+search** (after Shell), expand its row and choose the engine in the dropdown:
+**DuckDuckGo** (default) or **Google**. The two prefixes are editable (defaults
+`.search` and `?`); a space is required after the prefix. Type
+`.search <text>` or `? <text>` in Buddybar and press Enter: the selected search
+engine opens in the default browser and Buddybar closes according to **Close
+after execution**. Queries are URL-encoded, limited to 2000 characters, and the
+app does not save or log them. Prefixes are unique across Shell, Script, AI and
+Web search; if saved values collide, loading falls back to defaults. If the
+browser cannot be opened, Buddybar stays open and shows an error.
+
 **Scripts:** In Settings → Buddybar → Available actions, enable **Script**
 independently of Shell and expand its row to change the `.exec` prefix or manage
 saved JavaScript and PowerShell 7 scripts. Type `.exec ` to list scripts, then
@@ -197,9 +208,10 @@ app discovery/launch and icon fallbacks with real apps, and visual rendering
 on a Windows desktop. Also test text expansion and clipboard paste with
 third-party apps, including multiline text, changed focus and a closed
 destination. The clickable notification viewer, the AI settings panel including
-the provider dropdown, and real OpenAI, OpenCode Go, Claude and Gemini requests
-still need manual verification on a Windows desktop; the debug driver simulates
-script execution and AI responses.
+the provider dropdown, real OpenAI, OpenCode Go, Claude and Gemini requests,
+and opening DuckDuckGo and Google searches in the real default browser still
+need manual verification on a Windows desktop; the debug driver simulates
+script execution, AI responses and URI opening.
 
 Clipboard capture is off on first launch. Press **Ctrl+Shift+F11**, use the
 tray menu or toggle it in Settings to enable or disable it; that choice

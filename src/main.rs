@@ -9,6 +9,8 @@ mod buddybar_script;
 #[cfg(any(windows, test))]
 mod clipboard;
 #[cfg(any(windows, test))]
+mod command;
+#[cfg(any(windows, test))]
 mod crypto;
 #[cfg(any(windows, test))]
 mod history_cache;
@@ -26,6 +28,8 @@ mod script_dialogs;
 mod script_editor;
 #[cfg(windows)]
 mod script_files;
+#[cfg(any(windows, test))]
+mod search;
 #[cfg(any(windows, test))]
 mod settings;
 mod shortcuts;

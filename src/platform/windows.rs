@@ -160,6 +160,7 @@ struct Runtime {
     buddybar_pending_script: Option<PendingScriptConsent>,
     buddybar_snippet_pick: Option<PendingSnippetPicker>,
     buddybar_dialog: Option<PendingDialog>,
+    buddybar_web_search_failed: bool,
     ai_request: Option<Arc<AtomicBool>>,
     buddybar_apps: Vec<InstalledApp>,
     buddybar_apps_loaded: bool,
@@ -276,6 +277,7 @@ enum BuddybarTarget {
     InlineShell(String),
     Script(i64, Vec<String>),
     Ask(String),
+    WebSearch(String),
     ExpansionBuiltin(&'static str),
     Expansion(i64),
     Catalog,
@@ -830,13 +832,15 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         |index, prefix| save_shell_prefix(index, &prefix).err().unwrap_or("").into(),
         |prefix| save_script_prefix(&prefix).err().unwrap_or("").into(),
         |kind, text| match kind.as_str() {
-            "prefix" => save_ai_prefix(&text).err().unwrap_or("").into(),
-            "model" => save_ai_model(&text).err().unwrap_or("").into(),
-            "key" => save_ai_key(&text).err().unwrap_or("").into(),
-            "remove" => {
+            "ai.prefix" => save_ai_prefix(&text).err().unwrap_or("").into(),
+            "ai.model" => save_ai_model(&text).err().unwrap_or("").into(),
+            "ai.key" => save_ai_key(&text).err().unwrap_or("").into(),
+            "ai.remove" => {
                 remove_ai_key();
                 "".into()
             }
+            "search.prefix" => save_search_prefix(0, &text).err().unwrap_or("").into(),
+            "search.quick" => save_search_prefix(1, &text).err().unwrap_or("").into(),
             _ => "".into(),
         },
         |name, description, source, language| {
@@ -898,6 +902,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             buddybar_pending_script: None,
             buddybar_snippet_pick: None,
             buddybar_dialog: None,
+            buddybar_web_search_failed: false,
             ai_request: None,
             buddybar_apps: Vec::new(),
             buddybar_apps_loaded: false,
@@ -2299,6 +2304,14 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
             .ok()
             .flatten()
             .is_some(),
+        buddybar_web_search_enabled: runtime.settings.buddybar_web_search_enabled,
+        buddybar_web_search_engines: crate::search::SearchEngine::ALL
+            .iter()
+            .map(|engine| engine.label().to_owned())
+            .collect(),
+        buddybar_web_search_engine: runtime.settings.buddybar_web_search_engine.index(),
+        buddybar_web_search_prefix: runtime.settings.buddybar_web_search_prefix.clone(),
+        buddybar_web_search_quick_prefix: runtime.settings.buddybar_web_search_quick_prefix.clone(),
         buddybar_scripts: scripts.map_or_else(
             |_| Vec::new(),
             |scripts| {
@@ -3423,6 +3436,37 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
                 );
             });
         }
+        65 => {
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                candidate.buddybar_web_search_enabled = !candidate.buddybar_web_search_enabled;
+                let value = candidate.buddybar_web_search_enabled.to_string();
+                save_settings_candidate(
+                    runtime,
+                    candidate,
+                    settings::BUDDYBAR_WEB_SEARCH_ENABLED_KEY,
+                    &value,
+                );
+            });
+        }
+        66 => {
+            let Some(engine) = crate::search::SearchEngine::from_index(index) else {
+                return;
+            };
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                if candidate.buddybar_web_search_engine == engine {
+                    return;
+                }
+                candidate.buddybar_web_search_engine = engine;
+                save_settings_candidate(
+                    runtime,
+                    candidate,
+                    settings::BUDDYBAR_WEB_SEARCH_ENGINE_KEY,
+                    engine.as_str(),
+                );
+            });
+        }
         44 => with_runtime(|runtime| {
             runtime.settings_script_edit_id = None;
             runtime.settings_script_draft = Some((
@@ -3585,7 +3629,7 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         }),
         _ => {}
     }
-    if matches!(action, 41..=43 | 58 | 63 | 64) {
+    if matches!(action, 41..=43 | 58 | 63..=66) {
         refresh_buddybar_after_shell_setting();
     }
     if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
@@ -3593,33 +3637,28 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
     }
 }
 
-fn save_shell_prefix(index: i32, prefix: &str) -> Result<(), &'static str> {
+fn save_prefix_slot(
+    slot: settings::PrefixSlot,
+    prefix: &str,
+    refresh_buddybar: bool,
+) -> Result<(), &'static str> {
     if prefix.starts_with(':') {
         return Err(crate::lang::t(
             "Il prefisso : è riservato alle espansioni di testo.",
         ));
     }
-    let route = ShellRoute::from_index(index).ok_or("Unknown Shell prefix")?;
     let changed = with_runtime(|runtime| {
-        if runtime.settings.buddybar_shell_prefixes.get(route) == prefix {
+        if runtime.settings.prefix(slot) == prefix {
             return Ok(false);
         }
         let mut candidate = runtime.settings.clone();
-        candidate
-            .buddybar_shell_prefixes
-            .set(route, prefix)
-            .map_err(|error| {
-                crate::lang::t(match error {
-                    ShellPrefixError::Invalid => "Inserisci un prefisso senza spazi.",
-                    ShellPrefixError::Duplicate => "Usa un prefisso diverso dall’altro.",
-                })
-            })?;
-        if prefix.eq_ignore_ascii_case(&candidate.buddybar_script_prefix)
-            || prefix.eq_ignore_ascii_case(&candidate.buddybar_ai_prefix)
-        {
-            return Err(crate::lang::t("Questo prefisso è già in uso."));
-        }
-        if save_settings_candidate(runtime, candidate, route.preference_key(), prefix) {
+        candidate.set_prefix(slot, prefix).map_err(|error| {
+            crate::lang::t(match error {
+                ShellPrefixError::Invalid => "Inserisci un prefisso senza spazi.",
+                ShellPrefixError::Duplicate => "Questo prefisso è già in uso.",
+            })
+        })?;
+        if save_settings_candidate(runtime, candidate, slot.preference_key(), prefix) {
             Ok(true)
         } else {
             runtime.settings_error.clear();
@@ -3628,74 +3667,37 @@ fn save_shell_prefix(index: i32, prefix: &str) -> Result<(), &'static str> {
     })?;
     if changed {
         refresh_settings_view();
-        refresh_buddybar_after_shell_setting();
+        if refresh_buddybar {
+            refresh_buddybar_after_shell_setting();
+        }
     }
     Ok(())
+}
+
+fn save_shell_prefix(index: i32, prefix: &str) -> Result<(), &'static str> {
+    let route = ShellRoute::from_index(index).ok_or("Unknown Shell prefix")?;
+    let slot = match route {
+        ShellRoute::Inline => settings::PrefixSlot::ShellInline,
+        ShellRoute::Terminal => settings::PrefixSlot::ShellTerminal,
+    };
+    save_prefix_slot(slot, prefix, true)
 }
 
 fn save_script_prefix(prefix: &str) -> Result<(), &'static str> {
-    if prefix.starts_with(':') {
-        return Err(crate::lang::t(
-            "Il prefisso : è riservato alle espansioni di testo.",
-        ));
-    }
-    let changed = with_runtime(|runtime| {
-        if runtime.settings.buddybar_script_prefix == prefix {
-            return Ok(false);
-        }
-        let mut candidate = runtime.settings.clone();
-        candidate.set_script_prefix(prefix).map_err(|error| {
-            crate::lang::t(match error {
-                ShellPrefixError::Invalid => "Inserisci un prefisso senza spazi.",
-                ShellPrefixError::Duplicate => "Questo prefisso è già in uso.",
-            })
-        })?;
-        if save_settings_candidate(
-            runtime,
-            candidate,
-            settings::BUDDYBAR_SCRIPT_PREFIX_KEY,
-            prefix,
-        ) {
-            Ok(true)
-        } else {
-            runtime.settings_error.clear();
-            Err(settings_save_error())
-        }
-    })?;
-    if changed {
-        refresh_settings_view();
-    }
-    Ok(())
+    save_prefix_slot(settings::PrefixSlot::Script, prefix, false)
 }
 
 fn save_ai_prefix(prefix: &str) -> Result<(), &'static str> {
-    if prefix.starts_with(':') {
-        return Err(crate::lang::t(
-            "Il prefisso : è riservato alle espansioni di testo.",
-        ));
-    }
-    let changed = with_runtime(|runtime| {
-        if runtime.settings.buddybar_ai_prefix == prefix {
-            return Ok(false);
-        }
-        let mut candidate = runtime.settings.clone();
-        candidate.set_ai_prefix(prefix).map_err(|error| {
-            crate::lang::t(match error {
-                ShellPrefixError::Invalid => "Inserisci un prefisso senza spazi.",
-                ShellPrefixError::Duplicate => "Questo prefisso è già in uso.",
-            })
-        })?;
-        if save_settings_candidate(runtime, candidate, settings::BUDDYBAR_AI_PREFIX_KEY, prefix) {
-            Ok(true)
-        } else {
-            Err(settings_save_error())
-        }
-    })?;
-    if changed {
-        refresh_settings_view();
-        refresh_buddybar_after_shell_setting();
-    }
-    Ok(())
+    save_prefix_slot(settings::PrefixSlot::Ai, prefix, true)
+}
+
+fn save_search_prefix(index: i32, prefix: &str) -> Result<(), &'static str> {
+    let slot = match index {
+        0 => settings::PrefixSlot::Search,
+        1 => settings::PrefixSlot::SearchQuick,
+        _ => return Err("Unknown search prefix"),
+    };
+    save_prefix_slot(slot, prefix, true)
 }
 
 fn save_ai_model(model: &str) -> Result<(), &'static str> {
@@ -3867,8 +3869,28 @@ fn save_expansion(name: &str, content: &str) -> Result<(), &'static str> {
     }
 }
 
+fn open_web_search(query: String) {
+    let (engine, close) = with_runtime(|runtime| {
+        runtime.buddybar_web_search_failed = false;
+        (
+            runtime.settings.buddybar_web_search_engine,
+            runtime.settings.buddybar_close_after_execution(),
+        )
+    });
+    let url = crate::search::search_url(engine, &query);
+    if app_open_uri(&url).is_err() {
+        with_runtime(|runtime| runtime.buddybar_web_search_failed = true);
+        refresh_buddybar_view();
+    } else if close {
+        close_buddybar();
+    } else {
+        refresh_buddybar_view();
+    }
+}
+
 fn refresh_buddybar_after_shell_setting() {
     let visible = with_runtime(|runtime| {
+        runtime.buddybar_web_search_failed = false;
         if runtime.buddybar_visible {
             runtime.buddybar_shell_launch_failed = false;
             cancel_inline_shell(runtime);
@@ -7687,6 +7709,7 @@ fn close_buddybar() {
         runtime.buddybar_targets.clear();
         runtime.buddybar_selected = 0;
         runtime.buddybar_shell_launch_failed = false;
+        runtime.buddybar_web_search_failed = false;
         runtime.buddybar_pending_script = None;
         cancel_inline_shell(runtime);
         runtime.history_destination = None;
@@ -7705,7 +7728,18 @@ fn refresh_buddybar_view() {
             buddybar_script::parse_command(&query, &runtime.settings.buddybar_script_prefix)
                 .is_none()
                 && prefixes.request(&query).is_none()
-                && crate::ai::parse_command(&query, &runtime.settings.buddybar_ai_prefix).is_none()
+                && crate::command::parse_command(&query, &runtime.settings.buddybar_ai_prefix)
+                    .is_none()
+                && crate::command::parse_command(
+                    &query,
+                    &runtime.settings.buddybar_web_search_prefix,
+                )
+                .is_none()
+                && crate::command::parse_command(
+                    &query,
+                    &runtime.settings.buddybar_web_search_quick_prefix,
+                )
+                .is_none()
         }) {
             if !runtime.settings.expansion_enabled {
                 runtime.buddybar_targets.clear();
@@ -7897,8 +7931,70 @@ fn refresh_buddybar_view() {
             view.inline = inline;
             return (query, 0, compact, rows, view);
         }
+        let search_request =
+            crate::command::parse_command(&query, &runtime.settings.buddybar_web_search_prefix)
+                .map(|text| (&runtime.settings.buddybar_web_search_prefix, text))
+                .or_else(|| {
+                    crate::command::parse_command(
+                        &query,
+                        &runtime.settings.buddybar_web_search_quick_prefix,
+                    )
+                    .map(|text| (&runtime.settings.buddybar_web_search_quick_prefix, text))
+                });
+        if let Some((prefix, text)) = search_request {
+            let invalid_message = if !runtime.settings.buddybar_web_search_enabled {
+                crate::lang::t(
+                    "Attiva Ricerca web in Impostazioni → Buddybar → Azioni disponibili.",
+                )
+                .to_owned()
+            } else if text.is_empty() {
+                crate::lang::tf(
+                    "Scrivi il testo da cercare dopo {} e lo spazio.",
+                    std::slice::from_ref(prefix),
+                )
+            } else if text.chars().count() > crate::search::MAX_QUERY_CHARS {
+                crate::lang::tf(
+                    "Il testo da cercare è troppo lungo (massimo {} caratteri).",
+                    &[crate::search::MAX_QUERY_CHARS.to_string()],
+                )
+            } else {
+                String::new()
+            };
+            let valid = invalid_message.is_empty();
+            let message = if !valid {
+                invalid_message
+            } else if runtime.buddybar_web_search_failed {
+                crate::lang::t("Impossibile aprire il browser predefinito.").to_owned()
+            } else {
+                String::new()
+            };
+            if valid {
+                let engine = runtime.settings.buddybar_web_search_engine;
+                targets.push(BuddybarTarget::WebSearch(text.to_owned()));
+                rows.push(BuddybarRowView {
+                    title: crate::lang::tf(
+                        "Cerca \"{}\" con {}",
+                        &[text.to_owned(), engine.label().to_owned()],
+                    ),
+                    detail: crate::lang::t("Apre il risultato nel browser predefinito.").into(),
+                    target: 0,
+                    kind: 6,
+                    section: crate::lang::t("RICERCA WEB").into(),
+                    section_start: true,
+                    icon: None,
+                    glyph: "?".into(),
+                });
+            }
+            runtime.buddybar_targets = targets;
+            runtime.buddybar_selected = 0;
+            let mut view = buddybar_shell_view(runtime, &message);
+            view.request = true;
+            view.inline = true;
+            view.listing = !valid;
+            return (query, 0, compact, rows, view);
+        }
         if let Some(question) =
-            crate::ai::parse_command(&query, &runtime.settings.buddybar_ai_prefix)
+            crate::command::parse_command(&query, &runtime.settings.buddybar_ai_prefix)
         {
             let message = if !runtime.settings.buddybar_ai_enabled {
                 crate::lang::t("Attiva AI in Impostazioni → Buddybar → Azioni disponibili.")
@@ -8542,6 +8638,7 @@ fn handle_buddybar_action(action: i32, index: i32, text: slint::SharedString) {
                 runtime.buddybar_query = text.to_string();
                 runtime.buddybar_selected = 0;
                 runtime.buddybar_shell_launch_failed = false;
+                runtime.buddybar_web_search_failed = false;
                 cancel_inline_shell(runtime);
             });
             refresh_buddybar_view();
@@ -8793,6 +8890,7 @@ fn execute_buddybar_selection(index: i32) {
         }
         Some(BuddybarTarget::InlineShell(command)) => start_inline_shell(command),
         Some(BuddybarTarget::Ask(question)) => start_ai_ask(question),
+        Some(BuddybarTarget::WebSearch(query)) => open_web_search(query),
         Some(BuddybarTarget::Script(id, args)) => start_buddybar_script(id, args),
         None => {}
     }
