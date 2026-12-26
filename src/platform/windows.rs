@@ -69,11 +69,13 @@ use windows::Win32::System::DataExchange::{
     GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
     RegisterClipboardFormatW, RemoveClipboardFormatListener, SetClipboardData,
 };
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_FORMAT,
@@ -8817,12 +8819,189 @@ fn run_file_search(
     }
 }
 
+const EVERYTHING_REQUEST_FILE_NAME: u32 = 0x1;
+const EVERYTHING_REQUEST_PATH: u32 = 0x2;
+const EVERYTHING_RESULT_LIMIT: u32 = 500;
+
+struct EverythingApi {
+    set_search: unsafe extern "system" fn(*const u16),
+    set_request_flags: unsafe extern "system" fn(u32),
+    set_max: unsafe extern "system" fn(u32),
+    reset: unsafe extern "system" fn(),
+    query: unsafe extern "system" fn(i32) -> i32,
+    get_num_results: unsafe extern "system" fn() -> u32,
+    get_full_path: unsafe extern "system" fn(u32, *mut u16, u32) -> u32,
+    is_db_loaded: unsafe extern "system" fn() -> i32,
+}
+
+// The SDK keeps one global search state per DLL, so queries must not overlap.
+static EVERYTHING_LOCK: Mutex<()> = Mutex::new(());
+static EVERYTHING_API: OnceLock<Option<EverythingApi>> = OnceLock::new();
+
+fn everything_install_dir() -> Option<PathBuf> {
+    for key in [
+        windows::core::w!("SOFTWARE\\voidtools\\Everything"),
+        windows::core::w!("SOFTWARE\\WOW6432Node\\voidtools\\Everything"),
+    ] {
+        let mut buffer = [0u16; 1024];
+        let mut size = (buffer.len() * 2) as u32;
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                key,
+                windows::core::w!("InstallDir"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buffer.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+        };
+        if status.0 == 0 {
+            let units = (size as usize / 2).min(buffer.len());
+            let text = String::from_utf16_lossy(&buffer[..units]);
+            let text = text.trim_end_matches('\0');
+            if !text.is_empty() {
+                return Some(PathBuf::from(text));
+            }
+        }
+    }
+    None
+}
+
+fn everything_dll_path() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(directory) = everything_install_dir() {
+        candidates.push(directory.join("Everything64.dll"));
+    }
+    for variable in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(directory) = std::env::var_os(variable) {
+            candidates.push(
+                PathBuf::from(directory)
+                    .join("Everything")
+                    .join("Everything64.dll"),
+            );
+        }
+    }
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+fn load_everything_api() -> Option<EverythingApi> {
+    let path = everything_dll_path()?;
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let module = unsafe { LoadLibraryW(windows::core::PCWSTR(wide.as_ptr())) }.ok()?;
+    let symbol = |name: windows::core::PCSTR| unsafe { GetProcAddress(module, name) };
+    // SAFETY: every export below is declared by the Everything SDK with these signatures.
+    let set_search =
+        unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_SetSearchW"))?) };
+    let set_request_flags =
+        unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_SetRequestFlags"))?) };
+    let set_max = unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_SetMax"))?) };
+    let reset = unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_Reset"))?) };
+    let query = unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_QueryW"))?) };
+    let get_num_results =
+        unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_GetNumResults"))?) };
+    let get_full_path = unsafe {
+        std::mem::transmute(symbol(windows::core::s!(
+            "Everything_GetResultFullPathNameW"
+        ))?)
+    };
+    let is_db_loaded =
+        unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_IsDBLoaded"))?) };
+    Some(EverythingApi {
+        set_search,
+        set_request_flags,
+        set_max,
+        reset,
+        query,
+        get_num_results,
+        get_full_path,
+        is_db_loaded,
+    })
+}
+
+fn everything_api() -> Option<&'static EverythingApi> {
+    EVERYTHING_API.get_or_init(load_everything_api).as_ref()
+}
+
 fn search_everything(
-    _query: &str,
-    _roots: &[String],
-    _cancelled: &AtomicBool,
+    query: &str,
+    roots: &[String],
+    cancelled: &AtomicBool,
 ) -> Result<Vec<crate::fs_search::FsHit>, String> {
-    Err(crate::lang::t("Backend Everything non disponibile.").into())
+    let tokens = crate::fs_search::tokens(query);
+    if tokens.is_empty() || roots.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(api) = everything_api() else {
+        return Err(
+            crate::lang::t("Everything non è installato (Everything64.dll non trovata).").into(),
+        );
+    };
+    let _guard = EVERYTHING_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if cancelled.load(Ordering::Relaxed) {
+        return Ok(Vec::new());
+    }
+    if unsafe { (api.is_db_loaded)() } == 0 {
+        return Err(crate::lang::t("Everything non è in esecuzione.").into());
+    }
+    let terms = tokens
+        .iter()
+        .map(|token| format!("\"{}\"", token.replace('"', " ")))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut hits = Vec::new();
+    let mut queried = false;
+    let mut buffer = vec![0u16; 32_768];
+    for root in roots {
+        if cancelled.load(Ordering::Relaxed) {
+            return Ok(Vec::new());
+        }
+        let search = format!("path:\"{}\" {terms}", root.trim_end_matches(['\\', '/']));
+        let wide: Vec<u16> = search.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            (api.reset)();
+            (api.set_request_flags)(EVERYTHING_REQUEST_FILE_NAME | EVERYTHING_REQUEST_PATH);
+            (api.set_max)(EVERYTHING_RESULT_LIMIT);
+            (api.set_search)(wide.as_ptr());
+            if (api.query)(1) == 0 {
+                continue;
+            }
+        }
+        queried = true;
+        let count = unsafe { (api.get_num_results)() }.min(EVERYTHING_RESULT_LIMIT);
+        for index in 0..count {
+            if cancelled.load(Ordering::Relaxed) {
+                return Ok(Vec::new());
+            }
+            let length =
+                unsafe { (api.get_full_path)(index, buffer.as_mut_ptr(), buffer.len() as u32) }
+                    as usize;
+            if length == 0 || length >= buffer.len() {
+                continue;
+            }
+            let path = String::from_utf16_lossy(&buffer[..length]);
+            if !crate::fs_search::under_roots(&path, std::slice::from_ref(root)) {
+                continue;
+            }
+            if let Some(hit) = crate::fs_search::hit_from_path(Path::new(&path)) {
+                hits.push(hit);
+            }
+        }
+    }
+    if !queried {
+        return Err(crate::lang::t("Everything non risponde.").into());
+    }
+    Ok(crate::fs_search::rank(
+        hits,
+        query,
+        crate::fs_search::MAX_RESULTS,
+    ))
 }
 
 fn builtin_expansion(runtime: &Runtime, name: &str) -> Option<String> {
