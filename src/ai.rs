@@ -147,6 +147,7 @@ pub(crate) fn ask(api_key: &str, model: &str, question: &str) -> Result<AiAnswer
         .tls_config(
             ureq::tls::TlsConfig::builder()
                 .provider(ureq::tls::TlsProvider::NativeTls)
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
                 .build(),
         )
         .build();

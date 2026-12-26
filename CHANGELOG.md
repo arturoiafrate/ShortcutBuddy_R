@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Use the Windows certificate store for HTTPS requests (AI and update
+  checks), fixing TLS failures with the native provider.
+
 - Add the optional AI module to Buddybar: enable it in Settings → Buddybar →
   Available actions, save an OpenAI API key (encrypted at rest), choose the
   model and optionally change the `.ask` prefix. `.ask <question>` closes
