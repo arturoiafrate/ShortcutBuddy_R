@@ -3,7 +3,9 @@
 ## Unreleased
 
 - Use the Windows certificate store for HTTPS requests (AI and update
-  checks), fixing TLS failures with the native provider.
+  checks), fixing TLS failures with the native provider. AI requests now allow
+  responses up to 1 MiB and a 90-second timeout, show a short transport detail
+  on network failures, and read Gemini's array-wrapped provider error messages.
 
 - Add the optional AI module to Buddybar: enable it in Settings → Buddybar →
   Available actions, choose the provider from a dropdown (OpenAI, OpenCode Go,

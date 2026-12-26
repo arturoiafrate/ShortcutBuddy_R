@@ -9,9 +9,9 @@ const GEMINI_ENDPOINT: &str =
 const CLAUDE_API_VERSION: &str = "2026-10-21";
 const CLAUDE_MAX_TOKENS: u32 = 8_192;
 #[cfg(windows)]
-const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
+const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 #[cfg(windows)]
-const BODY_LIMIT: u64 = 256 * 1024;
+const BODY_LIMIT: u64 = 1024 * 1024;
 const DETAIL_LIMIT: usize = 300;
 const SYSTEM_PROMPT: &str = "Answer the user's question directly in the same language as the question. Give a complete, self-contained answer without asking follow-up questions; if the question is ambiguous, state reasonable assumptions and answer. Return only a JSON object with a short title (at most six words) and the answer, without markdown fences.";
 
@@ -87,7 +87,7 @@ pub(crate) struct AiAnswer {
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum AiError {
     Http { status: u16, detail: Option<String> },
-    Network,
+    Network(String),
     InvalidResponse,
 }
 
@@ -248,7 +248,11 @@ pub(crate) fn parse_claude_response_body(
 
 pub(crate) fn parse_error_detail(body: &str) -> Option<String> {
     let value: Value = serde_json::from_str(body).ok()?;
-    let message = value["error"]["message"].as_str()?.trim();
+    let root = value
+        .as_array()
+        .and_then(|items| items.first())
+        .unwrap_or(&value);
+    let message = root["error"]["message"].as_str()?.trim();
     if message.is_empty() {
         return None;
     }
@@ -268,9 +272,9 @@ pub(crate) fn error_message(error: &AiError) -> String {
             };
             (base, detail.as_deref())
         }
-        AiError::Network => (
+        AiError::Network(detail) => (
             crate::lang::t("Impossibile contattare il servizio AI. Controlla la connessione."),
-            None,
+            Some(detail.as_str()),
         ),
         AiError::InvalidResponse => (crate::lang::t("Risposta AI non valida."), None),
     };
@@ -319,14 +323,14 @@ pub(crate) fn ask(
     }
     let mut response = request
         .send(body.as_bytes())
-        .map_err(|_| AiError::Network)?;
+        .map_err(|error| AiError::Network(error.to_string()))?;
     let status = response.status().as_u16();
     let body = response
         .body_mut()
         .with_config()
         .limit(BODY_LIMIT)
         .read_to_string()
-        .map_err(|_| AiError::Network)?;
+        .map_err(|error| AiError::Network(error.to_string()))?;
     if !(200..300).contains(&status) {
         return Err(AiError::Http {
             status,
@@ -574,6 +578,10 @@ mod tests {
         );
         assert_eq!(parse_error_detail(r#"{"error":{}}"#), None);
         assert_eq!(parse_error_detail("not json"), None);
+        assert_eq!(
+            parse_error_detail(r#"[{"error":{"message":"Chiave non valida"}}]"#),
+            Some("Chiave non valida".into())
+        );
         let long = format!(
             "{{\"error\":{{\"message\":\"{}\"}}}}",
             "x".repeat(DETAIL_LIMIT + 50)
@@ -597,7 +605,9 @@ mod tests {
             detail: None,
         };
         assert!(error_message(&rate).contains("Limite di richieste"));
-        assert!(error_message(&AiError::Network).contains("Impossibile contattare"));
+        let network = AiError::Network("reset".into());
+        assert!(error_message(&network).contains("Impossibile contattare"));
+        assert!(error_message(&network).contains("reset"));
         assert!(error_message(&AiError::InvalidResponse).contains("non valida"));
     }
 }
