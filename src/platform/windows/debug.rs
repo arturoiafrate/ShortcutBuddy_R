@@ -925,6 +925,14 @@ fn notify_foreground_changed(foreground: WindowId) {
     if history_open {
         close_history();
     }
+    let buddybar_open = with_runtime(|runtime| {
+        runtime.buddybar_visible
+            && !runtime.buddybar_activating
+            && Some(foreground.0) != ui::buddybar_hwnd()
+    });
+    if buddybar_open {
+        close_buddybar();
+    }
     apply_foreground_to_session(Some(foreground));
 }
 

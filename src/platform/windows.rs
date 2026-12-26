@@ -150,6 +150,7 @@ struct Runtime {
     capture_toggle: HotkeyState,
     buddybar_hotkey: HotkeyState,
     buddybar_visible: bool,
+    buddybar_activating: bool,
     buddybar_query: String,
     buddybar_selected: usize,
     buddybar_targets: Vec<BuddybarTarget>,
@@ -634,6 +635,7 @@ fn refresh_theme_from_runtime() {
     let (dark, accent) = with_runtime(|runtime| theme_palette(&runtime.settings));
     ui::set_theme_palette(dark, accent);
     refresh_open_backdrops();
+    refresh_script_notification_theme();
 }
 
 fn refresh_open_backdrops() {
@@ -661,6 +663,7 @@ pub(crate) fn refresh_theme_if_possible() {
     drop(runtime);
     ui::set_theme_palette(dark, accent);
     refresh_open_backdrops();
+    refresh_script_notification_theme();
 }
 
 const ROUNDED_WINDOW_SUBCLASS_ID: usize = 0x524F_554E;
@@ -864,6 +867,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             capture_toggle: HotkeyState::default(),
             buddybar_hotkey: HotkeyState::default(),
             buddybar_visible: false,
+            buddybar_activating: false,
             buddybar_query: String::new(),
             buddybar_selected: 0,
             buddybar_targets: Vec::new(),
@@ -6853,6 +6857,7 @@ fn open_buddybar() {
                 .prune_expired(clipboard::expiration_cutoff(now, retention));
         }
         runtime.buddybar_visible = true;
+        runtime.buddybar_activating = true;
         runtime.buddybar_query.clear();
         runtime.buddybar_selected = 0;
         runtime.buddybar_targets.clear();
@@ -6882,21 +6887,27 @@ fn open_buddybar() {
                 Duration::from_millis(120),
                 || {
                     let (visible, destination) = with_runtime(|runtime| {
+                        runtime.buddybar_activating = false;
                         (runtime.buddybar_visible, runtime.history_destination)
                     });
-                    if visible
-                        && app_foreground().is_some_and(|foreground| {
+                    if visible {
+                        let foreground = app_foreground();
+                        let matches = foreground.is_some_and(|foreground| {
                             Some(foreground) == destination
                                 || Some(foreground.0) == ui::buddybar_hwnd()
-                        })
-                        && let Some(hwnd) = ui::buddybar_hwnd()
-                    {
-                        activate_window(HWND(hwnd as *mut _), true);
-                        ui::focus_buddybar_search();
+                        });
+                        if matches && let Some(hwnd) = ui::buddybar_hwnd() {
+                            activate_window(HWND(hwnd as *mut _), true);
+                            ui::focus_buddybar_search();
+                        } else if foreground.is_some() {
+                            close_buddybar();
+                        }
                     }
                 },
             );
         });
+    } else {
+        with_runtime(|runtime| runtime.buddybar_activating = false);
     }
 }
 
@@ -6959,6 +6970,35 @@ fn notification_pixels(value: i32, dpi: u32) -> i32 {
     ((i64::from(value) * i64::from(dpi)) / 96).clamp(1, i64::from(i32::MAX)) as i32
 }
 
+fn theme_colorref(rgb: [u8; 3]) -> COLORREF {
+    COLORREF(u32::from(rgb[0]) | (u32::from(rgb[1]) << 8) | (u32::from(rgb[2]) << 16))
+}
+
+fn mix_theme_color(base: [u8; 3], other: [u8; 3], factor: f32) -> [u8; 3] {
+    let factor = factor.clamp(0.0, 1.0);
+    let mix = |left: u8, right: u8| {
+        (f32::from(left) * factor + f32::from(right) * (1.0 - factor)).round() as u8
+    };
+    [
+        mix(base[0], other[0]),
+        mix(base[1], other[1]),
+        mix(base[2], other[2]),
+    ]
+}
+
+fn refresh_script_notification_theme() {
+    SCRIPT_NOTIFICATION.with(|slot| {
+        if let Some(notification) = slot.borrow().as_ref()
+            && !notification.text.is_empty()
+            && unsafe { IsWindow(Some(notification.hwnd)) }.as_bool()
+        {
+            unsafe {
+                let _ = InvalidateRect(Some(notification.hwnd), None, true);
+            }
+        }
+    });
+}
+
 unsafe extern "system" fn script_notification_window_proc(
     hwnd: HWND,
     message: u32,
@@ -6993,22 +7033,38 @@ unsafe extern "system" fn script_notification_window_proc(
             }
             let mut area = RECT::default();
             if unsafe { GetClientRect(hwnd, &mut area) }.is_ok() {
-                let background = unsafe { CreateSolidBrush(COLORREF(0x001d1411)) };
-                let accent = unsafe { CreateSolidBrush(COLORREF(0x00ffaf9e)) };
+                let (dark, accent) = ui::current_theme_palette();
+                let background_rgb = if dark {
+                    [0x11, 0x14, 0x1d]
+                } else {
+                    [0xf1, 0xf4, 0xfa]
+                };
+                let body_rgb = if dark {
+                    [0xf0, 0xf2, 0xf8]
+                } else {
+                    [0x1e, 0x29, 0x3b]
+                };
+                let accent_text = if dark {
+                    mix_theme_color(accent, [0xff, 0xff, 0xff], 0.66)
+                } else {
+                    mix_theme_color(accent, [0x00, 0x00, 0x00], 0.72)
+                };
+                let background = unsafe { CreateSolidBrush(theme_colorref(background_rgb)) };
+                let accent_brush = unsafe { CreateSolidBrush(theme_colorref(accent_text)) };
                 if !background.0.is_null() {
                     unsafe {
                         FillRect(dc, &area, background);
                         let _ = DeleteObject(HGDIOBJ(background.0));
                     }
                 }
-                if !accent.0.is_null() {
+                if !accent_brush.0.is_null() {
                     let stripe = RECT {
                         right: notification_pixels(3, content.as_ref().map_or(96, |(_, dpi)| *dpi)),
                         ..area
                     };
                     unsafe {
-                        FillRect(dc, &stripe, accent);
-                        let _ = DeleteObject(HGDIOBJ(accent.0));
+                        FillRect(dc, &stripe, accent_brush);
+                        let _ = DeleteObject(HGDIOBJ(accent_brush.0));
                     }
                 }
                 if let Some((text, dpi)) = content {
@@ -7037,7 +7093,7 @@ unsafe extern "system" fn script_notification_window_proc(
                     };
                     unsafe {
                         SetBkMode(dc, TRANSPARENT);
-                        SetTextColor(dc, COLORREF(0x00ffaf9e));
+                        SetTextColor(dc, theme_colorref(accent_text));
                     }
                     let left = notification_pixels(16, dpi);
                     let mut title_area = RECT {
@@ -7050,7 +7106,7 @@ unsafe extern "system" fn script_notification_window_proc(
                         crate::lang::t("Notifica script").encode_utf16().collect();
                     unsafe {
                         DrawTextW(dc, &mut title, &mut title_area, DT_NOPREFIX | DT_SINGLELINE);
-                        SetTextColor(dc, COLORREF(0x00f8fff0));
+                        SetTextColor(dc, theme_colorref(body_rgb));
                     }
                     let mut message_area = RECT {
                         left,
@@ -7216,6 +7272,7 @@ fn show_script_notification(text: &str) -> Result<(), ()> {
 fn close_buddybar() {
     with_runtime(|runtime| {
         runtime.buddybar_visible = false;
+        runtime.buddybar_activating = false;
         runtime.buddybar_query.clear();
         runtime.buddybar_targets.clear();
         runtime.buddybar_selected = 0;
@@ -11229,13 +11286,32 @@ unsafe extern "system" fn win_event(
     }
     if event == EVENT_SYSTEM_FOREGROUND {
         let history_window = ui::history_hwnd();
+        let buddybar_window = ui::buddybar_hwnd();
         // Foreground events can arrive late; check the current window, not the event's stale HWND.
         let foreground = app_foreground().map(|id| id.0);
-        let activating = with_runtime(|runtime| runtime.history_activating);
-        let close =
-            history_foreground_closes(activating, history_is_open(), history_window, foreground);
+        let (history_activating, buddybar_activating, buddybar_visible) = with_runtime(|runtime| {
+            (
+                runtime.history_activating,
+                runtime.buddybar_activating,
+                runtime.buddybar_visible,
+            )
+        });
+        let close = history_foreground_closes(
+            history_activating,
+            history_is_open(),
+            history_window,
+            foreground,
+        );
         if close {
             close_history();
+        }
+        if buddybar_foreground_closes(
+            buddybar_activating,
+            buddybar_visible,
+            buddybar_window,
+            foreground,
+        ) {
+            close_buddybar();
         }
     }
     let foreground = if event == EVENT_SYSTEM_FOREGROUND {
@@ -11261,6 +11337,15 @@ fn history_foreground_closes(
     foreground_window: Option<isize>,
 ) -> bool {
     !activating && history_should_close(history_open, history_window, foreground_window)
+}
+
+fn buddybar_foreground_closes(
+    activating: bool,
+    buddybar_visible: bool,
+    buddybar_window: Option<isize>,
+    foreground_window: Option<isize>,
+) -> bool {
+    !activating && buddybar_visible && foreground_window != buddybar_window
 }
 
 fn timer_fired() {
@@ -12249,6 +12334,29 @@ mod tests {
         assert!(history_foreground_closes(false, true, Some(10), Some(20)));
         assert!(!history_foreground_closes(false, true, Some(10), Some(10)));
         assert!(!history_foreground_closes(false, false, Some(10), Some(20)));
+    }
+
+    #[test]
+    fn buddybar_closes_when_foreground_leaves_it() {
+        assert!(!buddybar_foreground_closes(true, true, Some(10), Some(20)));
+        assert!(!buddybar_foreground_closes(false, true, Some(10), Some(10)));
+        assert!(!buddybar_foreground_closes(
+            false,
+            false,
+            Some(10),
+            Some(20)
+        ));
+        assert!(buddybar_foreground_closes(false, true, Some(10), Some(20)));
+        assert!(buddybar_foreground_closes(false, true, Some(10), None));
+    }
+
+    #[test]
+    fn notification_theme_colors_mix_toward_white_or_black() {
+        assert_eq!(
+            mix_theme_color([0x00, 0x80, 0xff], [0xff, 0xff, 0xff], 0.5),
+            [128, 192, 255]
+        );
+        assert_eq!(theme_colorref([0x11, 0x14, 0x1d]).0, 0x001d1411);
     }
 
     #[test]

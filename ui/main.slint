@@ -3392,9 +3392,20 @@
         in property<int> value;
         in property<int> minimum;
         in property<int> maximum;
+        in property<int> step: 1;
         callback changed(int);
 
         height: 22px;
+        function value-at(position: length) -> int {
+            let track = max(1px, root.width - 16px);
+            let ratio = clamp((position - 8px) / track, 0.0, 1.0);
+            let step = max(1, root.step);
+            return clamp(
+                root.minimum + round(ratio * (root.maximum - root.minimum) / step) * step,
+                root.minimum,
+                root.maximum
+            );
+        }
         property<float> ratio: clamp(
             (root.value - root.minimum) / max(1, root.maximum - root.minimum),
             0.0,
@@ -3429,15 +3440,11 @@
         area := TouchArea {
             mouse-cursor: pointer;
             clicked => {
-                root.changed(round(root.minimum
-                    + clamp(self.mouse-x / root.width, 0.0, 1.0)
-                        * (root.maximum - root.minimum)));
+                root.changed(root.value-at(self.mouse-x));
             }
             moved => {
                 if (self.pressed) {
-                    root.changed(round(root.minimum
-                        + clamp(self.mouse-x / root.width, 0.0, 1.0)
-                            * (root.maximum - root.minimum)));
+                    root.changed(root.value-at(self.mouse-x));
                 }
             }
         }
@@ -4402,6 +4409,7 @@
                                             }
                                             SettingsSlider {
                                                 width: 100%;
+                                                step: 50;
                                                 value: root.hold-delay;
                                                 minimum: 200;
                                                 maximum: 1000;
@@ -4463,6 +4471,7 @@
                                             }
                                             SettingsSlider {
                                                 width: 100%;
+                                                step: 5;
                                                 value: root.overlay-scale;
                                                 minimum: 75;
                                                 maximum: 125;
@@ -6258,7 +6267,7 @@
                                                     Text { text: @tr("Data"); color: Theme.text-muted; font-size: 11px; vertical-alignment: center; }
                                                     ManagerButton { width: 110px; height: 29px; label: "GG/MM/AAAA"; selected: root.expansion-date-format == "short"; clicked => { root.action(50, 0, "", ""); } }
                                                     ManagerButton { width: 110px; height: 29px; label: "AAAA-MM-GG"; selected: root.expansion-date-format == "iso"; clicked => { root.action(50, 1, "", ""); } }
-                                                    ManagerButton { width: 105px; height: 29px; label: @tr("Giorno mese anno"); selected: root.expansion-date-format == "long"; clicked => { root.action(50, 2, "", ""); } }
+                                                    ManagerButton { width: 132px; height: 29px; label: @tr("Giorno mese anno"); selected: root.expansion-date-format == "long"; clicked => { root.action(50, 2, "", ""); } }
                                                 }
                                                 HorizontalLayout {
                                                     spacing: 7px;
@@ -6524,8 +6533,8 @@
             }
             WindowFooter {
                 width: 100%;
-                keys: ["Esc", @tr("Salvataggio")];
-                labels: [@tr("chiude"), @tr("immediato")];
+                keys: ["Esc"];
+                labels: [@tr("chiude")];
             }
         }
 

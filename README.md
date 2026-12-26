@@ -33,7 +33,7 @@ Esc to cancel.
 
 Press **Ctrl+\** to open Buddybar on the monitor of the active app. Type to
 search ShortcutBuddy actions, clipboard history, snippets and installed apps;
-use ↑/↓ to select, Enter to execute, or Esc to close. Expanded mode shows
+use ↑/↓ to select, Enter to execute, Esc or clicking outside closes it. Expanded mode shows
 results immediately; compact mode waits until you type. Buddybar is enabled
 by default. Settings → Buddybar controls the mode, search sources and whether
 it closes after execution; Settings → Tasti globali changes its hotkey.

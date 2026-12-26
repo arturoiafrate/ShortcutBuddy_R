@@ -408,6 +408,10 @@ pub(crate) fn theme_is_dark() -> bool {
     THEME_PALETTE.with(|theme| theme.borrow().0)
 }
 
+pub(crate) fn current_theme_palette() -> (bool, [u8; 3]) {
+    THEME_PALETTE.with(|theme| *theme.borrow())
+}
+
 pub(crate) fn set_theme_palette(dark: bool, accent: [u8; 3]) {
     THEME_PALETTE.with(|theme| *theme.borrow_mut() = (dark, accent));
     refresh_theme();

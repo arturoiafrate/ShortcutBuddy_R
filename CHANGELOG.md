@@ -19,7 +19,11 @@
   Catalog, Clipboard/Snippet manager, the shortcut overlay and the window
   picker use consistent rounded window frames. Personal text-expansion row
   actions align with their text, the shortcut overlay no longer shows the
-  "LIVE" badge, and the search hint badge is vertically centred.
+  "LIVE" badge, and the search hint badge is vertically centred. The script
+  notification bubbles now follow the selected light or dark theme; clicking
+  outside Buddybar closes it like Esc; the activation-delay slider snaps to its
+  50 ms steps so clicks and drags register every time; the date-format buttons
+  fit their labels; and the Settings footer only shows its Esc shortcut.
 
 - Require approval for new or changed Buddybar scripts. Existing JavaScript
   scripts retain execution access without automatically receiving new API
