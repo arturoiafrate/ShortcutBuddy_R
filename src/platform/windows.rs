@@ -3794,7 +3794,7 @@ fn choose_file_search_root() {
 fn add_file_search_root(path: &str) {
     with_runtime(|runtime| {
         let mut candidate = runtime.settings.clone();
-        match candidate.file_search_roots.add(&path) {
+        match candidate.file_search_roots.add(path) {
             Ok(()) => {
                 let json = candidate.file_search_roots.to_json();
                 save_settings_candidate(runtime, candidate, settings::FILE_SEARCH_ROOTS_KEY, &json);
@@ -8148,7 +8148,7 @@ fn refresh_buddybar_view() {
         if let Some(tail) =
             crate::command::prefix_tail(&query, &runtime.settings.buddybar_file_search_prefix)
         {
-            let mut message = String::new();
+            let mut message;
             if !runtime.settings.buddybar_file_search_enabled {
                 message = crate::lang::t(
                     "Attiva Ricerca file in Impostazioni → Buddybar → Azioni disponibili.",
@@ -8894,22 +8894,33 @@ fn load_everything_api() -> Option<EverythingApi> {
         .collect();
     let module = unsafe { LoadLibraryW(windows::core::PCWSTR(wide.as_ptr())) }.ok()?;
     let symbol = |name: windows::core::PCSTR| unsafe { GetProcAddress(module, name) };
+    type SetSearch = unsafe extern "system" fn(*const u16);
+    type SetRequestFlags = unsafe extern "system" fn(u32);
+    type SetMax = unsafe extern "system" fn(u32);
+    type Reset = unsafe extern "system" fn();
+    type Query = unsafe extern "system" fn(i32) -> i32;
+    type NumResults = unsafe extern "system" fn() -> u32;
+    type FullPath = unsafe extern "system" fn(u32, *mut u16, u32) -> u32;
+    type IsDbLoaded = unsafe extern "system" fn() -> i32;
     // SAFETY: every export below is declared by the Everything SDK with these signatures.
-    let set_search =
+    let set_search: SetSearch =
         unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_SetSearchW"))?) };
-    let set_request_flags =
+    let set_request_flags: SetRequestFlags =
         unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_SetRequestFlags"))?) };
-    let set_max = unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_SetMax"))?) };
-    let reset = unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_Reset"))?) };
-    let query = unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_QueryW"))?) };
-    let get_num_results =
+    let set_max: SetMax =
+        unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_SetMax"))?) };
+    let reset: Reset =
+        unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_Reset"))?) };
+    let query: Query =
+        unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_QueryW"))?) };
+    let get_num_results: NumResults =
         unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_GetNumResults"))?) };
-    let get_full_path = unsafe {
+    let get_full_path: FullPath = unsafe {
         std::mem::transmute(symbol(windows::core::s!(
             "Everything_GetResultFullPathNameW"
         ))?)
     };
-    let is_db_loaded =
+    let is_db_loaded: IsDbLoaded =
         unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_IsDBLoaded"))?) };
     Some(EverythingApi {
         set_search,

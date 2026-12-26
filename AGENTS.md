@@ -101,7 +101,10 @@ for that step.
 Clipboard pins and expiration are complete. Clipboard image snapshots are also
 implemented: PNG is stored encrypted at rest and restored as registered `PNG`
 plus a 24-bit `CF_DIB` fallback, with the same limits, pin and exclusion rules
-as text. Profile export/import is deferred. File lists, sync and plugins are
+as text. Buddybar file search (`.find`) is implemented with a live walk of the
+configured folders and an optional Everything backend; the Everything adapter
+needs a manual check on a machine where Everything is installed and running.
+Profile export/import is deferred. File lists, sync and plugins are
 outside the first Windows release.
 
 ## Development checks

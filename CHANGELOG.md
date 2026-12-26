@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Add the optional File search module to Buddybar in Settings → Buddybar →
+  Available actions. It is enabled by default with the `.find` prefix and
+  searches the configured folders (Desktop, Documents and Downloads by default;
+  add or remove folders with the native picker) using a debounced live walk of
+  the internal engine, or the optional Voidtools Everything backend when
+  selected. Enter opens the selected file or folder in its default application;
+  missing or unavailable Everything shows a message. Prefixes share the same
+  registry as the other actions.
+
 - Add per-command provider selection to `.ask` and `.search`: use
   `.ask @chatgpt <question>` (aliases `@openai`, `@opencode`/`@go`, `@claude`,
   `@gemini`) or `.search @google <text>` (alias `@duckduckgo`/`@ddg`) for one

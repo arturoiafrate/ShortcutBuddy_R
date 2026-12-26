@@ -868,6 +868,53 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "No AI provider matches @{}.",
     ),
     ("Provider AI sconosciuto: @{}.", "Unknown AI provider: @{}."),
+    // File search
+    ("Interno", "Internal"),
+    ("Scegli cartella da cercare", "Choose a folder to search"),
+    (
+        "La cartella selezionata non esiste più.",
+        "The selected folder no longer exists.",
+    ),
+    (
+        "Questa cartella è già nell’elenco o è contenuta in un’altra.",
+        "This folder is already in the list or is inside another one.",
+    ),
+    ("Cartella non valida.", "Invalid folder."),
+    (
+        "Attiva Ricerca file in Impostazioni → Buddybar → Azioni disponibili.",
+        "Enable File search in Settings → Buddybar → Available actions.",
+    ),
+    (
+        "Scrivi il nome di un file o di una cartella dopo il prefisso e uno spazio.",
+        "Write a file or folder name after the prefix and a space.",
+    ),
+    (
+        "Il testo da cercare è troppo lungo (massimo 200 caratteri).",
+        "The search text is too long (maximum 200 characters).",
+    ),
+    (
+        "Impossibile aprire l’elemento selezionato.",
+        "Could not open the selected item.",
+    ),
+    ("FILE E CARTELLE", "FILES AND FOLDERS"),
+    (
+        "Nessun file o cartella corrispondente.",
+        "No matching file or folder.",
+    ),
+    ("Ricerca in corso…", "Searching…"),
+    (
+        "Ricerca file non disponibile.",
+        "File search is unavailable.",
+    ),
+    (
+        "Everything non è installato (Everything64.dll non trovata).",
+        "Everything is not installed (Everything64.dll not found).",
+    ),
+    (
+        "Everything non è in esecuzione.",
+        "Everything is not running.",
+    ),
+    ("Everything non risponde.", "Everything is not responding."),
 ];
 
 #[cfg(test)]

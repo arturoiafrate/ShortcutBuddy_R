@@ -952,3 +952,27 @@ msgstr "Light"
 
 msgid "Scuro"
 msgstr "Dark"
+
+msgid "Dettagli Ricerca file"
+msgstr "File search details"
+
+msgid "Ricerca file"
+msgstr "File search"
+
+msgid "Trova file e cartelle nelle cartelle scelte."
+msgstr "Find files and folders in the chosen folders."
+
+msgid "L’indice interno cerca subito; Everything richiede l’app installata e in esecuzione."
+msgstr "The internal engine searches immediately; Everything requires the installed app to be running."
+
+msgid "Prefisso ricerca file"
+msgstr "File search prefix"
+
+msgid "Aggiungi cartella…"
+msgstr "Add folder…"
+
+msgid "Nella Buddybar scrivi il nome o una parte del percorso dopo il prefisso e uno spazio."
+msgstr "In Buddybar, write a name or part of a path after the prefix and a space."
+
+msgid "Nessuna cartella configurata."
+msgstr "No folder configured."

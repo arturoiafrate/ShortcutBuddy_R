@@ -100,6 +100,25 @@ Tab completes `@name `, and Enter on a list row inserts the reference without
 searching. Unknown engine references show an error. `@` is only treated as a
 reference as the first token after the prefix.
 
+**File search:** In Settings → Buddybar → Available actions, **File search**
+is enabled by default and uses the internal engine (`.find` prefix, editable).
+Expand its row to choose the engine, change the prefix and manage the folders
+to search. Default folders are Desktop, Documents and Downloads; use **Add
+folder…** to pick one with the native Windows picker. A folder already in the
+list, or inside one already listed, is rejected; adding a parent folder replaces
+the listed children. Type `.find <name>` in Buddybar and press Enter on a
+result to open the file with its default application or the folder in Explorer;
+Buddybar closes according to **Close after execution**. Every whitespace-separated
+token must appear in the name or path (case-insensitive); results whose name
+matches come first, then shorter paths, up to 50 rows. Typing again cancels the
+previous search after a short debounce; the internal engine walks the listed
+folders live, stores nothing and skips symlinks and unreadable folders. The
+optional **Everything** engine uses a running Voidtools Everything through its
+SDK DLL (`Everything64.dll` from the installation registry entry or Program
+Files) and limits each configured folder to a `path:` query; if Everything is
+missing or not running, Buddybar shows an error and nothing is launched. Prefixes
+are unique across Shell, Script, AI, Web search and File search.
+
 **Scripts:** In Settings → Buddybar → Available actions, enable **Script**
 independently of Shell and expand its row to change the `.exec` prefix or manage
 saved JavaScript and PowerShell 7 scripts. Type `.exec ` to list scripts, then
