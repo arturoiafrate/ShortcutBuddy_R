@@ -276,8 +276,9 @@ enum BuddybarTarget {
     Shell(Option<String>),
     InlineShell(String),
     Script(i64, Vec<String>),
-    Ask(String),
-    WebSearch(String),
+    Ask(crate::ai::AiProvider, String),
+    WebSearch(crate::search::SearchEngine, String),
+    CompleteReference(String),
     ExpansionBuiltin(&'static str),
     Expansion(i64),
     Catalog,
@@ -2036,13 +2037,17 @@ fn finish_settings_action() {
     }
 }
 
-fn active_ai_model(settings: &settings::Settings) -> &str {
-    match settings.buddybar_ai_provider {
+fn ai_model_for(settings: &settings::Settings, provider: crate::ai::AiProvider) -> &str {
+    match provider {
         crate::ai::AiProvider::OpenAi => &settings.buddybar_ai_model,
         crate::ai::AiProvider::OpenCodeGo => &settings.ai_opencode_model,
         crate::ai::AiProvider::Claude => &settings.ai_claude_model,
         crate::ai::AiProvider::Gemini => &settings.ai_gemini_model,
     }
+}
+
+fn active_ai_model(settings: &settings::Settings) -> &str {
+    ai_model_for(settings, settings.buddybar_ai_provider)
 }
 
 fn settings_save_error() -> &'static str {
@@ -3869,13 +3874,10 @@ fn save_expansion(name: &str, content: &str) -> Result<(), &'static str> {
     }
 }
 
-fn open_web_search(query: String) {
-    let (engine, close) = with_runtime(|runtime| {
+fn open_web_search(engine: crate::search::SearchEngine, query: String) {
+    let close = with_runtime(|runtime| {
         runtime.buddybar_web_search_failed = false;
-        (
-            runtime.settings.buddybar_web_search_engine,
-            runtime.settings.buddybar_close_after_execution(),
-        )
+        runtime.settings.buddybar_close_after_execution()
     });
     let url = crate::search::search_url(engine, &query);
     if app_open_uri(&url).is_err() {
@@ -3886,6 +3888,53 @@ fn open_web_search(query: String) {
     } else {
         refresh_buddybar_view();
     }
+}
+
+fn reference_completion(runtime: &Runtime, query: &str) -> String {
+    fn completing(tail: &str) -> Option<&str> {
+        match crate::command::reference_input(tail) {
+            crate::command::ReferenceInput::Completing { partial } if !partial.is_empty() => {
+                Some(partial)
+            }
+            _ => None,
+        }
+    }
+    for prefix in [
+        runtime.settings.buddybar_web_search_prefix.as_str(),
+        runtime.settings.buddybar_web_search_quick_prefix.as_str(),
+    ] {
+        if let Some(partial) = crate::command::prefix_tail(query, prefix).and_then(completing) {
+            for engine in crate::search::SearchEngine::ALL {
+                if engine.reference_matches(partial)
+                    && let Some(suffix) = engine
+                        .reference_completion(partial)
+                        .filter(|suffix| !suffix.is_empty())
+                {
+                    return suffix;
+                }
+            }
+        }
+    }
+    if let Some(partial) = crate::command::prefix_tail(query, &runtime.settings.buddybar_ai_prefix)
+        .and_then(completing)
+    {
+        for provider in crate::ai::AiProvider::ALL {
+            if runtime
+                .history
+                .ai_api_key(provider)
+                .ok()
+                .flatten()
+                .is_some()
+                && provider.reference_matches(partial)
+                && let Some(suffix) = provider
+                    .reference_completion(partial)
+                    .filter(|suffix| !suffix.is_empty())
+            {
+                return suffix;
+            }
+        }
+    }
+    String::new()
 }
 
 fn refresh_buddybar_after_shell_setting() {
@@ -7931,124 +7980,371 @@ fn refresh_buddybar_view() {
             view.inline = inline;
             return (query, 0, compact, rows, view);
         }
-        let search_request =
-            crate::command::parse_command(&query, &runtime.settings.buddybar_web_search_prefix)
-                .map(|text| (&runtime.settings.buddybar_web_search_prefix, text))
+        let search_match =
+            crate::command::prefix_tail(&query, &runtime.settings.buddybar_web_search_prefix)
+                .map(|tail| (&runtime.settings.buddybar_web_search_prefix, tail))
                 .or_else(|| {
-                    crate::command::parse_command(
+                    crate::command::prefix_tail(
                         &query,
                         &runtime.settings.buddybar_web_search_quick_prefix,
                     )
-                    .map(|text| (&runtime.settings.buddybar_web_search_quick_prefix, text))
+                    .map(|tail| (&runtime.settings.buddybar_web_search_quick_prefix, tail))
                 });
-        if let Some((prefix, text)) = search_request {
-            let invalid_message = if !runtime.settings.buddybar_web_search_enabled {
-                crate::lang::t(
-                    "Attiva Ricerca web in Impostazioni → Buddybar → Azioni disponibili.",
-                )
-                .to_owned()
-            } else if text.is_empty() {
-                crate::lang::tf(
-                    "Scrivi il testo da cercare dopo {} e lo spazio.",
-                    std::slice::from_ref(prefix),
-                )
-            } else if text.chars().count() > crate::search::MAX_QUERY_CHARS {
-                crate::lang::tf(
-                    "Il testo da cercare è troppo lungo (massimo {} caratteri).",
-                    &[crate::search::MAX_QUERY_CHARS.to_string()],
-                )
-            } else {
-                String::new()
-            };
-            let valid = invalid_message.is_empty();
-            let message = if !valid {
-                invalid_message
-            } else if runtime.buddybar_web_search_failed {
-                crate::lang::t("Impossibile aprire il browser predefinito.").to_owned()
-            } else {
-                String::new()
-            };
-            if valid {
-                let engine = runtime.settings.buddybar_web_search_engine;
-                targets.push(BuddybarTarget::WebSearch(text.to_owned()));
-                rows.push(BuddybarRowView {
-                    title: crate::lang::tf(
-                        "Cerca \"{}\" con {}",
-                        &[text.to_owned(), engine.label().to_owned()],
+        if let Some((prefix, tail)) = search_match {
+            if !runtime.settings.buddybar_web_search_enabled {
+                runtime.buddybar_targets.clear();
+                runtime.buddybar_selected = 0;
+                let mut view = buddybar_shell_view(
+                    runtime,
+                    crate::lang::t(
+                        "Attiva Ricerca web in Impostazioni → Buddybar → Azioni disponibili.",
                     ),
-                    detail: crate::lang::t("Apre il risultato nel browser predefinito.").into(),
-                    target: 0,
-                    kind: 6,
-                    section: crate::lang::t("RICERCA WEB").into(),
-                    section_start: true,
-                    icon: None,
-                    glyph: "?".into(),
-                });
+                );
+                view.request = true;
+                view.inline = true;
+                view.listing = true;
+                return (query, 0, compact, rows, view);
             }
-            runtime.buddybar_targets = targets;
-            runtime.buddybar_selected = 0;
-            let mut view = buddybar_shell_view(runtime, &message);
-            view.request = true;
-            view.inline = true;
-            view.listing = !valid;
-            return (query, 0, compact, rows, view);
-        }
-        if let Some(question) =
-            crate::command::parse_command(&query, &runtime.settings.buddybar_ai_prefix)
-        {
-            let message = if !runtime.settings.buddybar_ai_enabled {
-                crate::lang::t("Attiva AI in Impostazioni → Buddybar → Azioni disponibili.")
-                    .to_owned()
-            } else if question.is_empty() {
-                crate::lang::tf(
-                    "Scrivi una domanda dopo {} e lo spazio.",
-                    std::slice::from_ref(&runtime.settings.buddybar_ai_prefix),
-                )
-            } else if question.chars().count() > crate::ai::MAX_QUESTION_CHARS {
-                crate::lang::tf(
-                    "La domanda è troppo lunga (massimo {} caratteri).",
-                    &[crate::ai::MAX_QUESTION_CHARS.to_string()],
-                )
-            } else if active_ai_model(&runtime.settings).trim().is_empty() {
-                crate::lang::t(
-                    "Configura il modello AI in Impostazioni → Buddybar → Azioni disponibili.",
-                )
-                .to_owned()
-            } else {
-                let provider = runtime.settings.buddybar_ai_provider;
-                match runtime.history.ai_api_key(provider) {
-                    Ok(Some(_)) => {
-                        let model = active_ai_model(&runtime.settings).to_owned();
-                        targets.push(BuddybarTarget::Ask(question.to_owned()));
+            let input = crate::command::reference_input(tail);
+            let mut message = String::new();
+            let mut completion = String::new();
+            match input {
+                crate::command::ReferenceInput::List
+                | crate::command::ReferenceInput::Completing { .. } => {
+                    let (partial, list_all) = match input {
+                        crate::command::ReferenceInput::List => ("", true),
+                        crate::command::ReferenceInput::Completing { partial } => (partial, false),
+                        _ => unreachable!(),
+                    };
+                    for (index, engine) in crate::search::SearchEngine::ALL
+                        .into_iter()
+                        .filter(|engine| engine.reference_matches(partial))
+                        .enumerate()
+                    {
+                        let suffix = engine.reference_completion(partial);
+                        let new_query = if list_all {
+                            format!("{} @{} ", &query[..prefix.len()], engine.command_names()[0])
+                        } else {
+                            format!("{}{} ", query, suffix.as_deref().unwrap_or(""))
+                        };
+                        if index == 0
+                            && !list_all
+                            && !partial.is_empty()
+                            && let Some(suffix) = suffix.filter(|suffix| !suffix.is_empty())
+                        {
+                            completion = suffix;
+                        }
+                        targets.push(BuddybarTarget::CompleteReference(new_query));
                         rows.push(BuddybarRowView {
-                            title: question.to_owned(),
-                            detail: crate::lang::tf(
-                                "Chiedi a {} con il modello {}",
-                                &[provider.label().to_owned(), model],
+                            title: format!("@{}", engine.command_names()[0]),
+                            detail: engine.label().into(),
+                            target: (targets.len() - 1) as i32,
+                            kind: 6,
+                            section: crate::lang::t("RICERCA WEB").into(),
+                            section_start: index == 0,
+                            icon: None,
+                            glyph: "@".into(),
+                        });
+                    }
+                    if rows.is_empty() {
+                        message = crate::lang::tf(
+                            "Nessun motore di ricerca corrispondente a @{}.",
+                            &[partial.to_owned()],
+                        );
+                    }
+                }
+                crate::command::ReferenceInput::Resolved { name, rest } => {
+                    if let Some(engine) = crate::search::SearchEngine::from_command_name(name) {
+                        if rest.is_empty() {
+                            message = crate::lang::tf(
+                                "Scrivi il testo da cercare dopo @{}.",
+                                &[engine.command_names()[0].to_owned()],
+                            );
+                        } else if rest.chars().count() > crate::search::MAX_QUERY_CHARS {
+                            message = crate::lang::tf(
+                                "Il testo da cercare è troppo lungo (massimo {} caratteri).",
+                                &[crate::search::MAX_QUERY_CHARS.to_string()],
+                            );
+                        } else {
+                            if runtime.buddybar_web_search_failed {
+                                message =
+                                    crate::lang::t("Impossibile aprire il browser predefinito.")
+                                        .to_owned();
+                            }
+                            targets.push(BuddybarTarget::WebSearch(engine, rest.to_owned()));
+                            rows.push(BuddybarRowView {
+                                title: crate::lang::tf(
+                                    "Cerca \"{}\" con {}",
+                                    &[rest.to_owned(), engine.label().to_owned()],
+                                ),
+                                detail: crate::lang::t(
+                                    "Apre il risultato nel browser predefinito.",
+                                )
+                                .into(),
+                                target: 0,
+                                kind: 6,
+                                section: crate::lang::t("RICERCA WEB").into(),
+                                section_start: true,
+                                icon: None,
+                                glyph: "?".into(),
+                            });
+                        }
+                    } else {
+                        message = crate::lang::tf(
+                            "Motore di ricerca sconosciuto: @{}.",
+                            &[name.to_owned()],
+                        );
+                    }
+                }
+                crate::command::ReferenceInput::Plain => {
+                    let text = tail.trim();
+                    if text.chars().count() > crate::search::MAX_QUERY_CHARS {
+                        message = crate::lang::tf(
+                            "Il testo da cercare è troppo lungo (massimo {} caratteri).",
+                            &[crate::search::MAX_QUERY_CHARS.to_string()],
+                        );
+                    } else {
+                        let engine = runtime.settings.buddybar_web_search_engine;
+                        if runtime.buddybar_web_search_failed {
+                            message = crate::lang::t("Impossibile aprire il browser predefinito.")
+                                .to_owned();
+                        }
+                        targets.push(BuddybarTarget::WebSearch(engine, text.to_owned()));
+                        rows.push(BuddybarRowView {
+                            title: crate::lang::tf(
+                                "Cerca \"{}\" con {}",
+                                &[text.to_owned(), engine.label().to_owned()],
                             ),
+                            detail: crate::lang::t("Apre il risultato nel browser predefinito.")
+                                .into(),
                             target: 0,
                             kind: 6,
-                            section: "AI".into(),
+                            section: crate::lang::t("RICERCA WEB").into(),
                             section_start: true,
                             icon: None,
-                            glyph: "AI".into(),
+                            glyph: "?".into(),
                         });
-                        String::new()
                     }
-                    Ok(None) => crate::lang::tf(
-                        "Inserisci la chiave API {} in Impostazioni → Buddybar → Azioni disponibili.",
-                        &[provider.label().to_owned()],
-                    ),
-                    Err(_) => crate::lang::t("Impossibile leggere la chiave API.").to_owned(),
                 }
-            };
+            }
+            let listing = !completion.is_empty()
+                || matches!(
+                    input,
+                    crate::command::ReferenceInput::List
+                        | crate::command::ReferenceInput::Completing { .. }
+                );
             runtime.buddybar_targets = targets;
-            runtime.buddybar_selected = 0;
+            let selected = runtime.buddybar_selected.min(rows.len().saturating_sub(1));
+            runtime.buddybar_selected = selected;
             let mut view = buddybar_shell_view(runtime, &message);
+            view.completion = completion;
             view.request = true;
             view.inline = true;
-            view.listing = true;
-            return (query, 0, compact, rows, view);
+            view.listing = listing;
+            return (query, selected, compact, rows, view);
+        }
+        if let Some(tail) =
+            crate::command::prefix_tail(&query, &runtime.settings.buddybar_ai_prefix)
+        {
+            if !runtime.settings.buddybar_ai_enabled {
+                runtime.buddybar_targets.clear();
+                runtime.buddybar_selected = 0;
+                let mut view = buddybar_shell_view(
+                    runtime,
+                    crate::lang::t("Attiva AI in Impostazioni → Buddybar → Azioni disponibili."),
+                );
+                view.request = true;
+                view.inline = true;
+                view.listing = true;
+                return (query, 0, compact, rows, view);
+            }
+            let input = crate::command::reference_input(tail);
+            let mut message = String::new();
+            let mut completion = String::new();
+            match input {
+                crate::command::ReferenceInput::List
+                | crate::command::ReferenceInput::Completing { .. } => {
+                    let (partial, list_all) = match input {
+                        crate::command::ReferenceInput::List => ("", true),
+                        crate::command::ReferenceInput::Completing { partial } => (partial, false),
+                        _ => unreachable!(),
+                    };
+                    for (index, provider) in crate::ai::AiProvider::ALL
+                        .into_iter()
+                        .filter(|provider| {
+                            runtime
+                                .history
+                                .ai_api_key(*provider)
+                                .ok()
+                                .flatten()
+                                .is_some()
+                                && provider.reference_matches(partial)
+                        })
+                        .enumerate()
+                    {
+                        let suffix = provider.reference_completion(partial);
+                        let new_query = if list_all {
+                            format!(
+                                "{} @{} ",
+                                &query[..runtime.settings.buddybar_ai_prefix.len()],
+                                provider.command_names()[0]
+                            )
+                        } else {
+                            format!("{}{} ", query, suffix.as_deref().unwrap_or(""))
+                        };
+                        if index == 0
+                            && !list_all
+                            && !partial.is_empty()
+                            && let Some(suffix) = suffix.filter(|suffix| !suffix.is_empty())
+                        {
+                            completion = suffix;
+                        }
+                        let model = ai_model_for(&runtime.settings, provider);
+                        let detail = if model.trim().is_empty() {
+                            provider.label().to_owned()
+                        } else {
+                            format!("{} · {}", provider.label(), model)
+                        };
+                        targets.push(BuddybarTarget::CompleteReference(new_query));
+                        rows.push(BuddybarRowView {
+                            title: format!("@{}", provider.command_names()[0]),
+                            detail,
+                            target: (targets.len() - 1) as i32,
+                            kind: 6,
+                            section: "AI".into(),
+                            section_start: index == 0,
+                            icon: None,
+                            glyph: "@".into(),
+                        });
+                    }
+                    if rows.is_empty() {
+                        message = if partial.is_empty() {
+                            crate::lang::t(
+                                "Nessun provider AI configurato. Aggiungi una chiave API in Impostazioni → Buddybar → Azioni disponibili.",
+                            )
+                            .to_owned()
+                        } else {
+                            crate::lang::tf(
+                                "Nessun provider AI corrispondente a @{}.",
+                                &[partial.to_owned()],
+                            )
+                        };
+                    }
+                }
+                crate::command::ReferenceInput::Resolved { name, rest } => {
+                    if let Some(provider) = crate::ai::AiProvider::from_command_name(name) {
+                        let model = ai_model_for(&runtime.settings, provider).trim().to_owned();
+                        if rest.is_empty() {
+                            message = crate::lang::tf(
+                                "Scrivi la domanda dopo @{}.",
+                                &[provider.command_names()[0].to_owned()],
+                            );
+                        } else if rest.chars().count() > crate::ai::MAX_QUESTION_CHARS {
+                            message = crate::lang::tf(
+                                "La domanda è troppo lunga (massimo {} caratteri).",
+                                &[crate::ai::MAX_QUESTION_CHARS.to_string()],
+                            );
+                        } else if model.is_empty() {
+                            message = crate::lang::t(
+                                "Configura il modello AI in Impostazioni → Buddybar → Azioni disponibili.",
+                            )
+                            .to_owned();
+                        } else {
+                            match runtime.history.ai_api_key(provider) {
+                                Ok(Some(_)) => {
+                                    targets.push(BuddybarTarget::Ask(provider, rest.to_owned()));
+                                    rows.push(BuddybarRowView {
+                                        title: rest.to_owned(),
+                                        detail: crate::lang::tf(
+                                            "Chiedi a {} con il modello {}",
+                                            &[provider.label().to_owned(), model],
+                                        ),
+                                        target: 0,
+                                        kind: 6,
+                                        section: "AI".into(),
+                                        section_start: true,
+                                        icon: None,
+                                        glyph: "AI".into(),
+                                    });
+                                }
+                                Ok(None) => {
+                                    message = crate::lang::tf(
+                                        "Inserisci la chiave API {} in Impostazioni → Buddybar → Azioni disponibili.",
+                                        &[provider.label().to_owned()],
+                                    );
+                                }
+                                Err(_) => {
+                                    message = crate::lang::t("Impossibile leggere la chiave API.")
+                                        .to_owned();
+                                }
+                            }
+                        }
+                    } else {
+                        message =
+                            crate::lang::tf("Provider AI sconosciuto: @{}.", &[name.to_owned()]);
+                    }
+                }
+                crate::command::ReferenceInput::Plain => {
+                    let question = tail.trim();
+                    let provider = runtime.settings.buddybar_ai_provider;
+                    let model = ai_model_for(&runtime.settings, provider).trim().to_owned();
+                    if question.chars().count() > crate::ai::MAX_QUESTION_CHARS {
+                        message = crate::lang::tf(
+                            "La domanda è troppo lunga (massimo {} caratteri).",
+                            &[crate::ai::MAX_QUESTION_CHARS.to_string()],
+                        );
+                    } else if model.is_empty() {
+                        message = crate::lang::t(
+                            "Configura il modello AI in Impostazioni → Buddybar → Azioni disponibili.",
+                        )
+                        .to_owned();
+                    } else {
+                        match runtime.history.ai_api_key(provider) {
+                            Ok(Some(_)) => {
+                                targets.push(BuddybarTarget::Ask(provider, question.to_owned()));
+                                rows.push(BuddybarRowView {
+                                    title: question.to_owned(),
+                                    detail: crate::lang::tf(
+                                        "Chiedi a {} con il modello {}",
+                                        &[provider.label().to_owned(), model],
+                                    ),
+                                    target: 0,
+                                    kind: 6,
+                                    section: "AI".into(),
+                                    section_start: true,
+                                    icon: None,
+                                    glyph: "AI".into(),
+                                });
+                            }
+                            Ok(None) => {
+                                message = crate::lang::tf(
+                                    "Inserisci la chiave API {} in Impostazioni → Buddybar → Azioni disponibili.",
+                                    &[provider.label().to_owned()],
+                                );
+                            }
+                            Err(_) => {
+                                message =
+                                    crate::lang::t("Impossibile leggere la chiave API.").to_owned();
+                            }
+                        }
+                    }
+                }
+            }
+            let listing = !completion.is_empty()
+                || matches!(
+                    input,
+                    crate::command::ReferenceInput::List
+                        | crate::command::ReferenceInput::Completing { .. }
+                );
+            runtime.buddybar_targets = targets;
+            let selected = runtime.buddybar_selected.min(rows.len().saturating_sub(1));
+            runtime.buddybar_selected = selected;
+            let mut view = buddybar_shell_view(runtime, &message);
+            view.completion = completion;
+            view.request = true;
+            view.inline = true;
+            view.listing = listing;
+            return (query, selected, compact, rows, view);
         }
         let search = query.trim().to_lowercase();
         if runtime.settings.buddybar_shell_enabled
@@ -8788,6 +9084,16 @@ fn execute_buddybar_selection(index: i32) {
             .and_then(|index| runtime.buddybar_targets.get(index).cloned())
     });
     match target {
+        Some(BuddybarTarget::CompleteReference(query)) => {
+            with_runtime(|runtime| {
+                runtime.buddybar_query = query;
+                runtime.buddybar_selected = 0;
+                runtime.buddybar_shell_launch_failed = false;
+                runtime.buddybar_web_search_failed = false;
+                cancel_inline_shell(runtime);
+            });
+            refresh_buddybar_view();
+        }
         Some(BuddybarTarget::Catalog) => {
             close_buddybar();
             open_catalog_editor();
@@ -8889,8 +9195,8 @@ fn execute_buddybar_selection(index: i32) {
             }
         }
         Some(BuddybarTarget::InlineShell(command)) => start_inline_shell(command),
-        Some(BuddybarTarget::Ask(question)) => start_ai_ask(question),
-        Some(BuddybarTarget::WebSearch(query)) => open_web_search(query),
+        Some(BuddybarTarget::Ask(provider, question)) => start_ai_ask(provider, question),
+        Some(BuddybarTarget::WebSearch(engine, query)) => open_web_search(engine, query),
         Some(BuddybarTarget::Script(id, args)) => start_buddybar_script(id, args),
         None => {}
     }
@@ -8987,24 +9293,23 @@ fn start_inline_shell(command: String) {
     }
 }
 
-fn start_ai_ask(question: String) {
+fn start_ai_ask(provider: crate::ai::AiProvider, question: String) {
     let question = question.trim().to_owned();
     if question.is_empty() {
         return;
     }
-    let (provider, model, api_key, session) = with_runtime(|runtime| {
+    let (model, api_key, session) = with_runtime(|runtime| {
         if let Some(previous) = runtime.ai_request.take() {
             previous.store(true, Ordering::Relaxed);
         }
-        let provider = runtime.settings.buddybar_ai_provider;
-        let model = active_ai_model(&runtime.settings).trim().to_owned();
+        let model = ai_model_for(&runtime.settings, provider).trim().to_owned();
         let api_key = runtime.history.ai_api_key(provider);
         let session = if provider == crate::ai::AiProvider::OpenCodeGo {
             Some(runtime.history.ai_opencode_session())
         } else {
             None
         };
-        (provider, model, api_key, session)
+        (model, api_key, session)
     });
     let api_key = match api_key {
         Ok(Some(key)) => key,

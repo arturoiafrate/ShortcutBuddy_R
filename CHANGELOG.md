@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add per-command provider selection to `.ask` and `.search`: use
+  `.ask @chatgpt <question>` (aliases `@openai`, `@opencode`/`@go`, `@claude`,
+  `@gemini`) or `.search @google <text>` (alias `@duckduckgo`/`@ddg`) for one
+  request without changing the configured default. Typing `.ask ` or
+  `.search `, or a partial `@` reference, lists the configured AI providers
+  (only those with a saved key) or search engines with ghost completion; Tab
+  completes `@name ` and Enter on a list row inserts the reference without
+  sending. Unknown references and unconfigured providers show a clear message.
+  Documentation is updated in the README and the IT/EN strings.
+
 - Add the optional Web search module to Buddybar in Settings → Buddybar →
   Available actions (after Shell). Choose DuckDuckGo (default) or Google from a
   dropdown and optionally change the `.search` and `?` prefixes. A space is

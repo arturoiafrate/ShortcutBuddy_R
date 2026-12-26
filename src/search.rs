@@ -49,6 +49,30 @@ impl SearchEngine {
             Self::Google => "https://www.google.com/search",
         }
     }
+
+    pub(crate) fn command_names(self) -> &'static [&'static str] {
+        match self {
+            Self::DuckDuckGo => &["duckduckgo", "ddg"],
+            Self::Google => &["google"],
+        }
+    }
+
+    pub(crate) fn from_command_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|engine| {
+            engine
+                .command_names()
+                .iter()
+                .any(|alias| alias.eq_ignore_ascii_case(name))
+        })
+    }
+
+    pub(crate) fn reference_matches(self, partial: &str) -> bool {
+        crate::command::reference_matches(partial, self.command_names())
+    }
+
+    pub(crate) fn reference_completion(self, partial: &str) -> Option<String> {
+        crate::command::first_alias_suffix(partial, self.command_names())
+    }
 }
 
 pub(crate) fn encode_query(query: &str) -> String {
@@ -94,6 +118,26 @@ mod tests {
         assert_eq!(SearchEngine::from_stored("bing"), None);
         assert_eq!(SearchEngine::from_index(-1), None);
         assert_eq!(SearchEngine::from_index(2), None);
+        assert_eq!(
+            SearchEngine::from_command_name("DDG"),
+            Some(SearchEngine::DuckDuckGo)
+        );
+        assert_eq!(
+            SearchEngine::from_command_name("duckduckgo"),
+            Some(SearchEngine::DuckDuckGo)
+        );
+        assert_eq!(
+            SearchEngine::from_command_name("Google"),
+            Some(SearchEngine::Google)
+        );
+        assert_eq!(SearchEngine::from_command_name("bing"), None);
+        assert!(SearchEngine::DuckDuckGo.reference_matches("du"));
+        assert_eq!(
+            SearchEngine::DuckDuckGo
+                .reference_completion("d")
+                .as_deref(),
+            Some("uckduckgo")
+        );
     }
 
     #[test]

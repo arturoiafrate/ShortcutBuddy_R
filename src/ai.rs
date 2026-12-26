@@ -73,6 +73,32 @@ impl AiProvider {
         }
     }
 
+    pub(crate) fn command_names(self) -> &'static [&'static str] {
+        match self {
+            Self::OpenAi => &["chatgpt", "openai"],
+            Self::OpenCodeGo => &["opencode", "go"],
+            Self::Claude => &["claude"],
+            Self::Gemini => &["gemini"],
+        }
+    }
+
+    pub(crate) fn from_command_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|provider| {
+            provider
+                .command_names()
+                .iter()
+                .any(|alias| alias.eq_ignore_ascii_case(name))
+        })
+    }
+
+    pub(crate) fn reference_matches(self, partial: &str) -> bool {
+        crate::command::reference_matches(partial, self.command_names())
+    }
+
+    pub(crate) fn reference_completion(self, partial: &str) -> Option<String> {
+        crate::command::first_alias_suffix(partial, self.command_names())
+    }
+
     fn uses_structured_output(self) -> bool {
         matches!(self, Self::OpenAi)
     }
@@ -345,6 +371,37 @@ mod tests {
         assert_eq!(AiProvider::from_stored("unknown"), None);
         assert_eq!(AiProvider::from_index(-1), None);
         assert_eq!(AiProvider::from_index(4), None);
+        assert_eq!(
+            AiProvider::from_command_name("ChatGPT"),
+            Some(AiProvider::OpenAi)
+        );
+        assert_eq!(
+            AiProvider::from_command_name("OPENAI"),
+            Some(AiProvider::OpenAi)
+        );
+        assert_eq!(
+            AiProvider::from_command_name("go"),
+            Some(AiProvider::OpenCodeGo)
+        );
+        assert_eq!(
+            AiProvider::from_command_name("opencode"),
+            Some(AiProvider::OpenCodeGo)
+        );
+        assert_eq!(
+            AiProvider::from_command_name("claude"),
+            Some(AiProvider::Claude)
+        );
+        assert_eq!(
+            AiProvider::from_command_name("gemini"),
+            Some(AiProvider::Gemini)
+        );
+        assert_eq!(AiProvider::from_command_name("unknown"), None);
+        assert!(AiProvider::OpenAi.reference_matches("ch"));
+        assert!(!AiProvider::OpenAi.reference_matches("zz"));
+        assert_eq!(
+            AiProvider::OpenAi.reference_completion("ch").as_deref(),
+            Some("atgpt")
+        );
     }
 
     #[test]

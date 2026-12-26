@@ -92,7 +92,13 @@ engine opens in the default browser and Buddybar closes according to **Close
 after execution**. Queries are URL-encoded, limited to 2000 characters, and the
 app does not save or log them. Prefixes are unique across Shell, Script, AI and
 Web search; if saved values collide, loading falls back to defaults. If the
-browser cannot be opened, Buddybar stays open and shows an error.
+browser cannot be opened, Buddybar stays open and shows an error. Type
+`.search @google <text>` or `.search @duckduckgo <text>` (alias `@ddg`) to use a
+different engine for that search without changing the default. `.search ` or
+`.search @` lists the engines with ghost autocomplete: typing filters the list,
+Tab completes `@name `, and Enter on a list row inserts the reference without
+searching. Unknown engine references show an error. `@` is only treated as a
+reference as the first token after the prefix.
 
 **Scripts:** In Settings → Buddybar → Available actions, enable **Script**
 independently of Shell and expand its row to change the `.exec` prefix or manage
@@ -177,7 +183,14 @@ and press Enter: Buddybar closes, a notification says the model is being asked,
 and when the answer arrives it opens in the viewer with title, full answer and
 **Copia**. Questions and answers are sent to the selected provider and are not
 saved or logged. A second `.ask` cancels the previous request; errors appear in
-the same viewer.
+the same viewer. Type `.ask @chatgpt <question>` (aliases `@openai`,
+`@opencode`/`@go`, `@claude`, `@gemini`) to use that provider for one request
+without changing the default; unknown references and providers without a saved
+key show an error. `.ask ` or `.ask @` lists the configured providers (those
+with a saved key) with ghost autocomplete for the `@name` reference: typing
+filters the list, Tab completes `@name `, and Enter on a list row inserts the
+reference without sending a request. `@` is only a reference as the first token
+after the prefix.
 
 **Status:** The Buddybar and script feature set is complete. The simulated debug
 smoke suite covers search,

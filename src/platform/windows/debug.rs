@@ -1312,22 +1312,19 @@ fn snapshot() -> Value {
         let shell = buddybar_shell_view(runtime, "");
         let notification = current_script_notification();
         let viewer = current_notification_viewer();
-        let completion = if runtime.settings.buddybar_scripts_enabled {
-            runtime
-                .history
-                .buddybar_scripts()
-                .ok()
-                .and_then(|scripts| {
-                    buddybar_script::completion(
-                        &runtime.buddybar_query,
-                        &runtime.settings.buddybar_script_prefix,
-                        scripts.iter().map(|script| script.name.as_str()),
-                    )
-                })
-                .unwrap_or_default()
+        let script_completion = if runtime.settings.buddybar_scripts_enabled {
+            runtime.history.buddybar_scripts().ok().and_then(|scripts| {
+                buddybar_script::completion(
+                    &runtime.buddybar_query,
+                    &runtime.settings.buddybar_script_prefix,
+                    scripts.iter().map(|script| script.name.as_str()),
+                )
+            })
         } else {
-            String::new()
+            None
         };
+        let completion = script_completion
+            .unwrap_or_else(|| reference_completion(runtime, &runtime.buddybar_query));
         json!({
             "theme_mode": runtime.settings.theme().as_str(),
             "theme_dark": crate::ui::theme_is_dark(),

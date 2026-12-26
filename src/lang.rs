@@ -843,6 +843,31 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "Opens the result in the default browser.",
     ),
     ("RICERCA WEB", "WEB SEARCH"),
+    (
+        "Nessun motore di ricerca corrispondente a @{}.",
+        "No search engine matches @{}.",
+    ),
+    (
+        "Motore di ricerca sconosciuto: @{}.",
+        "Unknown search engine: @{}.",
+    ),
+    (
+        "Scrivi il testo da cercare dopo @{}.",
+        "Write the search text after @{}.",
+    ),
+    (
+        "Scrivi la domanda dopo @{}.",
+        "Write the question after @{}.",
+    ),
+    (
+        "Nessun provider AI configurato. Aggiungi una chiave API in Impostazioni → Buddybar → Azioni disponibili.",
+        "No AI provider is configured. Add an API key in Settings → Buddybar → Available actions.",
+    ),
+    (
+        "Nessun provider AI corrispondente a @{}.",
+        "No AI provider matches @{}.",
+    ),
+    ("Provider AI sconosciuto: @{}.", "Unknown AI provider: @{}."),
 ];
 
 #[cfg(test)]

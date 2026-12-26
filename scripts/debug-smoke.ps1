@@ -1878,9 +1878,27 @@ function Test-AiMode {
         Assert-True ((Get-State $app).runtime.buddybar_ai_model -eq 'gpt-test') 'AI model can be changed'
 
         Invoke-Action $app 'buddybar-query' @{ text = '.ask' } | Out-Null
-        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'bare .ask asks for a question'
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) 'bare .ask lists configured providers'
         Invoke-Action $app 'buddybar-query' @{ text = '.ask   ' } | Out-Null
-        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'whitespace-only .ask asks for a question'
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) 'whitespace-only .ask lists configured providers'
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask @' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) '.ask @ lists configured providers'
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask @ch' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1 -and $s.runtime.buddybar_completion -eq 'atgpt') 'typing a provider prefix filters and offers ghost completion'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_query -eq '.ask @chatgpt ' -and $s.runtime.buddybar_result_count -eq 0) 'Tab completes the provider reference and asks for a question'
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask @' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_query -eq '.ask @chatgpt ' -and $s.runtime.buddybar_result_count -eq 0) 'Enter on a provider list row inserts the reference without sending'
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask @claude domanda' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'explicit reference to an unconfigured provider is rejected'
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask @sconosciuto domanda' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'unknown provider reference is rejected'
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask @zzz' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'unmatched provider prefix lists nothing'
         Invoke-Action $app 'buddybar-query' @{ text = '.askciao' } | Out-Null
         Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) '.ask without a space is not routed'
         Invoke-Action $app 'buddybar-query' @{ text = '.ask Cosa e 2+2?' } | Out-Null
@@ -1976,6 +1994,25 @@ function Test-AiMode {
         Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_body -eq 'Risposta Gemini') 'Gemini responses use the same viewer'
         Invoke-Command $app 'notification-viewer-close' | Out-Null
 
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask @' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 4) 'provider list includes every configured provider'
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask @CLAUDE domanda override' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) 'an explicit provider reference creates an execution row'
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.ai_request_details[7].provider -eq 'claude' -and $s.debug.ai_request_details[7].model -eq 'claude-haiku-5-5') 'the explicit provider overrides the default for one request'
+        Invoke-Command $app 'ai-respond' @{ index = 7; title = 'Override'; answer = 'Risposta override' } | Out-Null
+        Invoke-Command $app 'notification-viewer-close' | Out-Null
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask @openai domanda alias' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.ai_request_details[8].provider -eq 'openai' -and $s.debug.ai_request_details[8].model -eq 'gpt-test') 'the openai alias resolves to OpenAI'
+        Assert-True ($s.runtime.buddybar_ai_provider -eq 'gemini') 'explicit provider references leave the default provider unchanged'
+        Invoke-Command $app 'ai-respond' @{ index = 8; title = 'Alias'; answer = 'Risposta alias' } | Out-Null
+        Invoke-Command $app 'notification-viewer-close' | Out-Null
+
         Invoke-Action $app 'settings-set-ai-provider' @{ index = 1 } | Out-Null
         $s = Get-State $app
         Assert-True ($s.runtime.buddybar_ai_provider -eq 'opencode_go' -and $s.runtime.buddybar_ai_model -eq 'kimi-k3' -and $s.runtime.ai_api_key_set) 'switching back to OpenCode Go keeps its model and key'
@@ -2031,9 +2068,32 @@ function Test-WebSearchMode {
         Invoke-Action $app 'settings-toggle-buddybar-web-search' | Out-Null
         Assert-True ((Get-State $app).runtime.buddybar_web_search_enabled) 'web search can be enabled'
         Invoke-Action $app 'buddybar-query' @{ text = '.search' } | Out-Null
-        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'bare .search asks for text'
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 2) 'bare .search lists search engines'
         Invoke-Action $app 'buddybar-query' @{ text = '?' } | Out-Null
-        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'bare ? asks for text'
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 2) 'bare ? lists search engines'
+        Invoke-Action $app 'buddybar-query' @{ text = '.search @go' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1 -and $s.runtime.buddybar_completion -eq 'ogle') 'typing an engine prefix filters and offers ghost completion'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_query -eq '.search @google ' -and $s.runtime.buddybar_result_count -eq 0) 'Tab completes the engine reference and asks for text'
+        Invoke-Action $app 'buddybar-query' @{ text = '.search @' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 2) '.search @ lists search engines'
+        Invoke-Action $app 'buddybar-select' @{ index = 1 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_query -eq '.search @google ' -and $s.runtime.buddybar_result_count -eq 0) 'Enter on an engine list row inserts the reference without searching'
+        Invoke-Action $app 'buddybar-query' @{ text = '.search @dd' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_completion -eq 'g') 'engine alias prefix completes with its suffix'
+        Invoke-Action $app 'buddybar-query' @{ text = '? @sconosciuto prova' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'unknown engine reference is rejected'
+        Invoke-Action $app 'buddybar-query' @{ text = '? @google prova override' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) 'an explicit engine reference creates an execution row'
+        $before = (Get-State $app).debug.opened.Count
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.opened.Count -eq ($before + 1) -and $s.debug.opened[-1] -eq 'https://www.google.com/search?q=prova%20override') 'the explicit engine overrides the default for one search'
+        Assert-True ($s.runtime.buddybar_web_search_engine -eq 'duckduckgo') 'explicit engine references leave the default engine unchanged'
+        Invoke-Action $app 'open-buddybar' | Out-Null
         Invoke-Action $app 'buddybar-query' @{ text = '.searchciao' } | Out-Null
         Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) '.search without a space is not routed'
         Invoke-Action $app 'buddybar-query' @{ text = '?ciao' } | Out-Null
