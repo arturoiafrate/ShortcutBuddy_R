@@ -164,6 +164,10 @@ pub(crate) struct SettingsView {
     pub(crate) buddybar_scripts_enabled: bool,
     pub(crate) buddybar_script_prefix: String,
     pub(crate) buddybar_scripts: Vec<(String, String, i32)>,
+    pub(crate) buddybar_ai_enabled: bool,
+    pub(crate) buddybar_ai_prefix: String,
+    pub(crate) buddybar_ai_model: String,
+    pub(crate) ai_api_key_set: bool,
     pub(crate) expansion_date_format: String,
     pub(crate) expansion_time_format: String,
     pub(crate) expansion_enabled: bool,
@@ -701,6 +705,7 @@ pub(crate) fn init_settings(
     mut on_action: impl FnMut(i32, i32, slint::SharedString, slint::SharedString) + 'static,
     on_save_shell_prefix: impl FnMut(i32, slint::SharedString) -> slint::SharedString + 'static,
     on_save_script_prefix: impl FnMut(slint::SharedString) -> slint::SharedString + 'static,
+    on_ai_action: impl FnMut(slint::SharedString, slint::SharedString) -> slint::SharedString + 'static,
     on_save_script: impl FnMut(
         slint::SharedString,
         slint::SharedString,
@@ -727,6 +732,7 @@ pub(crate) fn init_settings(
     });
     component.on_save_shell_prefix(on_save_shell_prefix);
     component.on_save_script_prefix(on_save_script_prefix);
+    component.on_ai_action(on_ai_action);
     component.on_save_script(on_save_script);
     component.on_save_expansion(on_save_expansion);
     component.on_script_line_numbers(|source| crate::script_editor::line_numbers(&source).into());
@@ -1001,6 +1007,10 @@ pub(crate) fn set_settings(view: SettingsView) {
                 .set_buddybar_shell_terminal_prefix(view.buddybar_shell_terminal_prefix.into());
             component.set_buddybar_scripts_enabled(view.buddybar_scripts_enabled);
             component.set_buddybar_script_prefix(view.buddybar_script_prefix.into());
+            component.set_buddybar_ai_enabled(view.buddybar_ai_enabled);
+            component.set_buddybar_ai_prefix(view.buddybar_ai_prefix.into());
+            component.set_buddybar_ai_model(view.buddybar_ai_model.into());
+            component.set_ai_api_key_set(view.ai_api_key_set);
             component.set_buddybar_scripts(ModelRc::from(Rc::new(VecModel::from(
                 view.buddybar_scripts
                     .into_iter()

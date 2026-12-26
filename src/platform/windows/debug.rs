@@ -175,6 +175,7 @@ pub(crate) struct Runtime {
     pub(crate) shell_launches: Vec<(&'static str, Option<String>)>,
     pub(crate) inline_shell_runs: Vec<(&'static str, String)>,
     pub(crate) script_runs: Vec<(String, Vec<String>)>,
+    pub(crate) ai_requests: Vec<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
     pub(crate) shell_unavailable: bool,
     pub(crate) real_target: Option<isize>,
 }
@@ -193,6 +194,7 @@ impl Runtime {
             shell_launches: Vec::new(),
             inline_shell_runs: Vec::new(),
             script_runs: Vec::new(),
+            ai_requests: Vec::new(),
             shell_unavailable: false,
             real_target: None,
         }
@@ -557,6 +559,29 @@ fn run_command(request: Value) -> Value {
         "notification-viewer-close" => {
             close_notification_viewer();
             ok_with(Value::Null)
+        }
+        "ai-respond" => {
+            let requested = request["index"].as_u64().map(|value| value as usize);
+            let token = with_runtime(|runtime| {
+                let debug = runtime.debug.as_ref()?;
+                let index = requested.unwrap_or_else(|| debug.ai_requests.len().saturating_sub(1));
+                debug.ai_requests.get(index).map(|(_, token)| token.clone())
+            });
+            match token {
+                Some(token) => {
+                    let result = if let Some(error) = request["error"].as_str() {
+                        Err(error.to_owned())
+                    } else {
+                        Ok(crate::ai::AiAnswer {
+                            title: request["title"].as_str().unwrap_or("").to_owned(),
+                            answer: request["answer"].as_str().unwrap_or("").to_owned(),
+                        })
+                    };
+                    finish_ai_ask(token, result);
+                    ok_with(snapshot())
+                }
+                None => json!({"ok": false, "error": "no AI request"}),
+            }
         }
         other => json!({"ok": false, "error": format!("unknown cmd: {other}")}),
     };
@@ -1084,6 +1109,23 @@ fn run_action(request: &Value) -> Result<Value, String> {
                 .map_err(str::to_owned);
         }
         "settings-toggle-buddybar-scripts" => handle_settings_action(43, 0, "", ""),
+        "settings-toggle-buddybar-ai" => handle_settings_action(63, 0, "", ""),
+        "settings-set-ai-prefix" => {
+            return save_ai_prefix(text)
+                .map(|()| Value::Null)
+                .map_err(str::to_owned);
+        }
+        "settings-set-ai-model" => {
+            return save_ai_model(text)
+                .map(|()| Value::Null)
+                .map_err(str::to_owned);
+        }
+        "settings-set-ai-key" => {
+            return save_ai_key(text)
+                .map(|()| Value::Null)
+                .map_err(str::to_owned);
+        }
+        "settings-remove-ai-key" => remove_ai_key(),
         "settings-new-script" => handle_settings_action(44, 0, "", ""),
         "settings-edit-script" => handle_settings_action(45, index, "", ""),
         "settings-cancel-script" => handle_settings_action(46, 0, "", ""),
@@ -1301,6 +1343,11 @@ fn snapshot() -> Value {
             "notification_viewer_open": viewer.is_some(),
             "notification_viewer_heading": viewer.as_ref().map(|(heading, _)| heading.as_str()).unwrap_or(""),
             "notification_viewer_body": viewer.as_ref().map(|(_, body)| body.as_str()).unwrap_or(""),
+            "buddybar_ai_enabled": runtime.settings.buddybar_ai_enabled,
+            "buddybar_ai_prefix": runtime.settings.buddybar_ai_prefix,
+            "buddybar_ai_model": runtime.settings.buddybar_ai_model,
+            "ai_api_key_set": runtime.history.ai_api_key().ok().flatten().is_some(),
+            "ai_request_active": runtime.ai_request.is_some(),
             "expansion_date_format": runtime.settings.expansion_date_format,
             "expansion_time_format": runtime.settings.expansion_time_format,
             "expansion_enabled": runtime.settings.expansion_enabled,
@@ -1429,6 +1476,7 @@ fn snapshot() -> Value {
                 "shell_launches": debug.shell_launches,
                 "inline_shell_runs": debug.inline_shell_runs,
                 "script_runs": debug.script_runs,
+                "ai_requests": debug.ai_requests.iter().map(|(question, _)| question.clone()).collect::<Vec<_>>(),
                 "delivered": debug.delivered.iter().map(|delivery| json!({
                     "destination": delivery.destination.map(|window| window.0),
                     "label": delivery.label,

@@ -753,6 +753,72 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "Attiva Espansione testo in Impostazioni → Buddybar → Azioni disponibili.",
         "Enable Text expansion in Settings → Buddybar → Available actions.",
     ),
+    (
+        "Questo prefisso è già in uso.",
+        "This prefix is already in use.",
+    ),
+    (
+        "Inserisci un modello valido senza spazi.",
+        "Enter a valid model without spaces.",
+    ),
+    ("Inserisci una chiave API valida.", "Enter a valid API key."),
+    (
+        "Chiave API non valida o non autorizzata.",
+        "Invalid or unauthorized API key.",
+    ),
+    ("Modello non disponibile.", "Model unavailable."),
+    (
+        "Limite di richieste raggiunto. Riprova tra poco.",
+        "Rate limit reached. Try again shortly.",
+    ),
+    (
+        "Richiesta rifiutata dal servizio AI.",
+        "The AI service rejected the request.",
+    ),
+    (
+        "Il servizio AI non è disponibile.",
+        "The AI service is unavailable.",
+    ),
+    (
+        "Impossibile contattare il servizio AI. Controlla la connessione.",
+        "Could not reach the AI service. Check your connection.",
+    ),
+    ("Risposta AI non valida.", "Invalid AI response."),
+    ("Sto interrogando il modello…", "Asking the model…"),
+    ("Risposta AI", "AI answer"),
+    ("Errore AI", "AI error"),
+    (
+        "Impossibile avviare la richiesta AI.",
+        "Could not start the AI request.",
+    ),
+    (
+        "Attiva AI in Impostazioni → Buddybar → Azioni disponibili.",
+        "Enable AI in Settings → Buddybar → Available actions.",
+    ),
+    (
+        "Scrivi una domanda dopo {} e lo spazio.",
+        "Write a question after {} and a space.",
+    ),
+    (
+        "La domanda è troppo lunga (massimo {} caratteri).",
+        "The question is too long (maximum {} characters).",
+    ),
+    (
+        "Configura il modello AI in Impostazioni → Buddybar → Azioni disponibili.",
+        "Configure the AI model in Settings → Buddybar → Available actions.",
+    ),
+    (
+        "Chiedi a OpenAI con il modello {}",
+        "Ask OpenAI with model {}",
+    ),
+    (
+        "Inserisci la chiave API OpenAI in Impostazioni → Buddybar → Azioni disponibili.",
+        "Enter the OpenAI API key in Settings → Buddybar → Available actions.",
+    ),
+    (
+        "Impossibile leggere la chiave API OpenAI.",
+        "Could not read the OpenAI API key.",
+    ),
 ];
 
 #[cfg(test)]

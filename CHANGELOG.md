@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add the optional AI module to Buddybar: enable it in Settings → Buddybar →
+  Available actions, save an OpenAI API key (encrypted at rest), choose the
+  model and optionally change the `.ask` prefix. `.ask <question>` closes
+  Buddybar, shows a notification while the model is asked, and opens the answer
+  in the viewer when it arrives; errors open the same viewer and a new question
+  cancels the previous request. Questions and answers are not saved or logged.
+
 - Script notifications are now clickable: clicking a notification bubble hides
   it and opens the full message in a viewer with a copy button, Esc and close.
   The viewer opens without stealing focus, adapts to the current theme and DPI,

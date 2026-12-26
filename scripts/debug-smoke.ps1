@@ -1845,6 +1845,112 @@ function Test-NotificationMode {
     }
 }
 
+function Test-AiMode {
+    Write-Host "== AI ask (simulated) =="
+    $dataDir = New-DebugDataDir 'ai'
+    $app = Start-DebugApp $dataDir
+    try {
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_ai_enabled -and $s.runtime.buddybar_ai_prefix -eq '.ask') 'AI starts disabled with .ask prefix'
+        Assert-True ($s.runtime.buddybar_ai_model -eq 'gpt-4o-mini' -and !$s.runtime.ai_api_key_set) 'AI starts with the default model and no key'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask ciao' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 0) 'disabled AI shows no ask row'
+
+        Invoke-Action $app 'settings-toggle-buddybar-ai' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask ciao' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_ai_enabled -and $s.runtime.buddybar_result_count -eq 0) 'missing API key shows no ask row'
+
+        $secret = 'sk-test-secret-key'
+        Invoke-Action $app 'settings-set-ai-key' @{ text = $secret } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.ai_api_key_set) 'saving an API key marks it as configured'
+        $serialized = $s | ConvertTo-Json -Depth 12 -Compress
+        Assert-True ($serialized -notmatch [regex]::Escape($secret)) 'API key never appears in debug state'
+        $dbStream = [IO.File]::Open((Join-Path $dataDir 'history.sqlite'), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        $dbBytes = New-Object byte[] $dbStream.Length
+        $dbStream.Read($dbBytes, 0, $dbBytes.Length) | Out-Null
+        $dbStream.Close()
+        Assert-True (-not ([Text.Encoding]::UTF8.GetString($dbBytes).Contains($secret))) 'API key is not stored in plaintext in the database'
+        Invoke-Action $app 'settings-set-ai-model' @{ text = 'gpt-test' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_ai_model -eq 'gpt-test') 'AI model can be changed'
+
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'bare .ask asks for a question'
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask   ' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'whitespace-only .ask asks for a question'
+        Invoke-Action $app 'buddybar-query' @{ text = '.askciao' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) '.ask without a space is not routed'
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask Cosa e 2+2?' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1) 'a prefixed question shows one AI row'
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_visible -and $s.runtime.notification_visible -and $s.runtime.notification_text -eq 'Sto interrogando il modello…') 'submitting closes Buddybar and shows the thinking notification'
+        Assert-True ($s.runtime.ai_request_active -and $s.debug.ai_requests.Count -eq 1 -and $s.debug.ai_requests[0] -eq 'Cosa e 2+2?' -and !$s.runtime.notification_viewer_open) 'the question is pending until the response arrives'
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask Seconda domanda' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.ai_request_active -and $s.debug.ai_requests.Count -eq 2) 'a second question starts a new request'
+        Invoke-Command $app 'ai-respond' @{ index = 0; title = 'Vecchia'; answer = 'Risposta annullata' } | Out-Null
+        $s = Get-State $app
+        Assert-True (!$s.runtime.notification_viewer_open -and $s.runtime.ai_request_active) 'a late response from the cancelled request is ignored'
+        Invoke-Command $app 'ai-respond' @{ index = 1; title = 'Titolo risposta'; answer = 'Risposta completa' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_heading -eq 'Titolo risposta' -and $s.runtime.notification_viewer_body -eq 'Risposta completa') 'the response opens the viewer with title and full answer'
+        Assert-True (!$s.runtime.notification_visible -and !$s.runtime.ai_request_active) 'the thinking notification is hidden and the request completes'
+        Invoke-Command $app 'notification-viewer-close' | Out-Null
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask errore di rete' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        Invoke-Command $app 'ai-respond' @{ index = 2; error = 'Errore di prova' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_heading -eq 'Errore AI' -and $s.runtime.notification_viewer_body -eq 'Errore di prova') 'request errors open the viewer with the error title'
+        Invoke-Command $app 'notification-viewer-close' | Out-Null
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask senza titolo' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        Invoke-Command $app 'ai-respond' @{ index = 3; title = ''; answer = 'Risposta grezza' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_heading -eq 'Risposta AI' -and $s.runtime.notification_viewer_body -eq 'Risposta grezza') 'an empty title falls back to the generic answer title'
+        Invoke-Command $app 'notification-viewer-close' | Out-Null
+
+        $collision = Invoke-Command $app 'action' @{ name = 'settings-set-ai-prefix'; text = '.exec' }
+        Assert-True (!$collision.ok) 'AI prefix cannot collide with the script prefix'
+        $shellCollision = Invoke-Command $app 'action' @{ name = 'settings-set-buddybar-shell-prefix'; index = 0; text = '.ask' }
+        Assert-True (!$shellCollision.ok) 'Shell prefix cannot collide with the AI prefix'
+        $scriptCollision = Invoke-Command $app 'action' @{ name = 'settings-set-buddybar-script-prefix'; text = '.ask' }
+        Assert-True (!$scriptCollision.ok) 'script prefix cannot collide with the AI prefix'
+        Invoke-Action $app 'settings-set-ai-prefix' @{ text = '.chiedi' } | Out-Null
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask ancora' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'the old AI prefix no longer routes'
+        Invoke-Action $app 'buddybar-query' @{ text = '.CHIEDI nuova domanda' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) 'the custom AI prefix routes case insensitively'
+
+        Invoke-Command $app 'quit' | Out-Null
+        Assert-True ($app.Process.WaitForExit(5000)) 'AI app exits before restart'
+        $app = Start-DebugApp $dataDir
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_ai_enabled -and $s.runtime.buddybar_ai_prefix -eq '.chiedi' -and $s.runtime.buddybar_ai_model -eq 'gpt-test') 'AI settings survive restart'
+        Assert-True ($s.runtime.ai_api_key_set) 'the encrypted API key survives restart'
+        Invoke-Action $app 'settings-remove-ai-key' | Out-Null
+        Assert-True (!(Get-State $app).runtime.ai_api_key_set) 'removing the API key clears it'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.chiedi domanda' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'removed key requires configuration again'
+    } finally {
+        Stop-DebugApp $app
+        try { Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue } catch {}
+    }
+}
+
 function Test-EnglishUi {
     Write-Host "== English UI (simulated) =="
     $dataDir = New-DebugDataDir 'en'
@@ -1999,6 +2105,7 @@ if (-not $SkipSimulated) {
     Test-SettingsMode
     Test-BuddybarMode
     Test-NotificationMode
+    Test-AiMode
     Test-TextExpansionMode
     Test-ExclusionsMode
     Test-EnglishUi

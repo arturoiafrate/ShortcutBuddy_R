@@ -3659,6 +3659,7 @@
         in property<string> placeholder;
         in property<bool> invalid;
         in property<bool> monospace;
+        in property<bool> masked;
         in property<bool> cancel-edit;
         in property<string> field-label;
         callback edited(string);
@@ -3692,6 +3693,7 @@
             font-size: 11px;
             font-family: root.monospace ? "Consolas" : "Segoe UI";
             single-line: true;
+            input-type: root.masked ? InputType.password : InputType.text;
             accessible-label: root.field-label;
             vertical-alignment: center;
             selection-background-color: Theme.selection-bg;
@@ -3755,6 +3757,71 @@
             color: Theme.danger-text;
             font-size: 10px;
             wrap: word-wrap;
+        }
+    }
+
+    component SettingsAiKeyField inherits VerticalLayout {
+        in property<string> label;
+        in property<string> placeholder;
+        in property<bool> key-set;
+        callback save(string) -> string;
+        callback remove();
+        property<string> draft;
+        property<string> error;
+        spacing: 4px;
+        alignment: start;
+
+        function submit() {
+            if (root.draft == "") { return; }
+            root.error = root.save(root.draft);
+            if (root.error == "") { root.draft = ""; }
+        }
+
+        Text {
+            text: root.label;
+            color: Theme.text-label;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            SettingsExclusionInput {
+                horizontal-stretch: 1;
+                text <=> root.draft;
+                placeholder: root.placeholder;
+                monospace: true;
+                masked: true;
+                invalid: root.error != "";
+                field-label: root.label;
+                edited => { root.error = ""; }
+                submitted => { root.submit(); }
+                blurred => { root.submit(); }
+            }
+            if root.key-set: VerticalLayout {
+                alignment: center;
+                ManagerButton {
+                    width: 86px;
+                    height: 34px;
+                    label: @tr("Rimuovi");
+                    quiet: true;
+                    clicked => {
+                        root.draft = "";
+                        root.error = "";
+                        root.remove();
+                    }
+                }
+            }
+        }
+        if root.error != "": Text {
+            text: root.error;
+            color: Theme.danger-text;
+            font-size: 10px;
+            wrap: word-wrap;
+        }
+        if root.error == "": Text {
+            text: root.key-set ? @tr("Chiave salvata, cifrata nel database.") : @tr("Nessuna chiave salvata.");
+            color: Theme.text-muted;
+            font-size: 10px;
         }
     }
 
@@ -3878,6 +3945,11 @@
         in property<bool> buddybar-scripts-enabled;
         in property<string> buddybar-script-prefix;
         in property<[BuddyScriptRow]> buddybar-scripts;
+        in property<bool> buddybar-ai-enabled;
+        in property<string> buddybar-ai-prefix;
+        in property<string> buddybar-ai-model;
+        in property<bool> ai-api-key-set;
+        property<bool> ai-open;
         in property<string> expansion-date-format;
         in property<string> expansion-time-format;
         in property<bool> expansion-enabled;
@@ -3906,6 +3978,7 @@
         property<bool> script-discard-open;
         property<bool> script-help-open;
         callback save-script-prefix(string) -> string;
+        callback ai-action(string, string) -> string;
         callback save-script(string, string, string, int) -> string;
         pure callback script-line-numbers(string) -> string;
         callback script-indent(string, int, int, bool, bool) -> ScriptEdit;
@@ -3959,8 +4032,9 @@
             + (root.clipboard-exclusion-error != "" ? 24px : 0px);
         property<length> shell-options-height: root.shell-prefixes-open ? 130px : 0px;
         property<length> script-options-height: root.scripts-open ? 206px + root.buddybar-scripts.length * 46px : 0px;
+        property<length> ai-options-height: root.ai-open ? 228px : 0px;
         property<length> expansion-options-height: root.expansions-open ? 244px + root.expansions.length * 46px : 0px;
-        property<length> available-actions-height: 354px + root.shell-options-height + root.script-options-height + root.expansion-options-height;
+        property<length> available-actions-height: 425px + root.shell-options-height + root.script-options-height + root.ai-options-height + root.expansion-options-height;
         property<length> pane-height: root.tab == 0 ? 471px
             : root.tab == 1 ? 503px
             : root.tab == 2 ? 515px
@@ -6157,6 +6231,135 @@
                                                             }
                                                         }
                                                     }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: Theme.divider; }
+                                Rectangle {
+                                    height: 70px;
+                                    HorizontalLayout {
+                                        height: 100%;
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 10px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Rectangle {
+                                                height: 19px;
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: 0px;
+                                                    width: 68px;
+                                                    height: 100%;
+                                                    border-width: ai-disclosure.has-focus ? 1px : 0px;
+                                                    border-color: Theme.accent-focus;
+                                                    border-radius: 4px;
+                                                    accessible-role: button;
+                                                    accessible-label: @tr("Dettagli AI");
+                                                    accessible-expanded: root.ai-open;
+                                                    accessible-action-default => { root.ai-open = !root.ai-open; }
+                                                    HorizontalLayout {
+                                                        width: 100%;
+                                                        height: 100%;
+                                                        alignment: start;
+                                                        spacing: 7px;
+                                                        Text {
+                                                            width: 10px;
+                                                            text: root.ai-open ? "▾" : "▸";
+                                                            color: Theme.accent-text;
+                                                            font-family: "Segoe UI Symbol";
+                                                            font-size: 13px;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        Text {
+                                                            text: "AI";
+                                                            color: ai-disclosure-touch.has-hover ? Theme.accent-text : Theme.text-label;
+                                                            font-size: 12px;
+                                                            font-weight: 600;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                    ai-disclosure := FocusScope {
+                                                        key-pressed(event) => {
+                                                            if (event.text == Key.Return || event.text == Key.Space) {
+                                                                if (!event.repeat) { root.ai-open = !root.ai-open; }
+                                                                accept
+                                                            } else {
+                                                                reject
+                                                            }
+                                                        }
+                                                    }
+                                                    ai-disclosure-touch := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => {
+                                                            ai-disclosure.focus();
+                                                            root.ai-open = !root.ai-open;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Text {
+                                                text: @tr("Fai una domanda a ChatGPT dalla Buddybar.");
+                                                color: Theme.text-muted;
+                                                font-size: 10.5px;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SettingsSwitch {
+                                                checked: root.buddybar-ai-enabled;
+                                                toggled => { root.action(63, 0, "", ""); }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    visible: root.ai-open;
+                                    height: root.ai-options-height;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        padding-bottom: 12px;
+                                        Rectangle {
+                                            background: Theme.field-muted;
+                                            border-width: 1px;
+                                            border-color: Theme.border;
+                                            border-radius: 9px;
+                                            VerticalLayout {
+                                                padding: 11px;
+                                                spacing: 8px;
+                                                alignment: start;
+                                                HorizontalLayout {
+                                                    spacing: 14px;
+                                                    SettingsShellPrefixField {
+                                                        horizontal-stretch: 1;
+                                                        label: @tr("Prefisso di avvio");
+                                                        saved: root.buddybar-ai-prefix;
+                                                        save(value) => { root.ai-action("prefix", value) }
+                                                    }
+                                                    SettingsShellPrefixField {
+                                                        horizontal-stretch: 1;
+                                                        label: @tr("Modello");
+                                                        saved: root.buddybar-ai-model;
+                                                        save(value) => { root.ai-action("model", value) }
+                                                    }
+                                                }
+                                                SettingsAiKeyField {
+                                                    label: @tr("Chiave API OpenAI");
+                                                    placeholder: @tr("Inserisci la chiave API");
+                                                    key-set: root.ai-api-key-set;
+                                                    save(value) => { root.ai-action("key", value) }
+                                                    remove => { root.ai-action("remove", ""); }
+                                                }
+                                                Text {
+                                                    text: @tr("La chiave è salvata cifrata e usata solo per le domande .ask. Domanda e risposta non vengono salvate né registrate.");
+                                                    color: Theme.text-muted;
+                                                    font-size: 10px;
+                                                    wrap: word-wrap;
                                                 }
                                             }
                                         }

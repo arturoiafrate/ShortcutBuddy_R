@@ -775,6 +775,33 @@ msgstr "Copied"
 msgid "Chiudi"
 msgstr "Close"
 
+msgid "Dettagli AI"
+msgstr "AI details"
+
+msgid "Fai una domanda a ChatGPT dalla Buddybar."
+msgstr "Ask ChatGPT a question from Buddybar."
+
+msgid "Prefisso di avvio"
+msgstr "Start prefix"
+
+msgid "Modello"
+msgstr "Model"
+
+msgid "Chiave API OpenAI"
+msgstr "OpenAI API key"
+
+msgid "Inserisci la chiave API"
+msgstr "Enter the API key"
+
+msgid "Chiave salvata, cifrata nel database."
+msgstr "Key saved, encrypted in the database."
+
+msgid "Nessuna chiave salvata."
+msgstr "No saved key."
+
+msgid "La chiave è salvata cifrata e usata solo per le domande .ask. Domanda e risposta non vengono salvate né registrate."
+msgstr "The key is saved encrypted and used only for .ask questions. Questions and answers are not saved or logged."
+
 msgid "Esc annulla"
 msgstr "Esc cancel"
 

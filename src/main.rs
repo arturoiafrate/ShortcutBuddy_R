@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![recursion_limit = "256"]
 
+#[cfg(any(windows, test))]
+mod ai;
 mod app;
 #[cfg(windows)]
 mod buddybar_script;

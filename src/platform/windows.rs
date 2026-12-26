@@ -160,6 +160,7 @@ struct Runtime {
     buddybar_pending_script: Option<PendingScriptConsent>,
     buddybar_snippet_pick: Option<PendingSnippetPicker>,
     buddybar_dialog: Option<PendingDialog>,
+    ai_request: Option<Arc<AtomicBool>>,
     buddybar_apps: Vec<InstalledApp>,
     buddybar_apps_loaded: bool,
     buddybar_apps_loading: bool,
@@ -274,6 +275,7 @@ enum BuddybarTarget {
     Shell(Option<String>),
     InlineShell(String),
     Script(i64, Vec<String>),
+    Ask(String),
     ExpansionBuiltin(&'static str),
     Expansion(i64),
     Catalog,
@@ -827,6 +829,16 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         |action, index, first, second| handle_settings_action(action, index, &first, &second),
         |index, prefix| save_shell_prefix(index, &prefix).err().unwrap_or("").into(),
         |prefix| save_script_prefix(&prefix).err().unwrap_or("").into(),
+        |kind, text| match kind.as_str() {
+            "prefix" => save_ai_prefix(&text).err().unwrap_or("").into(),
+            "model" => save_ai_model(&text).err().unwrap_or("").into(),
+            "key" => save_ai_key(&text).err().unwrap_or("").into(),
+            "remove" => {
+                remove_ai_key();
+                "".into()
+            }
+            _ => "".into(),
+        },
         |name, description, source, language| {
             let language = if language == 1 {
                 ScriptLanguage::PowerShell
@@ -886,6 +898,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             buddybar_pending_script: None,
             buddybar_snippet_pick: None,
             buddybar_dialog: None,
+            ai_request: None,
             buddybar_apps: Vec::new(),
             buddybar_apps_loaded: false,
             buddybar_apps_loading: false,
@@ -2259,6 +2272,10 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
             .into(),
         buddybar_scripts_enabled: runtime.settings.buddybar_scripts_enabled,
         buddybar_script_prefix: runtime.settings.buddybar_script_prefix.clone(),
+        buddybar_ai_enabled: runtime.settings.buddybar_ai_enabled,
+        buddybar_ai_prefix: runtime.settings.buddybar_ai_prefix.clone(),
+        buddybar_ai_model: runtime.settings.buddybar_ai_model.clone(),
+        ai_api_key_set: runtime.history.ai_api_key().ok().flatten().is_some(),
         buddybar_scripts: scripts.map_or_else(
             |_| Vec::new(),
             |scripts| {
@@ -3352,6 +3369,19 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
                 );
             });
         }
+        63 => {
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                candidate.buddybar_ai_enabled = !candidate.buddybar_ai_enabled;
+                let value = candidate.buddybar_ai_enabled.to_string();
+                save_settings_candidate(
+                    runtime,
+                    candidate,
+                    settings::BUDDYBAR_AI_ENABLED_KEY,
+                    &value,
+                );
+            });
+        }
         44 => with_runtime(|runtime| {
             runtime.settings_script_edit_id = None;
             runtime.settings_script_draft = Some((
@@ -3514,7 +3544,7 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         }),
         _ => {}
     }
-    if matches!(action, 41..=43 | 58) {
+    if matches!(action, 41..=43 | 58 | 63) {
         refresh_buddybar_after_shell_setting();
     }
     if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
@@ -3543,7 +3573,9 @@ fn save_shell_prefix(index: i32, prefix: &str) -> Result<(), &'static str> {
                     ShellPrefixError::Duplicate => "Usa un prefisso diverso dall’altro.",
                 })
             })?;
-        if prefix.eq_ignore_ascii_case(&candidate.buddybar_script_prefix) {
+        if prefix.eq_ignore_ascii_case(&candidate.buddybar_script_prefix)
+            || prefix.eq_ignore_ascii_case(&candidate.buddybar_ai_prefix)
+        {
             return Err(crate::lang::t("Questo prefisso è già in uso."));
         }
         if save_settings_candidate(runtime, candidate, route.preference_key(), prefix) {
@@ -3593,6 +3625,100 @@ fn save_script_prefix(prefix: &str) -> Result<(), &'static str> {
         refresh_settings_view();
     }
     Ok(())
+}
+
+fn save_ai_prefix(prefix: &str) -> Result<(), &'static str> {
+    if prefix.starts_with(':') {
+        return Err(crate::lang::t(
+            "Il prefisso : è riservato alle espansioni di testo.",
+        ));
+    }
+    let changed = with_runtime(|runtime| {
+        if runtime.settings.buddybar_ai_prefix == prefix {
+            return Ok(false);
+        }
+        let mut candidate = runtime.settings.clone();
+        candidate.set_ai_prefix(prefix).map_err(|error| {
+            crate::lang::t(match error {
+                ShellPrefixError::Invalid => "Inserisci un prefisso senza spazi.",
+                ShellPrefixError::Duplicate => "Questo prefisso è già in uso.",
+            })
+        })?;
+        if save_settings_candidate(runtime, candidate, settings::BUDDYBAR_AI_PREFIX_KEY, prefix) {
+            Ok(true)
+        } else {
+            Err(settings_save_error())
+        }
+    })?;
+    if changed {
+        refresh_settings_view();
+        refresh_buddybar_after_shell_setting();
+    }
+    Ok(())
+}
+
+fn save_ai_model(model: &str) -> Result<(), &'static str> {
+    let model = model.trim();
+    if !settings::valid_ai_model(model) {
+        return Err(crate::lang::t("Inserisci un modello valido senza spazi."));
+    }
+    let changed = with_runtime(|runtime| {
+        if runtime.settings.buddybar_ai_model == model {
+            return Ok(false);
+        }
+        let mut candidate = runtime.settings.clone();
+        candidate.buddybar_ai_model = model.to_owned();
+        if save_settings_candidate(runtime, candidate, settings::BUDDYBAR_AI_MODEL_KEY, model) {
+            Ok(true)
+        } else {
+            Err(settings_save_error())
+        }
+    })?;
+    if changed {
+        refresh_settings_view();
+    }
+    Ok(())
+}
+
+fn save_ai_key(key: &str) -> Result<(), &'static str> {
+    let key = key.trim();
+    if key.is_empty()
+        || key.len() > 512
+        || key
+            .chars()
+            .any(|value| value.is_whitespace() || value.is_control())
+    {
+        return Err(crate::lang::t("Inserisci una chiave API valida."));
+    }
+    let saved = with_runtime(|runtime| {
+        if runtime.history.set_ai_api_key(Some(key)).is_ok() {
+            runtime.settings_error.clear();
+            true
+        } else {
+            runtime.settings_error = settings_save_error().into();
+            false
+        }
+    });
+    if !saved {
+        return Err(settings_save_error());
+    }
+    refresh_settings_view();
+    Ok(())
+}
+
+fn remove_ai_key() {
+    let removed = with_runtime(|runtime| {
+        if runtime.history.set_ai_api_key(None).is_ok() {
+            runtime.settings_error.clear();
+            true
+        } else {
+            runtime.settings_error = settings_save_error().into();
+            false
+        }
+    });
+    if removed {
+        refresh_settings_view();
+    }
 }
 
 fn save_script(
@@ -6394,6 +6520,9 @@ fn exit_application() {
     close_settings();
     hide_script_notification();
     close_notification_viewer();
+    if let Some(token) = with_runtime(|runtime| runtime.ai_request.take()) {
+        token.store(true, Ordering::Relaxed);
+    }
     pause_monitor();
     with_runtime(|runtime| runtime.monitor.exit());
     remove_tray();
@@ -7233,6 +7362,17 @@ fn hide_script_notification() {
     });
 }
 
+fn hide_script_notification_if_text(expected: &str) {
+    let matches = SCRIPT_NOTIFICATION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|notification| notification.text == expected)
+    });
+    if matches {
+        hide_script_notification();
+    }
+}
+
 fn show_script_notification(text: &str) -> Result<(), ()> {
     if ui::is_headless() {
         SCRIPT_NOTIFICATION.with(|slot| {
@@ -7505,6 +7645,7 @@ fn refresh_buddybar_view() {
             buddybar_script::parse_command(&query, &runtime.settings.buddybar_script_prefix)
                 .is_none()
                 && prefixes.request(&query).is_none()
+                && crate::ai::parse_command(&query, &runtime.settings.buddybar_ai_prefix).is_none()
         }) {
             if !runtime.settings.expansion_enabled {
                 runtime.buddybar_targets.clear();
@@ -7694,6 +7835,63 @@ fn refresh_buddybar_view() {
             let mut view = buddybar_shell_view(runtime, &message);
             view.request = true;
             view.inline = inline;
+            return (query, 0, compact, rows, view);
+        }
+        if let Some(question) =
+            crate::ai::parse_command(&query, &runtime.settings.buddybar_ai_prefix)
+        {
+            let message = if !runtime.settings.buddybar_ai_enabled {
+                crate::lang::t("Attiva AI in Impostazioni → Buddybar → Azioni disponibili.")
+                    .to_owned()
+            } else if question.is_empty() {
+                crate::lang::tf(
+                    "Scrivi una domanda dopo {} e lo spazio.",
+                    std::slice::from_ref(&runtime.settings.buddybar_ai_prefix),
+                )
+            } else if question.chars().count() > crate::ai::MAX_QUESTION_CHARS {
+                crate::lang::tf(
+                    "La domanda è troppo lunga (massimo {} caratteri).",
+                    &[crate::ai::MAX_QUESTION_CHARS.to_string()],
+                )
+            } else if runtime.settings.buddybar_ai_model.trim().is_empty() {
+                crate::lang::t(
+                    "Configura il modello AI in Impostazioni → Buddybar → Azioni disponibili.",
+                )
+                .to_owned()
+            } else {
+                match runtime.history.ai_api_key() {
+                    Ok(Some(_)) => {
+                        targets.push(BuddybarTarget::Ask(question.to_owned()));
+                        rows.push(BuddybarRowView {
+                            title: question.to_owned(),
+                            detail: crate::lang::tf(
+                                "Chiedi a OpenAI con il modello {}",
+                                std::slice::from_ref(&runtime.settings.buddybar_ai_model),
+                            ),
+                            target: 0,
+                            kind: 6,
+                            section: "AI".into(),
+                            section_start: true,
+                            icon: None,
+                            glyph: "AI".into(),
+                        });
+                        String::new()
+                    }
+                    Ok(None) => crate::lang::t(
+                        "Inserisci la chiave API OpenAI in Impostazioni → Buddybar → Azioni disponibili.",
+                    )
+                    .to_owned(),
+                    Err(_) => {
+                        crate::lang::t("Impossibile leggere la chiave API OpenAI.").to_owned()
+                    }
+                }
+            };
+            runtime.buddybar_targets = targets;
+            runtime.buddybar_selected = 0;
+            let mut view = buddybar_shell_view(runtime, &message);
+            view.request = true;
+            view.inline = true;
+            view.listing = true;
             return (query, 0, compact, rows, view);
         }
         let search = query.trim().to_lowercase();
@@ -8534,6 +8732,7 @@ fn execute_buddybar_selection(index: i32) {
             }
         }
         Some(BuddybarTarget::InlineShell(command)) => start_inline_shell(command),
+        Some(BuddybarTarget::Ask(question)) => start_ai_ask(question),
         Some(BuddybarTarget::Script(id, args)) => start_buddybar_script(id, args),
         None => {}
     }
@@ -8628,6 +8827,123 @@ fn start_inline_shell(command: String) {
     {
         finish_inline_shell(&cancelled, Err(()));
     }
+}
+
+fn start_ai_ask(question: String) {
+    let question = question.trim().to_owned();
+    if question.is_empty() {
+        return;
+    }
+    let (model, api_key) = with_runtime(|runtime| {
+        if let Some(previous) = runtime.ai_request.take() {
+            previous.store(true, Ordering::Relaxed);
+        }
+        (
+            runtime.settings.buddybar_ai_model.trim().to_owned(),
+            runtime.history.ai_api_key(),
+        )
+    });
+    let api_key = match api_key {
+        Ok(Some(key)) => key,
+        Ok(None) => {
+            close_buddybar();
+            open_notification_viewer(
+                crate::ai::error_title(),
+                crate::lang::t(
+                    "Inserisci la chiave API OpenAI in Impostazioni → Buddybar → Azioni disponibili.",
+                ),
+            );
+            return;
+        }
+        Err(_) => {
+            close_buddybar();
+            open_notification_viewer(
+                crate::ai::error_title(),
+                crate::lang::t("Impossibile leggere la chiave API OpenAI."),
+            );
+            return;
+        }
+    };
+    if model.is_empty() {
+        close_buddybar();
+        open_notification_viewer(
+            crate::ai::error_title(),
+            crate::lang::t(
+                "Configura il modello AI in Impostazioni → Buddybar → Azioni disponibili.",
+            ),
+        );
+        return;
+    }
+    let token = Arc::new(AtomicBool::new(false));
+    with_runtime(|runtime| runtime.ai_request = Some(token.clone()));
+    #[cfg(debug_assertions)]
+    let simulated = with_runtime(|runtime| {
+        if let Some(debug) = runtime.debug.as_mut() {
+            debug.ai_requests.push((question.clone(), token.clone()));
+            true
+        } else {
+            false
+        }
+    });
+    #[cfg(not(debug_assertions))]
+    let simulated = false;
+    close_buddybar();
+    let _ = show_script_notification(&crate::ai::thinking_text());
+    if simulated {
+        return;
+    }
+    let worker_token = token.clone();
+    let spawn = std::thread::Builder::new()
+        .name("buddybar-ai".into())
+        .spawn(move || {
+            let result = crate::ai::ask(&api_key, &model, &question)
+                .map_err(|error| crate::ai::error_message(&error));
+            if worker_token.load(Ordering::Relaxed) {
+                return;
+            }
+            let finish_token = worker_token.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                finish_ai_ask(finish_token, result);
+            });
+        });
+    if spawn.is_err() {
+        finish_ai_ask(
+            token,
+            Err(crate::lang::t("Impossibile avviare la richiesta AI.").to_owned()),
+        );
+    }
+}
+
+fn finish_ai_ask(token: Arc<AtomicBool>, result: Result<crate::ai::AiAnswer, String>) -> bool {
+    let current = with_runtime(|runtime| {
+        if token.load(Ordering::Relaxed)
+            || !runtime
+                .ai_request
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &token))
+        {
+            return false;
+        }
+        runtime.ai_request = None;
+        true
+    });
+    if !current {
+        return false;
+    }
+    hide_script_notification_if_text(&crate::ai::thinking_text());
+    match result {
+        Ok(answer) => {
+            let title = answer.title.trim();
+            let heading = if title.is_empty() {
+                crate::ai::fallback_title()
+            } else {
+                title
+            };
+            open_notification_viewer(heading, answer.answer.trim());
+        }
+        Err(message) => open_notification_viewer(crate::ai::error_title(), message.trim()),
+    }
+    true
 }
 
 fn start_buddybar_script(id: i64, args: Vec<String>) {

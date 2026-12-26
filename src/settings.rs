@@ -20,6 +20,10 @@ pub(crate) const BUDDYBAR_SHELL_ENABLED_KEY: &str = "buddybar_shell_enabled";
 pub(crate) const BUDDYBAR_SHELL_TERMINAL_KEY: &str = "buddybar_shell_terminal";
 pub(crate) const BUDDYBAR_SCRIPTS_ENABLED_KEY: &str = "buddybar_scripts_enabled";
 pub(crate) const BUDDYBAR_SCRIPT_PREFIX_KEY: &str = "buddybar_script_prefix";
+pub(crate) const BUDDYBAR_AI_ENABLED_KEY: &str = "buddybar_ai_enabled";
+pub(crate) const BUDDYBAR_AI_PREFIX_KEY: &str = "buddybar_ai_prefix";
+pub(crate) const BUDDYBAR_AI_MODEL_KEY: &str = "buddybar_ai_model";
+pub(crate) const AI_API_KEY_KEY: &str = "ai_openai_api_key";
 pub(crate) const EXPANSION_DATE_FORMAT_KEY: &str = "expansion_date_format";
 pub(crate) const EXPANSION_TIME_FORMAT_KEY: &str = "expansion_time_format";
 pub(crate) const EXPANSION_ENABLED_KEY: &str = "expansion_enabled";
@@ -523,6 +527,14 @@ impl ExcludedApps {
     }
 }
 
+pub(crate) fn valid_ai_model(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 100
+        && !model
+            .chars()
+            .any(|value| value.is_whitespace() || value.is_control())
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Settings {
     hold_delay_ms: u32,
@@ -541,6 +553,9 @@ pub(crate) struct Settings {
     pub(crate) buddybar_shell_prefixes: ShellPrefixes,
     pub(crate) buddybar_scripts_enabled: bool,
     pub(crate) buddybar_script_prefix: String,
+    pub(crate) buddybar_ai_enabled: bool,
+    pub(crate) buddybar_ai_prefix: String,
+    pub(crate) buddybar_ai_model: String,
     pub(crate) expansion_date_format: String,
     pub(crate) expansion_time_format: String,
     pub(crate) expansion_enabled: bool,
@@ -577,6 +592,9 @@ impl Default for Settings {
             buddybar_shell_prefixes: ShellPrefixes::default(),
             buddybar_scripts_enabled: false,
             buddybar_script_prefix: ".exec".into(),
+            buddybar_ai_enabled: false,
+            buddybar_ai_prefix: ".ask".into(),
+            buddybar_ai_model: crate::ai::DEFAULT_MODEL.into(),
             expansion_date_format: "short".into(),
             expansion_time_format: "24".into(),
             expansion_enabled: true,
@@ -603,10 +621,30 @@ impl Settings {
                     .get(*route)
                     .eq_ignore_ascii_case(prefix)
             })
+            || self.buddybar_ai_prefix.eq_ignore_ascii_case(prefix)
         {
             return Err(ShellPrefixError::Duplicate);
         }
         self.buddybar_script_prefix = prefix.to_owned();
+        Ok(())
+    }
+
+    pub(crate) fn set_ai_prefix(&mut self, prefix: &str) -> Result<(), ShellPrefixError> {
+        if !ShellPrefixes::valid(prefix) {
+            return Err(ShellPrefixError::Invalid);
+        }
+        if [ShellRoute::Inline, ShellRoute::Terminal]
+            .iter()
+            .any(|route| {
+                self.buddybar_shell_prefixes
+                    .get(*route)
+                    .eq_ignore_ascii_case(prefix)
+            })
+            || self.buddybar_script_prefix.eq_ignore_ascii_case(prefix)
+        {
+            return Err(ShellPrefixError::Duplicate);
+        }
+        self.buddybar_ai_prefix = prefix.to_owned();
         Ok(())
     }
 
@@ -657,6 +695,24 @@ impl Settings {
             shell_prefixes = ShellPrefixes::default();
             script_prefix = ".exec".into();
         }
+        let mut ai_prefix = values
+            .get(BUDDYBAR_AI_PREFIX_KEY)
+            .filter(|prefix| ShellPrefixes::valid(prefix) && !prefix.starts_with(':'))
+            .cloned()
+            .unwrap_or_else(|| ".ask".into());
+        let ai_collides = |ai: &str, shell: &ShellPrefixes, script: &str| {
+            [ShellRoute::Inline, ShellRoute::Terminal]
+                .iter()
+                .any(|route| shell.get(*route).eq_ignore_ascii_case(ai))
+                || script.eq_ignore_ascii_case(ai)
+        };
+        if ai_collides(&ai_prefix, &shell_prefixes, &script_prefix) {
+            if ai_collides(".ask", &shell_prefixes, &script_prefix) {
+                shell_prefixes = ShellPrefixes::default();
+                script_prefix = ".exec".into();
+            }
+            ai_prefix = ".ask".into();
+        }
         Self {
             hold_delay_ms: values
                 .get(HOLD_DELAY_KEY)
@@ -705,6 +761,13 @@ impl Settings {
             buddybar_shell_prefixes: shell_prefixes,
             buddybar_scripts_enabled: stored_bool(values.get(BUDDYBAR_SCRIPTS_ENABLED_KEY), false),
             buddybar_script_prefix: script_prefix,
+            buddybar_ai_enabled: stored_bool(values.get(BUDDYBAR_AI_ENABLED_KEY), false),
+            buddybar_ai_prefix: ai_prefix,
+            buddybar_ai_model: values
+                .get(BUDDYBAR_AI_MODEL_KEY)
+                .filter(|model| valid_ai_model(model))
+                .cloned()
+                .unwrap_or_else(|| crate::ai::DEFAULT_MODEL.into()),
             expansion_date_format: values
                 .get(EXPANSION_DATE_FORMAT_KEY)
                 .filter(|value| matches!(value.as_str(), "short" | "iso" | "long"))
@@ -1366,6 +1429,68 @@ mod tests {
 
         let collision = Settings::load(&preferences(&[(BUDDYBAR_SCRIPT_PREFIX_KEY, ".SHELL")]));
         assert_eq!(collision.buddybar_script_prefix, ".exec");
+    }
+
+    #[test]
+    fn ai_settings_persist_and_prefixes_do_not_collide() {
+        let mut settings = Settings::default();
+        assert!(!settings.buddybar_ai_enabled);
+        assert_eq!(settings.buddybar_ai_prefix, ".ask");
+        assert_eq!(settings.buddybar_ai_model, crate::ai::DEFAULT_MODEL);
+        assert_eq!(
+            settings.set_ai_prefix(".EXEC"),
+            Err(ShellPrefixError::Duplicate)
+        );
+        assert_eq!(
+            settings.set_ai_prefix(".SHELL"),
+            Err(ShellPrefixError::Duplicate)
+        );
+        assert_eq!(
+            settings.set_ai_prefix(">"),
+            Err(ShellPrefixError::Duplicate)
+        );
+        assert_eq!(
+            settings.set_ai_prefix("due parole"),
+            Err(ShellPrefixError::Invalid)
+        );
+        assert_eq!(
+            settings.set_script_prefix(".ASK"),
+            Err(ShellPrefixError::Duplicate)
+        );
+        settings.set_ai_prefix(".chiedi").unwrap();
+
+        let loaded = Settings::load(&preferences(&[
+            (BUDDYBAR_AI_ENABLED_KEY, "true"),
+            (BUDDYBAR_AI_PREFIX_KEY, ".chiedi"),
+            (BUDDYBAR_AI_MODEL_KEY, "gpt-test"),
+        ]));
+        assert!(loaded.buddybar_ai_enabled);
+        assert_eq!(loaded.buddybar_ai_prefix, ".chiedi");
+        assert_eq!(loaded.buddybar_ai_model, "gpt-test");
+
+        let collision = Settings::load(&preferences(&[(BUDDYBAR_AI_PREFIX_KEY, ".SHELL")]));
+        assert_eq!(collision.buddybar_ai_prefix, ".ask");
+        let triple_collision = Settings::load(&preferences(&[
+            (BUDDYBAR_SHELL_TERMINAL_PREFIX_KEY, ".ask"),
+            (BUDDYBAR_AI_PREFIX_KEY, ".ask"),
+        ]));
+        assert_eq!(
+            triple_collision
+                .buddybar_shell_prefixes
+                .get(ShellRoute::Inline),
+            ">"
+        );
+        assert_eq!(
+            triple_collision
+                .buddybar_shell_prefixes
+                .get(ShellRoute::Terminal),
+            ".shell"
+        );
+        assert_eq!(triple_collision.buddybar_script_prefix, ".exec");
+        assert_eq!(triple_collision.buddybar_ai_prefix, ".ask");
+
+        let invalid_model = Settings::load(&preferences(&[(BUDDYBAR_AI_MODEL_KEY, "due parole")]));
+        assert_eq!(invalid_model.buddybar_ai_model, crate::ai::DEFAULT_MODEL);
     }
 
     #[test]

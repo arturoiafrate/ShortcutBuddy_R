@@ -152,10 +152,18 @@ Tab/Shift+Tab indentation, automatic indentation after Enter and undo for the
 last 16 assisted edits. Syntax coloring and full assisted-edit redo are not
 available in Slint's plain-text input.
 
+**AI:** In Settings → Buddybar → Available actions, enable **AI**, expand its
+row and save an OpenAI API key (encrypted at rest), the model (default
+`gpt-4o-mini`) and, if needed, a different `.ask` prefix. Type `.ask <question>`
+and press Enter: Buddybar closes, a notification says the model is being asked,
+and when the answer arrives it opens in the viewer with title, full answer and
+**Copia**. Questions and answers are sent to OpenAI and are not saved or logged.
+A second `.ask` cancels the previous request; errors appear in the same viewer.
+
 **Status:** The Buddybar and script feature set is complete. The simulated debug
 smoke suite covers search,
 selection, clipboard-only restore, snippet and text expansion delivery and
-cancellation after a focus change, and Shell and Script routing and settings.
+cancellation after a focus change, and Shell, Script and AI routing and settings.
 On 2026-12-25 the user confirmed on Windows that a new JavaScript script
 requested consent, refusal prevented execution, clipboard text read/write
 worked after approval, and changing its source requested consent again.
@@ -180,7 +188,9 @@ IT/US layouts, focus and placement across monitors and mixed DPI, installed
 app discovery/launch and icon fallbacks with real apps, and visual rendering
 on a Windows desktop. Also test text expansion and clipboard paste with
 third-party apps, including multiline text, changed focus and a closed
-destination.
+destination. The clickable notification viewer and the AI settings panel and a
+real OpenAI request still need manual verification on a Windows desktop; the
+debug driver simulates script execution and AI responses.
 
 Clipboard capture is off on first launch. Press **Ctrl+Shift+F11**, use the
 tray menu or toggle it in Settings to enable or disable it; that choice

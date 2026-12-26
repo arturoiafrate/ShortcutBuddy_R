@@ -49,6 +49,37 @@ fn crypto_error(error: crypto::CryptoError) -> rusqlite::Error {
     rusqlite::Error::ToSqlConversionFailure(Box::new(error))
 }
 
+fn encode_hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        out.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+    }
+    out
+}
+
+fn decode_hex(text: &str) -> Option<Vec<u8>> {
+    fn nibble(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+    let bytes = text.as_bytes();
+    if !bytes.len().is_multiple_of(2) {
+        return None;
+    }
+    bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| Some((nibble(pair[0])? << 4) | nibble(pair[1])?))
+        .collect()
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Entry {
     pub(crate) id: i64,
@@ -430,6 +461,48 @@ impl History {
             params![key, value],
         )?;
         Ok(())
+    }
+
+    pub(crate) fn ai_api_key(&self) -> rusqlite::Result<Option<String>> {
+        let stored: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT value FROM preferences WHERE key = ?1",
+                [crate::settings::AI_API_KEY_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(stored) = stored else {
+            return Ok(None);
+        };
+        let sealed = decode_hex(&stored).ok_or(rusqlite::Error::InvalidQuery)?;
+        let key = self
+            .cipher
+            .open(&sealed, crypto::AI_API_KEY)
+            .map_err(crypto_error)?;
+        if key.trim().is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(key))
+    }
+
+    pub(crate) fn set_ai_api_key(&self, key: Option<&str>) -> rusqlite::Result<()> {
+        match key {
+            Some(key) => {
+                let sealed = self
+                    .cipher
+                    .seal(key, crypto::AI_API_KEY)
+                    .map_err(crypto_error)?;
+                self.set_preference(crate::settings::AI_API_KEY_KEY, &encode_hex(&sealed))
+            }
+            None => {
+                self.connection.execute(
+                    "DELETE FROM preferences WHERE key = ?1",
+                    [crate::settings::AI_API_KEY_KEY],
+                )?;
+                Ok(())
+            }
+        }
     }
 
     pub(crate) fn history_stats(&self) -> rusqlite::Result<HistoryStats> {
@@ -2333,6 +2406,44 @@ mod tests {
 
     fn open(path: &std::path::Path) -> History {
         History::open(path, test_cipher()).unwrap()
+    }
+
+    #[test]
+    fn ai_api_key_is_encrypted_and_can_be_removed() {
+        let secret = "sk-test-secret-123";
+        let db = TempDb::new();
+        {
+            let history = open(&db.0);
+            assert_eq!(history.ai_api_key().unwrap(), None);
+            history.set_ai_api_key(Some(secret)).unwrap();
+            assert_eq!(history.ai_api_key().unwrap().as_deref(), Some(secret));
+            let stored = history
+                .preferences()
+                .unwrap()
+                .remove(crate::settings::AI_API_KEY_KEY)
+                .unwrap();
+            assert!(!stored.contains(secret));
+            assert!(!stored.is_empty());
+        }
+        {
+            let reopened = open(&db.0);
+            assert_eq!(reopened.ai_api_key().unwrap().as_deref(), Some(secret));
+        }
+        {
+            let wrong = History::open(&db.0, Cipher::from_key(&[7; crypto::KEY_BYTES])).unwrap();
+            assert!(wrong.ai_api_key().is_err());
+        }
+        {
+            let history = open(&db.0);
+            history.set_ai_api_key(None).unwrap();
+            assert_eq!(history.ai_api_key().unwrap(), None);
+            assert!(
+                !history
+                    .preferences()
+                    .unwrap()
+                    .contains_key(crate::settings::AI_API_KEY_KEY)
+            );
+        }
     }
 
     #[test]
