@@ -2169,6 +2169,102 @@ function Test-WebSearchMode {
     }
 }
 
+function Test-FileSearchMode {
+    Write-Host "== File search (simulated) =="
+    $dataDir = New-DebugDataDir 'files'
+    $root = Join-Path $dataDir 'workspace'
+    $nested = Join-Path $root 'project\src'
+    New-Item -ItemType Directory -Force -Path $nested | Out-Null
+    Set-Content -Path (Join-Path $nested 'main.rs') -Value 'fn main() {}'
+    Set-Content -Path (Join-Path $root 'notes.txt') -Value 'notes'
+    $app = Start-DebugApp $dataDir
+    try {
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_file_search_enabled -and $s.runtime.buddybar_file_search_backend -eq 'live' -and $s.runtime.buddybar_file_search_prefix -eq '.find') 'file search starts enabled on the internal backend with the .find prefix'
+        Assert-True (@($s.runtime.file_search_roots).Count -eq 3) 'file search defaults to three folders'
+
+        for ($i = 0; $i -lt 3; $i++) { Invoke-Action $app 'settings-remove-file-search-root' @{ index = 0 } | Out-Null }
+        Invoke-Action $app 'settings-add-file-search-root' @{ text = $root } | Out-Null
+        $s = Get-State $app
+        Assert-True (@($s.runtime.file_search_roots).Count -eq 1 -and $s.runtime.file_search_roots[0] -eq $root) 'roots can be removed and added'
+
+        Invoke-Action $app 'settings-add-file-search-root' @{ text = $nested } | Out-Null
+        $s = Get-State $app
+        Assert-True (@($s.runtime.file_search_roots).Count -eq 1 -and $s.runtime.settings_error -ne '') 'a nested folder is rejected as already covered'
+        Invoke-Action $app 'settings-add-file-search-root' @{ text = (Join-Path $dataDir 'missing') } | Out-Null
+        Assert-True ((Get-State $app).runtime.settings_error -ne '') 'a missing folder is rejected'
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.find' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'bare .find asks for a query'
+        Invoke-Action $app 'buddybar-query' @{ text = '.findciao' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) '.find without a space is not routed'
+
+        Invoke-Action $app 'buddybar-query' @{ text = '.find MAIN' } | Out-Null
+        Wait-Ms 400
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1) '.find returns the matching file from the configured root'
+        $before = $s.debug.opened.Count
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.opened.Count -eq ($before + 1) -and $s.debug.opened[-1] -eq (Join-Path $nested 'main.rs')) 'executing a file result opens its full path'
+        Assert-True (!$s.runtime.buddybar_visible) 'executing a file result closes Buddybar'
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.find notes' } | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.find project' } | Out-Null
+        Wait-Ms 400
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -ge 1) 'a folder match is listed'
+        $before = $s.debug.opened.Count
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.opened.Count -eq ($before + 1) -and $s.debug.opened[-1] -eq (Join-Path $root 'project')) 'executing a folder result opens the folder path'
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.find src main' } | Out-Null
+        Wait-Ms 400
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) 'tokens can match the folder path and the file name'
+        Invoke-Action $app 'buddybar-query' @{ text = '.find zzz' } | Out-Null
+        Wait-Ms 400
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'a query without matches shows no rows'
+
+        Invoke-Action $app 'settings-toggle-buddybar-file-search' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.find main' } | Out-Null
+        Wait-Ms 400
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_file_search_enabled -and $s.runtime.buddybar_result_count -eq 0) 'disabled file search shows no results'
+        Invoke-Action $app 'settings-toggle-buddybar-file-search' | Out-Null
+
+        Invoke-Action $app 'settings-set-file-search-backend' @{ index = 1 } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_file_search_backend -eq 'everything') 'the Everything backend can be selected'
+        Invoke-Action $app 'settings-set-file-search-backend' @{ index = 0 } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_file_search_backend -eq 'live') 'the internal backend can be selected again'
+
+        Invoke-Action $app 'settings-set-file-search-prefix' @{ text = '.cerca' } | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.find main' } | Out-Null
+        Wait-Ms 400
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'the old file search prefix no longer routes'
+        Invoke-Action $app 'buddybar-query' @{ text = '.CERCA main' } | Out-Null
+        Wait-Ms 400
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) 'the custom file search prefix routes case insensitively'
+
+        $attempt = Invoke-Command $app 'action' @{ name = 'settings-set-file-search-prefix'; text = '.ask' }
+        Assert-True (!$attempt.ok) 'the shared prefix matrix rejects a colliding file search prefix'
+        $attempt = Invoke-Command $app 'action' @{ name = 'settings-set-file-search-prefix'; text = 'due parole' }
+        Assert-True (!$attempt.ok) 'the shared prefix matrix rejects an invalid file search prefix'
+
+        Invoke-Command $app 'quit' | Out-Null
+        Assert-True ($app.Process.WaitForExit(5000)) 'file search app exits before restart'
+        $app = Start-DebugApp $dataDir
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_file_search_prefix -eq '.cerca' -and $s.runtime.buddybar_file_search_backend -eq 'live' -and @($s.runtime.file_search_roots).Count -eq 1) 'file search settings survive restart'
+    } finally {
+        Stop-DebugApp $app
+        try { Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue } catch {}
+    }
+}
+
 function Test-EnglishUi {
     Write-Host "== English UI (simulated) =="
     $dataDir = New-DebugDataDir 'en'
@@ -2325,6 +2421,7 @@ if (-not $SkipSimulated) {
     Test-NotificationMode
     Test-AiMode
     Test-WebSearchMode
+    Test-FileSearchMode
     Test-TextExpansionMode
     Test-ExclusionsMode
     Test-EnglishUi

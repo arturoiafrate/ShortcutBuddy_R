@@ -1475,15 +1475,29 @@ fn snapshot() -> Value {
         object.insert("auto_update_check".into(), json!(auto_update_check));
         object.insert("update_checking".into(), json!(update_checking));
         object.insert("settings_picker".into(), json!(settings_picker));
-        let (file_search_enabled, file_search_backend, file_search_prefix, file_search_roots) =
-            with_runtime(|runtime| {
-                (
-                    runtime.settings.buddybar_file_search_enabled,
-                    runtime.settings.buddybar_file_search_backend.as_str(),
-                    runtime.settings.buddybar_file_search_prefix.clone(),
-                    runtime.settings.file_search_roots.paths().to_vec(),
-                )
-            });
+        let (
+            file_search_enabled,
+            file_search_backend,
+            file_search_prefix,
+            file_search_roots,
+            file_search_message,
+        ) = with_runtime(|runtime| {
+            (
+                runtime.settings.buddybar_file_search_enabled,
+                runtime.settings.buddybar_file_search_backend.as_str(),
+                runtime.settings.buddybar_file_search_prefix.clone(),
+                runtime.settings.file_search_roots.paths().to_vec(),
+                runtime
+                    .file_search_outcome
+                    .as_ref()
+                    .map(|outcome| outcome.message.clone())
+                    .unwrap_or_default(),
+            )
+        });
+        object.insert(
+            "buddybar_file_search_message".into(),
+            json!(file_search_message),
+        );
         object.insert(
             "buddybar_file_search_enabled".into(),
             json!(file_search_enabled),

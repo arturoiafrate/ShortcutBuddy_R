@@ -167,6 +167,11 @@ struct Runtime {
     buddybar_snippet_pick: Option<PendingSnippetPicker>,
     buddybar_dialog: Option<PendingDialog>,
     buddybar_web_search_failed: bool,
+    buddybar_file_open_failed: bool,
+    file_search_outcome: Option<FileSearchOutcome>,
+    file_search_inflight: Option<String>,
+    file_search_seq: u64,
+    file_search_cancel: Option<Arc<AtomicBool>>,
     ai_request: Option<Arc<AtomicBool>>,
     buddybar_apps: Vec<InstalledApp>,
     buddybar_apps_loaded: bool,
@@ -284,6 +289,7 @@ enum BuddybarTarget {
     Script(i64, Vec<String>),
     Ask(crate::ai::AiProvider, String),
     WebSearch(crate::search::SearchEngine, String),
+    File(std::path::PathBuf, bool),
     CompleteReference(String),
     ExpansionBuiltin(&'static str),
     Expansion(i64),
@@ -296,6 +302,12 @@ enum BuddybarTarget {
 enum InlineShell {
     Running(Arc<AtomicBool>),
     Finished(Result<shell::Output, ()>),
+}
+
+struct FileSearchOutcome {
+    key: String,
+    hits: Vec<crate::fs_search::FsHit>,
+    message: String,
 }
 
 struct PendingScriptConsent {
@@ -339,6 +351,14 @@ fn add_pending_script_folder(pending: &mut PendingScriptConsent, input: &str) ->
             false
         }
     }
+}
+
+fn cancel_file_search(runtime: &mut Runtime) {
+    if let Some(cancel) = runtime.file_search_cancel.take() {
+        cancel.store(true, Ordering::Relaxed);
+    }
+    runtime.file_search_seq = runtime.file_search_seq.wrapping_add(1);
+    runtime.file_search_inflight = None;
 }
 
 fn cancel_inline_shell(runtime: &mut Runtime) {
@@ -911,6 +931,11 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             buddybar_snippet_pick: None,
             buddybar_dialog: None,
             buddybar_web_search_failed: false,
+            buddybar_file_open_failed: false,
+            file_search_outcome: None,
+            file_search_inflight: None,
+            file_search_seq: 0,
+            file_search_cancel: None,
             ai_request: None,
             buddybar_apps: Vec::new(),
             buddybar_apps_loaded: false,
@@ -4037,6 +4062,9 @@ fn reference_completion(runtime: &Runtime, query: &str) -> String {
 fn refresh_buddybar_after_shell_setting() {
     let visible = with_runtime(|runtime| {
         runtime.buddybar_web_search_failed = false;
+        runtime.buddybar_file_open_failed = false;
+        cancel_file_search(runtime);
+        runtime.file_search_outcome = None;
         if runtime.buddybar_visible {
             runtime.buddybar_shell_launch_failed = false;
             cancel_inline_shell(runtime);
@@ -7891,7 +7919,10 @@ fn close_buddybar() {
         runtime.buddybar_selected = 0;
         runtime.buddybar_shell_launch_failed = false;
         runtime.buddybar_web_search_failed = false;
+        runtime.buddybar_file_open_failed = false;
         runtime.buddybar_pending_script = None;
+        cancel_file_search(runtime);
+        runtime.file_search_outcome = None;
         cancel_inline_shell(runtime);
         runtime.history_destination = None;
     });
@@ -8111,6 +8142,85 @@ fn refresh_buddybar_view() {
             view.request = true;
             view.inline = inline;
             return (query, 0, compact, rows, view);
+        }
+        if let Some(tail) =
+            crate::command::prefix_tail(&query, &runtime.settings.buddybar_file_search_prefix)
+        {
+            let mut message = String::new();
+            if !runtime.settings.buddybar_file_search_enabled {
+                message = crate::lang::t(
+                    "Attiva Ricerca file in Impostazioni → Buddybar → Azioni disponibili.",
+                )
+                .to_owned();
+                runtime.buddybar_targets.clear();
+                runtime.buddybar_selected = 0;
+            } else if tail.trim().is_empty() {
+                message = crate::lang::t(
+                    "Scrivi il nome di un file o di una cartella dopo il prefisso e uno spazio.",
+                )
+                .to_owned();
+                runtime.buddybar_targets.clear();
+                runtime.buddybar_selected = 0;
+            } else if tail.chars().count() > FILE_SEARCH_MAX_QUERY_CHARS {
+                message =
+                    crate::lang::t("Il testo da cercare è troppo lungo (massimo 200 caratteri).")
+                        .to_owned();
+                runtime.buddybar_targets.clear();
+                runtime.buddybar_selected = 0;
+            } else {
+                let outcome = match runtime.file_search_outcome.take() {
+                    Some(outcome) if outcome.key == query => Some(outcome),
+                    other => {
+                        runtime.file_search_outcome = other;
+                        None
+                    }
+                };
+                match outcome {
+                    Some(outcome) => {
+                        message = if runtime.buddybar_file_open_failed {
+                            crate::lang::t("Impossibile aprire l’elemento selezionato.").to_owned()
+                        } else {
+                            outcome.message.clone()
+                        };
+                        for hit in &outcome.hits {
+                            targets.push(BuddybarTarget::File(hit.path.clone(), hit.is_dir));
+                            rows.push(BuddybarRowView {
+                                title: hit.name.clone(),
+                                detail: hit
+                                    .path
+                                    .parent()
+                                    .map(|parent| parent.to_string_lossy().into_owned())
+                                    .unwrap_or_default(),
+                                target: (targets.len() - 1) as i32,
+                                kind: 7,
+                                section: crate::lang::t("FILE E CARTELLE").into(),
+                                section_start: rows.is_empty(),
+                                icon: None,
+                                glyph: if hit.is_dir { "▸" } else { "•" }.into(),
+                            });
+                        }
+                        if message.is_empty() && rows.is_empty() {
+                            message =
+                                crate::lang::t("Nessun file o cartella corrispondente.").to_owned();
+                        }
+                        runtime.file_search_outcome = Some(outcome);
+                    }
+                    None => {
+                        message = crate::lang::t("Ricerca in corso…").to_owned();
+                        if runtime.file_search_inflight.as_deref() != Some(query.as_str()) {
+                            start_file_search(runtime, &query, tail.trim());
+                        }
+                    }
+                }
+            }
+            runtime.buddybar_targets = targets;
+            let selected = runtime.buddybar_selected.min(rows.len().saturating_sub(1));
+            runtime.buddybar_selected = selected;
+            let mut view = buddybar_shell_view(runtime, &message);
+            view.request = true;
+            view.inline = true;
+            view.listing = true;
+            return (query, selected, compact, rows, view);
         }
         let search_match =
             crate::command::prefix_tail(&query, &runtime.settings.buddybar_web_search_prefix)
@@ -8631,6 +8741,90 @@ fn refresh_buddybar_view() {
     ui::set_buddybar(&query, &rows, selected, compact, shell_view);
 }
 
+const FILE_SEARCH_MAX_QUERY_CHARS: usize = 200;
+const FILE_SEARCH_DEBOUNCE_MS: u64 = 150;
+
+fn start_file_search(runtime: &mut Runtime, key: &str, tail: &str) {
+    if let Some(cancel) = runtime.file_search_cancel.take() {
+        cancel.store(true, Ordering::Relaxed);
+    }
+    runtime.file_search_seq = runtime.file_search_seq.wrapping_add(1);
+    let seq = runtime.file_search_seq;
+    let cancelled = Arc::new(AtomicBool::new(false));
+    runtime.file_search_cancel = Some(cancelled.clone());
+    runtime.file_search_inflight = Some(key.to_owned());
+    let backend = runtime.settings.buddybar_file_search_backend;
+    let roots = runtime.settings.file_search_roots.paths().to_vec();
+    let tail = tail.to_owned();
+    let key_owned = key.to_owned();
+    let worker_cancelled = cancelled;
+    let spawned = std::thread::Builder::new()
+        .name("buddybar-files".into())
+        .spawn(move || {
+            for _ in 0..(FILE_SEARCH_DEBOUNCE_MS / 10) {
+                if worker_cancelled.load(Ordering::Relaxed) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let result = run_file_search(backend, &roots, &tail, &worker_cancelled);
+            if worker_cancelled.load(Ordering::Relaxed) {
+                return;
+            }
+            let (hits, message) = match result {
+                Ok(hits) => (hits, String::new()),
+                Err(message) => (Vec::new(), message),
+            };
+            on_ui_thread(move || finish_file_search(seq, key_owned, hits, message));
+        });
+    if spawned.is_err() {
+        runtime.file_search_inflight = None;
+        runtime.file_search_outcome = Some(FileSearchOutcome {
+            key: key.to_owned(),
+            hits: Vec::new(),
+            message: crate::lang::t("Ricerca file non disponibile.").into(),
+        });
+    }
+}
+
+fn finish_file_search(seq: u64, key: String, hits: Vec<crate::fs_search::FsHit>, message: String) {
+    let current = with_runtime(|runtime| {
+        if runtime.file_search_seq != seq
+            || runtime.file_search_inflight.as_deref() != Some(key.as_str())
+        {
+            return false;
+        }
+        runtime.file_search_inflight = None;
+        runtime.file_search_outcome = Some(FileSearchOutcome { key, hits, message });
+        runtime.buddybar_visible
+    });
+    if current {
+        refresh_buddybar_view();
+    }
+}
+
+fn run_file_search(
+    backend: crate::fs_search::SearchBackend,
+    roots: &[String],
+    query: &str,
+    cancelled: &AtomicBool,
+) -> Result<Vec<crate::fs_search::FsHit>, String> {
+    match backend {
+        crate::fs_search::SearchBackend::Live => {
+            Ok(crate::fs_search::search_live(roots, query, cancelled))
+        }
+        crate::fs_search::SearchBackend::Everything => search_everything(query, roots, cancelled),
+    }
+}
+
+fn search_everything(
+    _query: &str,
+    _roots: &[String],
+    _cancelled: &AtomicBool,
+) -> Result<Vec<crate::fs_search::FsHit>, String> {
+    Err(crate::lang::t("Backend Everything non disponibile.").into())
+}
+
 fn builtin_expansion(runtime: &Runtime, name: &str) -> Option<String> {
     let time = unsafe { GetLocalTime() };
     text_expansion::expand_builtin(
@@ -9067,6 +9261,9 @@ fn handle_buddybar_action(action: i32, index: i32, text: slint::SharedString) {
                 runtime.buddybar_selected = 0;
                 runtime.buddybar_shell_launch_failed = false;
                 runtime.buddybar_web_search_failed = false;
+                runtime.buddybar_file_open_failed = false;
+                cancel_file_search(runtime);
+                runtime.file_search_outcome = None;
                 cancel_inline_shell(runtime);
             });
             refresh_buddybar_view();
@@ -9222,6 +9419,9 @@ fn execute_buddybar_selection(index: i32) {
                 runtime.buddybar_selected = 0;
                 runtime.buddybar_shell_launch_failed = false;
                 runtime.buddybar_web_search_failed = false;
+                runtime.buddybar_file_open_failed = false;
+                cancel_file_search(runtime);
+                runtime.file_search_outcome = None;
                 cancel_inline_shell(runtime);
             });
             refresh_buddybar_view();
@@ -9329,6 +9529,15 @@ fn execute_buddybar_selection(index: i32) {
         Some(BuddybarTarget::InlineShell(command)) => start_inline_shell(command),
         Some(BuddybarTarget::Ask(provider, question)) => start_ai_ask(provider, question),
         Some(BuddybarTarget::WebSearch(engine, query)) => open_web_search(engine, query),
+        Some(BuddybarTarget::File(path, _is_dir)) => {
+            let target = path.to_string_lossy().into_owned();
+            if app_open_uri(&target).is_err() {
+                with_runtime(|runtime| runtime.buddybar_file_open_failed = true);
+                refresh_buddybar_view();
+            } else if with_runtime(|runtime| runtime.settings.buddybar_close_after_execution()) {
+                close_buddybar();
+            }
+        }
         Some(BuddybarTarget::Script(id, args)) => start_buddybar_script(id, args),
         None => {}
     }
