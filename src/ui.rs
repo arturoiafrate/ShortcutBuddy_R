@@ -783,6 +783,7 @@ pub(crate) fn set_buddybar(
                     .map(|row| 54 + if row.section_start { 14 } else { 0 })
                     .sum::<i32>();
             component.set_query(query.into());
+            component.set_query_length(query.len().min(i32::MAX as usize) as i32);
             component.set_results(ModelRc::from(Rc::new(VecModel::from(
                 rows.iter()
                     .map(|row| BuddybarRow {

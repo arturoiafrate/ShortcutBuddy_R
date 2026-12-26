@@ -1244,6 +1244,7 @@ fn snapshot() -> Value {
             "capture_paused": runtime.capture_paused,
             "history_visible": runtime.history_visible,
             "buddybar_visible": runtime.buddybar_visible,
+            "buddybar_selected": runtime.buddybar_selected,
             "buddybar_query": runtime.buddybar_query,
             "buddybar_result_count": runtime.buddybar_targets.len(),
             "buddybar_enabled": runtime.settings.buddybar_enabled(),

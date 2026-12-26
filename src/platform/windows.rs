@@ -7296,7 +7296,9 @@ fn refresh_buddybar_view() {
                         });
                     }
                     runtime.buddybar_targets = targets;
-                    runtime.buddybar_selected = 0;
+                    runtime.buddybar_selected =
+                        runtime.buddybar_selected.min(rows.len().saturating_sub(1));
+                    let selected = runtime.buddybar_selected;
                     let mut view = buddybar_shell_view(runtime, "");
                     if !name_query.is_empty() && rows.is_empty() {
                         view.message = crate::lang::t("Nessuno script corrispondente.").into();
@@ -7314,7 +7316,7 @@ fn refresh_buddybar_view() {
                     view.request = true;
                     view.inline = true;
                     view.listing = true;
-                    return (query, 0, compact, rows, view);
+                    return (query, selected, compact, rows, view);
                 }
                 Err(_) => {
                     let mut view = buddybar_shell_view(

@@ -7156,6 +7156,7 @@
         in property<int> selected-y;
         in property<bool> compact;
         in property<string> completion;
+        in property<int> query-length;
         in property<bool> shell-mode;
         in property<bool> shell-inline;
         in property<bool> shell-running;
@@ -7238,6 +7239,8 @@
             spacing: 0px;
             Rectangle {
                 height: 66px;
+                border-top-left-radius: 19px;
+                border-top-right-radius: 19px;
                 background: Theme.header;
                 HorizontalLayout {
                     padding-left: 18px;
@@ -7272,6 +7275,7 @@
                                     accept
                                 } else if (event.text == Key.Tab && root.completion != "") {
                                     root.action(1, 0, root.query + root.completion + " ");
+                                    search-input.set-selection-offsets(root.query-length, root.query-length);
                                     accept
                                 } else if (root.shell-mode && event.text == Key.Return && event.repeat) {
                                     accept
@@ -7523,26 +7527,31 @@
                 visible: !root.compact || root.query != "";
                 height: 42px;
                 width: 100%;
+                border-bottom-left-radius: 19px;
+                border-bottom-right-radius: 19px;
                 background: Theme.footer;
-                Rectangle { width: 100%; height: 1px; background: Theme.accent-border; }
-                HorizontalLayout {
-                    width: 100%;
-                    height: 100%;
-                    padding-left: 18px;
-                    spacing: 20px;
-                    alignment: start;
-                    if root.results.length > 1 && root.message == "": Text { text: @tr("↑ ↓ seleziona"); color: Theme.text; font-size: 11px; vertical-alignment: center; }
-                    if root.shell-output != "": Text { text: @tr("↑ ↓ scorri l’output"); color: Theme.text; font-size: 11px; vertical-alignment: center; }
-                    if root.results.length > 0 && !root.shell-running: Text {
-                        text: root.message != "" ? root.message
-                             : (root.shell-inline ? @tr("Invio esegui nella Buddybar")
-                                 : (root.results[root.selected].kind == 5 ? @tr("Invio inserisci nell’app di origine")
-                                     : (root.results[root.selected].kind == 4 ? @tr("Invio apri nel terminale") : @tr("Invio apri"))));
-                        color: root.message != "" ? Theme.danger-text : Theme.text;
-                        font-size: 11px;
-                        vertical-alignment: center;
+                VerticalLayout {
+                    spacing: 0px;
+                    Rectangle { width: 100%; height: 1px; background: Theme.accent-border; }
+                    HorizontalLayout {
+                        width: 100%;
+                        height: 41px;
+                        padding-left: 18px;
+                        spacing: 20px;
+                        alignment: start;
+                        if root.results.length > 1 && root.message == "": Text { text: @tr("↑ ↓ seleziona"); color: Theme.text; font-size: 11px; vertical-alignment: center; }
+                        if root.shell-output != "": Text { text: @tr("↑ ↓ scorri l’output"); color: Theme.text; font-size: 11px; vertical-alignment: center; }
+                        if root.results.length > 0 && !root.shell-running: Text {
+                            text: root.message != "" ? root.message
+                                 : (root.shell-inline ? @tr("Invio esegui nella Buddybar")
+                                     : (root.results[root.selected].kind == 5 ? @tr("Invio inserisci nell’app di origine")
+                                         : (root.results[root.selected].kind == 4 ? @tr("Invio apri nel terminale") : @tr("Invio apri"))));
+                            color: root.message != "" ? Theme.danger-text : Theme.text;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        Text { text: root.shell-running ? @tr("Esc annulla") : @tr("Esc chiudi"); color: Theme.text; font-size: 11px; vertical-alignment: center; }
                     }
-                    Text { text: root.shell-running ? @tr("Esc annulla") : @tr("Esc chiudi"); color: Theme.text; font-size: 11px; vertical-alignment: center; }
                 }
             }
         }

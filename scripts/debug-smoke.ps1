@@ -1649,6 +1649,13 @@ function Test-BuddybarMode {
         Invoke-Action $app 'settings-save-script' @{ text = 'demo'; text2 = 'export function main() { return 0; }' } | Out-Null
         $runsBeforeConsent = (Get-State $app).debug.script_runs.Count
         Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.run ' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -ge 2 -and $s.runtime.buddybar_selected -eq 0) '.run lists scripts with the first selected'
+        Tap-Key $app 'Down'
+        Assert-True ((Get-State $app).runtime.buddybar_selected -eq 1) 'Down moves the script selection'
+        Tap-Key $app 'Up'
+        Assert-True ((Get-State $app).runtime.buddybar_selected -eq 0) 'Up restores the script selection'
         Invoke-Action $app 'buddybar-query' @{ text = '.run demo' } | Out-Null
         Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
         $s = Get-State $app

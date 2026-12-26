@@ -10,9 +10,11 @@
   buttons, and double-clicking a custom title bar toggles maximize. Settings and
   Catalog no longer stay always on top; the clipboard/snippet manager keeps its
   previous always-on-top behavior. The `.exec` script list now keeps the normal
-  Buddybar results height instead of shrinking like an inline Shell, shows the
-  missing suffix of the best matching script as a ghost hint, and Tab completes
-  that script name and starts the argument list.
+  Buddybar results height instead of shrinking like an inline Shell, arrow keys
+  move the selected script, shows the missing suffix of the best matching script
+  as a ghost hint, and Tab completes that script name (moving the caret to the
+  end and starting the argument list). The Buddybar footer keeps its divider
+  above the key legend.
 
 - Require approval for new or changed Buddybar scripts. Existing JavaScript
   scripts retain execution access without automatically receiving new API
