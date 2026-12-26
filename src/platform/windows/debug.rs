@@ -1057,7 +1057,7 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "settings-edit-script" => handle_settings_action(45, index, "", ""),
         "settings-cancel-script" => handle_settings_action(46, 0, "", ""),
         "settings-save-script" => {
-            return save_script(text, "", text2)
+            return save_script(text, "", text2, crate::storage::ScriptLanguage::JavaScript)
                 .map(|()| Value::Null)
                 .map_err(str::to_owned);
         }

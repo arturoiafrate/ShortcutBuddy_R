@@ -9,26 +9,45 @@ use serde::{Deserialize, Serialize};
 use std::{
     cell::Cell,
     io::{self, BufRead, Read, Write},
+    net::{TcpListener, TcpStream},
+    os::windows::{
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        process::CommandExt,
+    },
     path::Path,
     process::{Command, Stdio},
     rc::Rc,
     sync::mpsc,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
 };
-use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+use windows::{
+    Win32::{
+        Foundation::HANDLE,
+        System::{
+            JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+                SetInformationJobObject,
+            },
+            Threading::{CREATE_NO_WINDOW, GetCurrentProcess, TerminateProcess},
+        },
+    },
+    core::PCWSTR,
+};
 
 const REQUEST_LIMIT: u64 = 256 * 1024;
 // Snippet content is up to 1 MiB; JSON escaping can multiply its wire size.
 const BRIDGE_LIMIT: u64 = 8 * 1024 * 1024;
 const OUTPUT_LIMIT: usize = 64 * 1024;
-const WORKER_TIMEOUT: Duration = Duration::from_secs(5);
+const WORKER_TIMEOUT: Duration = Duration::from_secs(15);
 // Outside main(args)'s exit-code range, for the future console to recognize.
 const WORKER_TIMEOUT_EXIT_CODE: u32 = 256;
+const PWSH_MISSING_MARKER: &str = "__BUDDYBAR_PWSH_MISSING__";
 
 #[derive(Deserialize)]
 struct Request {
@@ -38,6 +57,8 @@ struct Request {
     bridge: bool,
     #[serde(default)]
     api_approved: bool,
+    #[serde(default)]
+    language: String,
 }
 
 #[derive(Serialize)]
@@ -46,6 +67,7 @@ struct WorkerRequest<'a> {
     args: &'a [String],
     bridge: bool,
     api_approved: bool,
+    language: &'a str,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -74,6 +96,7 @@ struct BridgeState {
 pub(crate) struct WorkerOutput {
     pub(crate) text: String,
     pub(crate) exit_code: Option<u32>,
+    pub(crate) missing_pwsh: bool,
 }
 
 pub(crate) fn parse_command(query: &str, prefix: &str) -> Option<Result<Vec<String>, ()>> {
@@ -139,24 +162,40 @@ pub(crate) fn invoke_worker(
     args: &[String],
     cancelled: &AtomicBool,
     api_approved: bool,
+    language: &str,
     host: impl FnMut(&str, Option<&str>) -> Result<Option<String>, String> + Send + 'static,
 ) -> io::Result<WorkerOutput> {
-    invoke_worker_with_binary(
+    invoke_worker_language_with_binary(
         &std::env::current_exe()?,
         source,
         args,
         cancelled,
         api_approved,
+        language,
         host,
     )
 }
 
+#[cfg(test)]
+#[allow(dead_code)]
 pub(crate) fn invoke_worker_with_binary(
     binary: &Path,
     source: &str,
     args: &[String],
     cancelled: &AtomicBool,
     api_approved: bool,
+    host: impl FnMut(&str, Option<&str>) -> Result<Option<String>, String> + Send + 'static,
+) -> io::Result<WorkerOutput> {
+    invoke_worker_language_with_binary(binary, source, args, cancelled, api_approved, "js", host)
+}
+
+pub(crate) fn invoke_worker_language_with_binary(
+    binary: &Path,
+    source: &str,
+    args: &[String],
+    cancelled: &AtomicBool,
+    api_approved: bool,
+    language: &str,
     mut host: impl FnMut(&str, Option<&str>) -> Result<Option<String>, String> + Send + 'static,
 ) -> io::Result<WorkerOutput> {
     let mut request = serde_json::to_vec(&WorkerRequest {
@@ -164,6 +203,7 @@ pub(crate) fn invoke_worker_with_binary(
         args,
         bridge: true,
         api_approved,
+        language,
     })
     .map_err(io::Error::other)?;
     if request.len() as u64 > REQUEST_LIMIT {
@@ -258,8 +298,15 @@ pub(crate) fn invoke_worker_with_binary(
         .map_err(|_| io::Error::other("script worker stderr reader stopped"))??;
     let exit_code = status.code().map(|code| code as u32);
     let timed_out = exit_code == Some(WORKER_TIMEOUT_EXIT_CODE);
-    let mut text = String::from_utf8_lossy(&stdout).into_owned();
     let stderr = String::from_utf8_lossy(&stderr);
+    if exit_code == Some(1) && stderr.trim() == PWSH_MISSING_MARKER {
+        return Ok(WorkerOutput {
+            text: String::new(),
+            exit_code: Some(1),
+            missing_pwsh: true,
+        });
+    }
+    let mut text = String::from_utf8_lossy(&stdout).into_owned();
     if !stderr.is_empty() {
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
@@ -269,6 +316,7 @@ pub(crate) fn invoke_worker_with_binary(
     Ok(WorkerOutput {
         text,
         exit_code: if timed_out { None } else { exit_code },
+        missing_pwsh: false,
     })
 }
 
@@ -299,14 +347,22 @@ pub(crate) fn run_worker() -> u8 {
         }
     });
 
-    let exit_code = match read_request(io::stdin().lock()).and_then(|request| {
-        execute(&request, waiting_for_host).map_err(|error| {
-            let mut message = error.to_string();
-            message.truncate(message.floor_char_boundary(1024));
-            message
-        })
-    }) {
-        Ok(exit_code) => exit_code,
+    let exit_code = match read_request(io::stdin().lock()) {
+        Ok(request) => {
+            let result = if request.language == "ps" {
+                execute_pwsh(&request, waiting_for_host).map_err(truncate_error)
+            } else {
+                execute(&request, waiting_for_host)
+                    .map_err(|error| truncate_error(error.to_string()))
+            };
+            match result {
+                Ok(exit_code) => exit_code,
+                Err(error) => {
+                    let _ = writeln!(io::stderr(), "{error}");
+                    1
+                }
+            }
+        }
         Err(error) => {
             let _ = writeln!(io::stderr(), "{error}");
             1
@@ -324,11 +380,16 @@ fn read_request(input: impl Read) -> Result<Request, String> {
     io::BufReader::new(input)
         .take(REQUEST_LIMIT + 1)
         .read_until(b'\n', &mut bytes)
-        .map_err(|_| "Could not read the JavaScript request.".to_owned())?;
+        .map_err(|_| "Could not read the script request.".to_owned())?;
     if bytes.len() as u64 > REQUEST_LIMIT {
-        return Err("The JavaScript request is too large.".into());
+        return Err("The script request is too large.".into());
     }
-    serde_json::from_slice(&bytes).map_err(|_| "Invalid JavaScript request.".into())
+    serde_json::from_slice(&bytes).map_err(|_| "Invalid script request.".into())
+}
+
+fn truncate_error(mut message: String) -> String {
+    message.truncate(message.floor_char_boundary(1024));
+    message
 }
 
 fn execute(request: &Request, waiting_for_host: Arc<AtomicBool>) -> JsResult<u8> {
@@ -843,6 +904,370 @@ fn write_output(context: &Context, output: &mut impl Write, text: &str) -> JsRes
     Ok(())
 }
 
+fn hex_encode(data: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(data.len() * 2);
+    for byte in data {
+        encoded.push(HEX[(byte >> 4) as usize] as char);
+        encoded.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    encoded
+}
+
+fn pwsh_spawn_error(error: io::Error) -> String {
+    if error.kind() == io::ErrorKind::NotFound {
+        PWSH_MISSING_MARKER.to_owned()
+    } else {
+        format!("Could not start PowerShell 7: {error}")
+    }
+}
+
+fn pwsh_wrapper(port: u16, token: &str, source: &str, args: &[String]) -> String {
+    let args_json = serde_json::to_string(args).unwrap_or_else(|_| "[]".into());
+    let mut script = String::new();
+    script.push_str(&format!(
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n\
+         $OutputEncoding = [Console]::OutputEncoding\n\
+         $global:__BuddyPort = {port}\n\
+         $global:__BuddyToken = '{token}'\n"
+    ));
+    script.push_str(PWSH_HELPERS);
+    script.push_str("$__buddy_source = ConvertFrom-BuddyHex '");
+    script.push_str(&hex_encode(source.as_bytes()));
+    script
+        .push_str("'\n$__buddy_args = [string[]]@()\n$__buddy_args_json = ConvertFrom-BuddyHex '");
+    script.push_str(&hex_encode(args_json.as_bytes()));
+    script.push_str(
+        "'\nif ($__buddy_args_json -and $__buddy_args_json -ne '[]') {\n\
+           $__buddy_args = [string[]]@($__buddy_args_json | ConvertFrom-Json)\n\
+         }\n\
+         $__buddy_script = [ScriptBlock]::Create($__buddy_source)\n\
+         try {\n\
+           if ($__buddy_args.Count -eq 0) { & $__buddy_script } else { & $__buddy_script $__buddy_args }\n\
+         } catch {\n  Write-Error $_\n  exit 1\n}\n",
+    );
+    script
+}
+
+const PWSH_HELPERS: &str = r#"
+function ConvertFrom-BuddyHex([string]$Hex) {
+  if ([string]::IsNullOrEmpty($Hex)) { return '' }
+  $bytes = [byte[]]::new([int]($Hex.Length / 2))
+  for ($i = 0; $i -lt $bytes.Length; $i++) {
+    $bytes[$i] = [Convert]::ToByte($Hex.Substring($i * 2, 2), 16)
+  }
+  return [System.Text.Encoding]::UTF8.GetString($bytes)
+}
+function Invoke-BuddyBridge([string]$Operation, $Data) {
+  $client = [System.Net.Sockets.TcpClient]::new()
+  try {
+    $client.Connect('127.0.0.1', $global:__BuddyPort)
+    $stream = $client.GetStream()
+    $writer = [System.IO.StreamWriter]::new($stream, [System.Text.UTF8Encoding]::new($false), 1024, $true)
+    $reader = [System.IO.StreamReader]::new($stream, [System.Text.Encoding]::UTF8, $false, 1024, $true)
+    try {
+      $payload = @{ token = $global:__BuddyToken; operation = $Operation; data = $Data } | ConvertTo-Json -Compress -Depth 5
+      $writer.WriteLine($payload)
+      $writer.Flush()
+      $line = $reader.ReadLine()
+    } finally {
+      $writer.Dispose()
+      $reader.Dispose()
+    }
+  } finally {
+    $client.Dispose()
+  }
+  if ($null -eq $line) { throw 'Buddybar bridge closed.' }
+  $response = $line | ConvertFrom-Json
+  if ($null -ne $response.error) { throw [string]$response.error }
+  return $response.value
+}
+function Buddy-ReadClipboard { return Invoke-BuddyBridge 'clipboard.readText' $null }
+function Buddy-WriteClipboard([string]$Text) { Invoke-BuddyBridge 'clipboard.writeText' $Text | Out-Null }
+function Buddy-Notify([string]$Text) { Invoke-BuddyBridge 'notify' $Text | Out-Null }
+function Buddy-PickSnippet([string]$Query) {
+  if ($PSBoundParameters.ContainsKey('Query')) { return Invoke-BuddyBridge 'snippets.pick' $Query }
+  return Invoke-BuddyBridge 'snippets.pick' $null
+}
+function Buddy-ReadFile([int]$Folder, [string]$Path) {
+  return Invoke-BuddyBridge 'files.readText' (@{ folder = $Folder; path = $Path } | ConvertTo-Json -Compress)
+}
+function Buddy-WriteFile([int]$Folder, [string]$Path, [string]$Text) {
+  Invoke-BuddyBridge 'files.writeText' (@{ folder = $Folder; path = $Path; text = $Text } | ConvertTo-Json -Compress) | Out-Null
+}
+function Buddy-ListFiles([int]$Folder, [string]$Path = '') {
+  $json = Invoke-BuddyBridge 'files.list' (@{ folder = $Folder; path = $Path } | ConvertTo-Json -Compress)
+  if ([string]::IsNullOrEmpty($json)) { return @() }
+  return @($json | ConvertFrom-Json)
+}
+function Buddy-RemoveFile([int]$Folder, [string]$Path) {
+  Invoke-BuddyBridge 'files.removeFile' (@{ folder = $Folder; path = $Path } | ConvertTo-Json -Compress) | Out-Null
+}
+function Buddy-CreateFolder([int]$Folder, [string]$Path) {
+  Invoke-BuddyBridge 'files.createDir' (@{ folder = $Folder; path = $Path } | ConvertTo-Json -Compress) | Out-Null
+}
+function Buddy-RemoveFolder([int]$Folder, [string]$Path) {
+  Invoke-BuddyBridge 'files.removeDir' (@{ folder = $Folder; path = $Path } | ConvertTo-Json -Compress) | Out-Null
+}
+function Buddy-RenameFile([int]$Folder, [string]$Path, [string]$NewPath) {
+  Invoke-BuddyBridge 'files.rename' (@{ folder = $Folder; path = $Path; destination = $NewPath } | ConvertTo-Json -Compress) | Out-Null
+}
+function Buddy-ShowMessage([string]$Text) {
+  Invoke-BuddyBridge 'dialogs.message' (@{ prompt = $Text } | ConvertTo-Json -Compress) | Out-Null
+}
+function Buddy-Confirm([string]$Text) {
+  $answer = Invoke-BuddyBridge 'dialogs.confirm' (@{ prompt = $Text } | ConvertTo-Json -Compress)
+  return ($answer -eq '1')
+}
+function Buddy-ReadInput([string]$Text, [string]$Initial = '') {
+  return Invoke-BuddyBridge 'dialogs.text' (@{ prompt = $Text; initial = $Initial } | ConvertTo-Json -Compress)
+}
+function Buddy-ReadPassword([string]$Text) {
+  return Invoke-BuddyBridge 'dialogs.password' (@{ prompt = $Text } | ConvertTo-Json -Compress)
+}
+function Buddy-Choose([string]$Text, [string[]]$Options) {
+  return Invoke-BuddyBridge 'dialogs.choice' (@{ prompt = $Text; options = @($Options) } | ConvertTo-Json -Compress -Depth 5)
+}
+"#;
+
+#[derive(Deserialize)]
+struct PowershellBridgeRequest {
+    token: String,
+    operation: String,
+    #[serde(default)]
+    data: Option<serde_json::Value>,
+}
+
+fn spawn_output_reader(
+    mut reader: impl Read + Send + 'static,
+    budget: Arc<AtomicUsize>,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let mut buffer = [0u8; 4096];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => {
+                    let remaining = budget.load(Ordering::Relaxed);
+                    if remaining == 0 {
+                        continue;
+                    }
+                    let take = count.min(remaining);
+                    let text = String::from_utf8_lossy(&buffer[..take]).into_owned();
+                    let used = text.len().min(remaining);
+                    budget
+                        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                            Some(current.saturating_sub(used))
+                        })
+                        .ok();
+                    if send_event(&BridgeEvent::Output { text }).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn handle_pwsh_bridge(
+    stream: TcpStream,
+    token: &str,
+    waiting_for_host: &Arc<AtomicBool>,
+) -> io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    let mut writer = stream.try_clone()?;
+    let mut reader = io::BufReader::new(stream);
+    let mut line = Vec::new();
+    reader
+        .by_ref()
+        .take(BRIDGE_LIMIT + 1)
+        .read_until(b'\n', &mut line)?;
+    let response = if line.len() as u64 > BRIDGE_LIMIT || !line.ends_with(b"\n") {
+        BridgeResponse {
+            value: None,
+            error: Some("Invalid bridge request.".into()),
+        }
+    } else {
+        match serde_json::from_slice::<PowershellBridgeRequest>(&line) {
+            Ok(request) if request.token != token => BridgeResponse {
+                value: None,
+                error: Some("Invalid bridge token.".into()),
+            },
+            Ok(request) => {
+                let data = match request.data {
+                    None | Some(serde_json::Value::Null) => Ok(None),
+                    Some(serde_json::Value::String(text)) => Ok(Some(text)),
+                    Some(_) => Err("Invalid bridge request.".to_owned()),
+                };
+                let result = data.and_then(|data| {
+                    waiting_for_host.store(true, Ordering::Relaxed);
+                    let result = (|| {
+                        send_event(&BridgeEvent::Call {
+                            operation: request.operation,
+                            data,
+                        })
+                        .map_err(|_| "Could not contact Buddybar.".to_owned())?;
+                        let mut response_line = Vec::new();
+                        io::stdin()
+                            .lock()
+                            .take(BRIDGE_LIMIT + 1)
+                            .read_until(b'\n', &mut response_line)
+                            .map_err(|_| "Could not read Buddybar response.".to_owned())?;
+                        if response_line.len() as u64 > BRIDGE_LIMIT
+                            || !response_line.ends_with(b"\n")
+                        {
+                            return Err("Invalid Buddybar response.".into());
+                        }
+                        let response: BridgeResponse = serde_json::from_slice(&response_line)
+                            .map_err(|_| "Invalid Buddybar response.".to_owned())?;
+                        match response.error {
+                            Some(error) => Err(error),
+                            None => Ok(response.value),
+                        }
+                    })();
+                    waiting_for_host.store(false, Ordering::Relaxed);
+                    result
+                });
+                match result {
+                    Ok(value) => BridgeResponse { value, error: None },
+                    Err(error) => BridgeResponse {
+                        value: None,
+                        error: Some(error),
+                    },
+                }
+            }
+            Err(_) => BridgeResponse {
+                value: None,
+                error: Some("Invalid bridge request.".into()),
+            },
+        }
+    };
+    serde_json::to_writer(&mut writer, &response)?;
+    writer.write_all(b"\n")?;
+    writer.flush()
+}
+
+fn execute_pwsh(request: &Request, waiting_for_host: Arc<AtomicBool>) -> Result<u8, String> {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|error| error.to_string())?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|error| error.to_string())?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| error.to_string())?
+        .port();
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce)
+        .map_err(|_| "Could not initialize PowerShell bridge.".to_owned())?;
+    let token = hex_encode(&nonce);
+    let wrapper = pwsh_wrapper(port, &token, &request.source, &request.args);
+    let mut command = Command::new("pwsh");
+    command
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW.0);
+    let mut child = command.spawn().map_err(pwsh_spawn_error)?;
+    let job = match unsafe { CreateJobObjectW(None, PCWSTR::null()) } {
+        Ok(handle) => unsafe { OwnedHandle::from_raw_handle(handle.0) },
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("Could not initialize PowerShell job: {error}"));
+        }
+    };
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    let job_ready = unsafe {
+        SetInformationJobObject(
+            HANDLE(job.as_raw_handle()),
+            JobObjectExtendedLimitInformation,
+            std::ptr::from_ref(&limits).cast(),
+            std::mem::size_of_val(&limits) as u32,
+        )
+    }
+    .is_ok()
+        && unsafe {
+            AssignProcessToJobObject(HANDLE(job.as_raw_handle()), HANDLE(child.as_raw_handle()))
+        }
+        .is_ok();
+    if !job_ready {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("Could not configure PowerShell process.".into());
+    }
+    let Some(mut stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("PowerShell stdin unavailable.".into());
+    };
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("PowerShell stdout unavailable.".into());
+    };
+    let Some(stderr) = child.stderr.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("PowerShell stderr unavailable.".into());
+    };
+    let budget = Arc::new(AtomicUsize::new(OUTPUT_LIMIT));
+    let stdout_reader = spawn_output_reader(stdout, budget.clone());
+    let stderr_reader = spawn_output_reader(stderr, budget);
+    if let Err(error) = stdin
+        .write_all(wrapper.as_bytes())
+        .and_then(|()| stdin.flush())
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = stdout_reader.join();
+        let _ = stderr_reader.join();
+        return Err(format!("Could not send script to PowerShell 7: {error}"));
+    }
+    drop(stdin);
+    let mut exit_code = None;
+    let mut loop_error = None;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                exit_code = Some(status.code().unwrap_or(1).clamp(0, 255) as u8);
+                break;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                loop_error = Some(error.to_string());
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+        }
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let _ = handle_pwsh_bridge(stream, &token, &waiting_for_host);
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => {
+                loop_error = Some(error.to_string());
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+        }
+    }
+    drop(listener);
+    drop(job);
+    let _ = stdout_reader.join();
+    let _ = stderr_reader.join();
+    if let Some(error) = loop_error {
+        return Err(error);
+    }
+    Ok(exit_code.unwrap_or(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -872,6 +1297,30 @@ mod tests {
         assert_eq!(
             parse_command(".exec sample \"unfinished", ".exec"),
             Some(Err(()))
+        );
+    }
+
+    #[test]
+    fn powershell_wrapper_embeds_the_source_and_api_helpers() {
+        let source = "param([string[]]$Arguments)\nWrite-Output 'ok'";
+        let wrapper = pwsh_wrapper(4321, "abc123", source, &["due parole".into(), "è".into()]);
+        assert!(wrapper.contains("$global:__BuddyPort = 4321"));
+        assert!(wrapper.contains("$global:__BuddyToken = 'abc123'"));
+        assert!(wrapper.contains("function Buddy-ReadClipboard"));
+        assert!(wrapper.contains("function Buddy-Choose"));
+        assert!(wrapper.contains(&hex_encode(source.as_bytes())));
+        assert!(!wrapper.contains(source));
+        assert!(wrapper.contains("& $__buddy_script $__buddy_args"));
+    }
+
+    #[test]
+    fn powershell_spawn_errors_distinguish_missing_pwsh() {
+        assert_eq!(
+            pwsh_spawn_error(io::Error::new(io::ErrorKind::NotFound, "missing")),
+            PWSH_MISSING_MARKER
+        );
+        assert!(
+            pwsh_spawn_error(io::Error::other("denied")).contains("Could not start PowerShell 7")
         );
     }
 }

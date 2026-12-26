@@ -3678,16 +3678,18 @@
         in property<string> script-editor-name;
         in property<string> script-editor-description;
         in property<string> script-editor-source;
+        in property<int> script-editor-language;
         in property<bool> script-delete-open;
         property<bool> scripts-open;
         property<string> script-name-draft: root.script-editor-name;
         property<string> script-description-draft: root.script-editor-description;
         property<string> script-source-draft: root.script-editor-source;
+        property<int> script-language-draft: root.script-editor-language;
         property<string> script-error;
         property<bool> script-discard-open;
         property<bool> script-help-open;
         callback save-script-prefix(string) -> string;
-        callback save-script(string, string, string) -> string;
+        callback save-script(string, string, string, int) -> string;
         pure callback script-line-numbers(string) -> string;
         callback script-indent(string, int, int, bool, bool) -> ScriptEdit;
         callback script-undo(string) -> ScriptEdit;
@@ -3769,6 +3771,7 @@
                 root.script-name-draft = root.script-editor-name;
                 root.script-description-draft = root.script-editor-description;
                 root.script-source-draft = root.script-editor-source;
+                root.script-language-draft = root.script-editor-language;
                 root.script-error = "";
                 root.script-discard-open = false;
             } else {
@@ -3793,10 +3796,25 @@
             }
         }
 
+        function set-script-language(language: int) {
+            if (root.script-language-draft == language) {
+                return;
+            }
+            let js-template = "export async function main(args) {\n  console.log(args);\n  return 0;\n}";
+            let ps-template = "param([string[]]$Arguments)\nWrite-Output \"Script dimostrativo\"";
+            if (root.script-source-draft == ""
+                || root.script-source-draft == js-template
+                || root.script-source-draft == ps-template) {
+                root.script-source-draft = language == 1 ? ps-template : js-template;
+            }
+            root.script-language-draft = language;
+        }
+
         function cancel-script-editor() {
             if (root.script-name-draft != root.script-editor-name
                 || root.script-description-draft != root.script-editor-description
-                || root.script-source-draft != root.script-editor-source) {
+                || root.script-source-draft != root.script-editor-source
+                || root.script-language-draft != root.script-editor-language) {
                 root.script-discard-open = true;
             } else {
                 root.action(46, 0, "", "");
@@ -6332,9 +6350,25 @@
                         font-weight: 650;
                     }
                     Text {
-                        text: @tr("Salva uno script JavaScript da richiamare nella Buddybar.");
+                        text: @tr("Salva uno script JavaScript o PowerShell 7 da richiamare nella Buddybar.");
                         color: #8c93a8;
                         font-size: 12px;
+                    }
+                    Text { text: @tr("Linguaggio"); color: #dce2ff; font-size: 11px; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        ManagerButton {
+                            width: 110px;
+                            label: "JavaScript";
+                            selected: root.script-language-draft == 0;
+                            clicked => { root.set-script-language(0); }
+                        }
+                        ManagerButton {
+                            width: 120px;
+                            label: "PowerShell 7";
+                            selected: root.script-language-draft == 1;
+                            clicked => { root.set-script-language(1); }
+                        }
                     }
                     Text { text: @tr("Nome"); color: #dce2ff; font-size: 11px; }
                     Rectangle {
@@ -6373,7 +6407,7 @@
                             vertical-alignment: center;
                         }
                     }
-                    Text { text: @tr("Codice JavaScript · esporta main(args)"); color: #dce2ff; font-size: 11px; }
+                    Text { text: root.script-language-draft == 1 ? @tr("Codice PowerShell 7 · PowerShell 7 deve essere installato") : @tr("Codice JavaScript · esporta main(args)"); color: #dce2ff; font-size: 11px; }
                     Rectangle {
                         vertical-stretch: 1;
                         background: #0b0e15;
@@ -6450,6 +6484,12 @@
                             }
                         }
                     }
+                    if root.script-language-draft == 1: Text {
+                        text: @tr("PowerShell 7 è codice fidato: può accedere a file e sistema anche fuori dalle cartelle autorizzate. L’autorizzazione alle cartelle limita solo le API Buddybar.");
+                        color: #fcd9a0;
+                        font-size: 10px;
+                        wrap: word-wrap;
+                    }
                     if root.script-error != "": Text {
                         text: root.script-error;
                         color: #fda4af;
@@ -6469,7 +6509,7 @@
                             width: 110px;
                             label: @tr("Salva script");
                             clicked => {
-                                root.script-error = root.save-script(root.script-name-draft, root.script-description-draft, root.script-source-draft);
+                                root.script-error = root.save-script(root.script-name-draft, root.script-description-draft, root.script-source-draft, root.script-language-draft);
                             }
                         }
                     }
@@ -6654,7 +6694,7 @@
                             }
                         }
                         Text {
-                            text: @tr("Usa console.log() o console.error() per l’output. Restituisci un codice da 0 a 255; 0 indica successo. Lo script ha un limite di 5 secondi.");
+                            text: @tr("Usa console.log() o console.error() per l’output. Restituisci un codice da 0 a 255; 0 indica successo. Lo script ha un limite di 15 secondi.");
                             color: #8c93a8;
                             font-size: 10px;
                             wrap: word-wrap;
@@ -6823,6 +6863,7 @@
         in property<string> script-consent-name;
         in property<[string]> script-consent-folders;
         in property<string> script-consent-error;
+        in property<bool> script-consent-powershell;
         property<string> script-folder-draft;
         in-out property<string> snippet-pick-query;
         in property<[SnippetPickRow]> snippet-pick-rows;
@@ -7181,7 +7222,7 @@
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 width: min(460px, parent.width - 24px);
-                height: 370px;
+                height: 390px;
                 background: #1b2030;
                 border-width: 1px;
                 border-color: #9eafff66;
@@ -7201,7 +7242,13 @@
                         color: #c2c8da;
                         font-size: 12px;
                     }
-                    Text {
+                    if root.script-consent-powershell: Text {
+                        text: @tr("PowerShell 7 è codice fidato: può accedere direttamente a file e sistema anche fuori dalle cartelle scelte. Queste cartelle limitano solo le API Buddybar.");
+                        wrap: word-wrap;
+                        color: #fcd9a0;
+                        font-size: 11px;
+                    }
+                    if !root.script-consent-powershell: Text {
                         text: @tr("I file sono accessibili solo nelle cartelle scelte qui.");
                         wrap: word-wrap;
                         color: #fcd9a0;

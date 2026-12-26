@@ -658,6 +658,11 @@ const EN_PAIRS: &[(&str, &str)] = &[
     ("Script JavaScript", "JavaScript script"),
     ("Notifica script", "Script notification"),
     ("Esecuzione annullata.", "Execution cancelled."),
+    ("Script PowerShell 7", "PowerShell 7 script"),
+    (
+        "PowerShell 7 non disponibile. Installa pwsh per eseguire questo script.",
+        "PowerShell 7 is not available. Install pwsh to run this script.",
+    ),
     (
         "Scegli una cartella esistente.",
         "Choose an existing folder.",
@@ -684,8 +689,8 @@ const EN_PAIRS: &[(&str, &str)] = &[
     ("Esempio sincrono", "Synchronous example"),
     ("Esempio asincrono", "Asynchronous example"),
     (
-        "Usa console.log() o console.error() per l’output. Restituisci un codice da 0 a 255; 0 indica successo. Lo script ha un limite di 5 secondi.",
-        "Use console.log() or console.error() for output. Return a code from 0 to 255; 0 means success. Scripts have a five-second limit.",
+        "Usa console.log() o console.error() per l’output. Restituisci un codice da 0 a 255; 0 indica successo. Lo script ha un limite di 15 secondi.",
+        "Use console.log() or console.error() for output. Return a code from 0 to 255; 0 means success. Scripts have a fifteen-second limit.",
     ),
     ("Chiudi", "Close"),
     (

@@ -20,8 +20,8 @@ use crate::{
     snippet_transfer::{self, TransferError, TransferSnippet},
     snippets::{self, Identity},
     storage::{
-        CatalogProfile, CatalogShortcut, History, IconSource, SavedCapture, Snippet,
-        UpdateEntryOutcome, encrypted_schema_version,
+        CatalogProfile, CatalogShortcut, History, IconSource, SavedCapture, ScriptLanguage,
+        Snippet, UpdateEntryOutcome, encrypted_schema_version,
     },
     text_expansion::{self, LocalDateTime},
     update,
@@ -184,7 +184,7 @@ struct Runtime {
     settings_transfer_status: String,
     settings_transfer_status_error: bool,
     settings_script_edit_id: Option<i64>,
-    settings_script_draft: Option<(String, String, String)>,
+    settings_script_draft: Option<(String, String, String, ScriptLanguage)>,
     settings_script_delete_id: Option<i64>,
     settings_expansion_edit_id: Option<i64>,
     settings_expansion_draft: Option<(String, String)>,
@@ -289,6 +289,7 @@ struct PendingScriptConsent {
     id: i64,
     name: String,
     source: String,
+    language: ScriptLanguage,
     args: Vec<String>,
     folders: Vec<String>,
     folder_error: String,
@@ -656,8 +657,13 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         |action, index, first, second| handle_settings_action(action, index, &first, &second),
         |index, prefix| save_shell_prefix(index, &prefix).err().unwrap_or("").into(),
         |prefix| save_script_prefix(&prefix).err().unwrap_or("").into(),
-        |name, description, source| {
-            save_script(&name, &description, &source)
+        |name, description, source, language| {
+            let language = if language == 1 {
+                ScriptLanguage::PowerShell
+            } else {
+                ScriptLanguage::JavaScript
+            };
+            save_script(&name, &description, &source, language)
                 .err()
                 .unwrap_or("")
                 .into()
@@ -2079,7 +2085,18 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
             |scripts| {
                 scripts
                     .into_iter()
-                    .map(|script| (script.name, script.description))
+                    .map(|script| {
+                        let detail = if script.description.is_empty() {
+                            crate::lang::t(match script.language {
+                                ScriptLanguage::PowerShell => "Script PowerShell 7",
+                                ScriptLanguage::JavaScript => "Script JavaScript",
+                            })
+                            .to_owned()
+                        } else {
+                            script.description
+                        };
+                        (script.name, detail)
+                    })
                     .collect()
             },
         ),
@@ -2128,6 +2145,13 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
             .as_ref()
             .map_or("", |draft| draft.2.as_str())
             .into(),
+        script_editor_language: runtime.settings_script_draft.as_ref().map_or(
+            0,
+            |draft| match draft.3 {
+                ScriptLanguage::JavaScript => 0,
+                ScriptLanguage::PowerShell => 1,
+            },
+        ),
         script_delete_open: runtime.settings_script_delete_id.is_some(),
         shortcut_exclusions: runtime.settings.shortcut_exclusions().names().to_vec(),
         clipboard_exclusions: runtime.settings.clipboard_exclusions().names().to_vec(),
@@ -3160,6 +3184,7 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
                 String::new(),
                 String::new(),
                 "export async function main(args) {\n  console.log(args);\n  return 0;\n}".into(),
+                ScriptLanguage::JavaScript,
             ));
         }),
         45 => with_runtime(|runtime| {
@@ -3170,8 +3195,12 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
                     .map(|scripts| scripts.into_iter().nth(index))
             {
                 runtime.settings_script_edit_id = Some(script.id);
-                runtime.settings_script_draft =
-                    Some((script.name, script.description, script.source));
+                runtime.settings_script_draft = Some((
+                    script.name,
+                    script.description,
+                    script.source,
+                    script.language,
+                ));
             }
         }),
         46 => with_runtime(|runtime| {
@@ -3375,7 +3404,12 @@ fn save_script_prefix(prefix: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn save_script(name: &str, description: &str, source: &str) -> Result<(), &'static str> {
+fn save_script(
+    name: &str,
+    description: &str,
+    source: &str,
+    language: ScriptLanguage,
+) -> Result<(), &'static str> {
     let name = name.trim();
     if name.is_empty()
         || !name.is_ascii()
@@ -3387,22 +3421,24 @@ fn save_script(name: &str, description: &str, source: &str) -> Result<(), &'stat
             "Usa solo lettere, numeri, trattino o underscore.",
         ));
     }
-    if source.is_empty() || source.len() > 256 * 1024 || description.len() > 1024 {
+    if source.trim().is_empty() || source.len() > 256 * 1024 || description.len() > 1024 {
         return Err(crate::lang::t("Script o descrizione non validi."));
     }
-    let mut context = boa_engine::Context::default();
-    if boa_engine::Module::parse(boa_engine::Source::from_bytes(source), None, &mut context)
-        .is_err()
-    {
-        return Err(crate::lang::t(
-            "Il codice JavaScript contiene errori di sintassi.",
-        ));
+    if language == ScriptLanguage::JavaScript {
+        let mut context = boa_engine::Context::default();
+        if boa_engine::Module::parse(boa_engine::Source::from_bytes(source), None, &mut context)
+            .is_err()
+        {
+            return Err(crate::lang::t(
+                "Il codice JavaScript contiene errori di sintassi.",
+            ));
+        }
     }
     let result = with_runtime(|runtime| {
         let id = runtime.settings_script_edit_id;
         runtime
             .history
-            .save_buddybar_script(id, name, description.trim(), source)
+            .save_typed_script(id, name, description.trim(), source, language)
     });
     match result {
         Ok(Some(_)) => {
@@ -7094,7 +7130,11 @@ fn refresh_buddybar_view() {
                     }) {
                         let args = tokens.iter().skip(1).cloned().collect::<Vec<_>>();
                         let detail = if script.description.is_empty() {
-                            crate::lang::t("Script JavaScript").to_owned()
+                            crate::lang::t(match script.language {
+                                ScriptLanguage::PowerShell => "Script PowerShell 7",
+                                ScriptLanguage::JavaScript => "Script JavaScript",
+                            })
+                            .to_owned()
                         } else {
                             script.description
                         };
@@ -7353,6 +7393,7 @@ fn buddybar_shell_view(runtime: &Runtime, message: &str) -> BuddybarShellView {
         view.consent_name = pending.name.clone();
         view.consent_folders = pending.folders.clone();
         view.consent_error = pending.folder_error.clone();
+        view.consent_powershell = pending.language == ScriptLanguage::PowerShell;
     }
     if let Some(pending) = &runtime.buddybar_snippet_pick {
         let matches = runtime.cache.filter_snippets(&pending.query);
@@ -7682,9 +7723,7 @@ fn handle_buddybar_action(action: i32, index: i32, text: slint::SharedString) {
                     .ok()?
                     .into_iter()
                     .find(|script| script.id == pending.id)?;
-                if current.source != pending.source
-                    || current.language != crate::storage::ScriptLanguage::JavaScript
-                {
+                if current.source != pending.source || current.language != pending.language {
                     return None;
                 }
                 if runtime
@@ -8098,7 +8137,7 @@ fn start_inline_shell(command: String) {
 }
 
 fn start_buddybar_script(id: i64, args: Vec<String>) {
-    let Some((_name, source, api_approved, folders, token)) = with_runtime(|runtime| {
+    let Some((_name, source, api_approved, language, folders, token)) = with_runtime(|runtime| {
         if !runtime.settings.buddybar_scripts_enabled
             || matches!(runtime.buddybar_inline_shell, Some(InlineShell::Running(_)))
         {
@@ -8110,14 +8149,12 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
             .ok()?
             .into_iter()
             .find(|script| script.id == id)?;
-        if script.language != crate::storage::ScriptLanguage::JavaScript {
-            return None;
-        }
         if !script.approved {
             runtime.buddybar_pending_script = Some(PendingScriptConsent {
                 id,
                 name: script.name,
                 source: script.source,
+                language: script.language,
                 args: args.clone(),
                 folders: Vec::new(),
                 folder_error: String::new(),
@@ -8131,6 +8168,7 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
             script.name,
             script.source,
             script.api_approved,
+            script.language,
             script.folders,
             token,
         ))
@@ -8162,25 +8200,19 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
                     &args,
                     &worker_token,
                     api_approved,
+                    language.as_str(),
                     move |operation, data| {
                         if host_token.load(Ordering::Relaxed) {
                             return Err("Script cancelled.".into());
                         }
+                        if !api_approved {
+                            return Err("Authorize this script's Buddybar APIs before using them."
+                                .into());
+                        }
                         if operation.starts_with("files.") {
-                            return if api_approved {
-                                script_files::handle(&folders, operation, data)
-                            } else {
-                                Err("Authorize this script's Buddybar APIs before using them."
-                                    .into())
-                            };
+                            return script_files::handle(&folders, operation, data);
                         }
                         if operation == "snippets.pick" || operation.starts_with("dialogs.") {
-                            if !api_approved {
-                                return Err(
-                                    "Authorize this script's Buddybar APIs before using them."
-                                        .into(),
-                                );
-                            }
                             let (sender, receiver) = mpsc::channel();
                             let ui_token = host_token.clone();
                             if operation == "snippets.pick" {
@@ -8286,7 +8318,14 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
                     },
                 ) {
                     Ok(output) => shell::Output {
-                        text: output.text,
+                        text: if output.missing_pwsh {
+                            crate::lang::t(
+                                "PowerShell 7 non disponibile. Installa pwsh per eseguire questo script.",
+                            )
+                            .to_owned()
+                        } else {
+                            output.text
+                        },
                         exit_code: output.exit_code,
                         truncated: false,
                     },

@@ -22,6 +22,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
           Copy-Item "target\release\shortcutbuddy-r.exe" $staging
           Copy-Item "README.md" $staging
+          Copy-Item "sample-script.md" $staging
       - uses: actions/upload-artifact@v7
         with:
           name: ShortcutBuddy-${{ github.ref_name }}-windows-x64
@@ -46,5 +47,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $archive = "ShortcutBuddy-$($env:GITHUB_REF_NAME)-windows-x64.zip"
-          Compress-Archive -Path "shortcutbuddy-r.exe", "README.md" -DestinationPath $archive
+          Compress-Archive -Path "shortcutbuddy-r.exe", "README.md", "sample-script.md" -DestinationPath $archive
           gh release create $env:GITHUB_REF_NAME $archive --title $env:GITHUB_REF_NAME --generate-notes

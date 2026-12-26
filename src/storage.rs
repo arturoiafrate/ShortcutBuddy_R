@@ -90,7 +90,7 @@ pub(crate) enum ScriptLanguage {
 }
 
 impl ScriptLanguage {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::JavaScript => "js",
             Self::PowerShell => "ps",
@@ -1549,6 +1549,7 @@ impl History {
             .collect()
     }
 
+    #[cfg(test)]
     pub(crate) fn save_buddybar_script(
         &self,
         id: Option<i64>,

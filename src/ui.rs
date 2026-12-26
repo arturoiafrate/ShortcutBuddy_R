@@ -171,6 +171,7 @@ pub(crate) struct SettingsView {
     pub(crate) script_editor_name: String,
     pub(crate) script_editor_description: String,
     pub(crate) script_editor_source: String,
+    pub(crate) script_editor_language: i32,
     pub(crate) script_delete_open: bool,
     pub(crate) shortcut_exclusions: Vec<String>,
     pub(crate) clipboard_exclusions: Vec<String>,
@@ -229,6 +230,7 @@ pub(crate) struct BuddybarShellView {
     pub(crate) consent_name: String,
     pub(crate) consent_folders: Vec<String>,
     pub(crate) consent_error: String,
+    pub(crate) consent_powershell: bool,
     pub(crate) snippet_pick_open: bool,
     pub(crate) snippet_pick_query: String,
     pub(crate) snippet_pick_rows: Vec<SnippetPickRowView>,
@@ -612,6 +614,7 @@ pub(crate) fn init_settings(
         slint::SharedString,
         slint::SharedString,
         slint::SharedString,
+        i32,
     ) -> slint::SharedString
     + 'static,
     on_save_expansion: impl FnMut(slint::SharedString, slint::SharedString) -> slint::SharedString
@@ -740,10 +743,9 @@ pub(crate) fn set_buddybar(
             if (shell.request || was_shell) && !is_headless() {
                 let window = component.window();
                 let size = window.size().to_logical(window.scale_factor());
-                let height = if !shell.consent_name.is_empty()
-                    || shell.snippet_pick_open
-                    || shell.dialog_open
-                {
+                let height = if !shell.consent_name.is_empty() {
+                    450.0
+                } else if shell.snippet_pick_open || shell.dialog_open {
                     430.0
                 } else if shell.request {
                     if !shell.output.is_empty() {
@@ -777,6 +779,7 @@ pub(crate) fn set_buddybar(
                     .collect::<Vec<_>>(),
             ))));
             component.set_script_consent_error(shell.consent_error.into());
+            component.set_script_consent_powershell(shell.consent_powershell);
             component.set_script_consent_open(consent_open);
             component.set_snippet_pick_open(shell.snippet_pick_open);
             component.set_snippet_pick_query(shell.snippet_pick_query.into());
@@ -923,6 +926,7 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_script_editor_name(view.script_editor_name.into());
             component.set_script_editor_description(view.script_editor_description.into());
             component.set_script_editor_source(view.script_editor_source.into());
+            component.set_script_editor_language(view.script_editor_language);
             component.set_script_editor_open(view.script_editor_open);
             component.set_script_delete_open(view.script_delete_open);
             component.set_shortcut_exclusions(string_model(&view.shortcut_exclusions));

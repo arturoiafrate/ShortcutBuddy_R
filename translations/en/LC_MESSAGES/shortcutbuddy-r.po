@@ -46,6 +46,24 @@ msgstr "Yes"
 msgid "Continua"
 msgstr "Continue"
 
+msgid "Salva uno script JavaScript o PowerShell 7 da richiamare nella Buddybar."
+msgstr "Save a JavaScript or PowerShell 7 script to invoke from Buddybar."
+
+msgid "Linguaggio"
+msgstr "Language"
+
+msgid "Codice PowerShell 7 · PowerShell 7 deve essere installato"
+msgstr "PowerShell 7 code · PowerShell 7 must be installed"
+
+msgid "Codice JavaScript · esporta main(args)"
+msgstr "JavaScript code · export main(args)"
+
+msgid "PowerShell 7 è codice fidato: può accedere a file e sistema anche fuori dalle cartelle autorizzate. L’autorizzazione alle cartelle limita solo le API Buddybar."
+msgstr "PowerShell 7 is trusted code: it can access files and the system even outside authorized folders. Folder authorization limits only Buddybar APIs."
+
+msgid "PowerShell 7 è codice fidato: può accedere direttamente a file e sistema anche fuori dalle cartelle scelte. Queste cartelle limitano solo le API Buddybar."
+msgstr "PowerShell 7 is trusted code: it can directly access files and the system even outside selected folders. These folders limit only Buddybar APIs."
+
 msgid "Scegli uno snippet"
 msgstr "Choose a snippet"
 

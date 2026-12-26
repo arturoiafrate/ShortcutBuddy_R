@@ -236,7 +236,7 @@ fn host_wait_does_not_consume_javascript_timeout() {
         true,
         |operation, _| {
             assert_eq!(operation, "clipboard.readText");
-            thread::sleep(Duration::from_millis(5_300));
+            thread::sleep(Duration::from_millis(15_300));
             Ok(Some("after dialog".into()))
         },
     )
@@ -262,7 +262,7 @@ fn snippet_picker_returns_only_selected_content_and_pauses_timeout() {
         |operation, data| {
             assert_eq!(operation, "snippets.pick");
             assert_eq!(data, Some("firma"));
-            thread::sleep(Duration::from_millis(5_300));
+            thread::sleep(Duration::from_millis(15_300));
             Ok(Some("testo selezionato".into()))
         },
     )
@@ -311,7 +311,7 @@ fn dialogs_return_typed_answers_and_pause_timeout() {
             match operation {
                 "dialogs.message" => {
                     assert_eq!(request["prompt"], "Avviso");
-                    thread::sleep(Duration::from_millis(5_300));
+                    thread::sleep(Duration::from_millis(15_300));
                     Ok(None)
                 }
                 "dialogs.confirm" => {
@@ -358,6 +358,25 @@ fn choice_dialog_validates_options_before_host() {
     .unwrap();
     assert_eq!(output.exit_code, Some(1));
     assert!(output.text.contains("2 to 20 options"));
+}
+
+#[test]
+fn missing_pwsh_is_reported_before_running_the_script() {
+    if Command::new("pwsh").arg("--version").output().is_ok() {
+        return;
+    }
+    let output = bridge::invoke_worker_language_with_binary(
+        Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),
+        "Write-Output 'ok'",
+        &[],
+        &AtomicBool::new(false),
+        false,
+        "ps",
+        |_, _| panic!("PowerShell should not start when pwsh is missing"),
+    )
+    .unwrap();
+    assert!(output.missing_pwsh);
+    assert_eq!(output.exit_code, Some(1));
 }
 
 #[test]

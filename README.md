@@ -85,13 +85,14 @@ stops the Windows WSL client. Detached Linux processes can continue running.
 
 **Scripts:** In Settings → Buddybar → Available actions, enable **Script**
 independently of Shell and expand its row to change the `.exec` prefix or manage
-saved JavaScript. Type `.exec ` to list scripts, then type a name to filter.
+saved JavaScript and PowerShell 7 scripts. Type `.exec ` to list scripts, then
+type a name to filter.
 Open the **ⓘ** beside the prefix for usage notes and synchronous and asynchronous
 examples. Press Enter to run the selected script. For example,
 `.exec sample first "two words"` passes `["first", "two words"]` to
 `export function main(args)`. Return an integer exit code from 0 to 255; use
 `console.log()` and `console.error()` for output. Execution runs in a separate
-worker with a five-second limit, so script code does not block Buddybar. The
+worker with a fifteen-second limit, so script code does not block Buddybar. The
 database seeds `sample` once; source is encrypted at rest, and deleting the
 sample does not recreate it on restart.
 New scripts request approval before their first run and again if their source
@@ -99,7 +100,7 @@ changes. Existing JavaScript scripts continue to run after migration without
 new permissions; use **Revoca permessi** and approve again to grant them new
 Buddybar APIs. An approved script can call `buddy.clipboard.readText()` and
 `buddy.clipboard.writeText(text)`; these use the system text clipboard without
-per-call prompts. The five-second execution budget pauses while an API call
+per-call prompts. The fifteen-second execution budget pauses while an API call
 waits for Buddybar. `buddy.notify("message")` shows a temporary, non-activating
 bubble in the lower-right corner of the foreground monitor for five seconds,
 without adding it to the script output or Windows notification history. During
@@ -125,8 +126,19 @@ which lets the script continue; `buddy.dialogs.text(text, initial?)` returns the
 entered text; `buddy.dialogs.password(text)` masks the input and returns it
 without logging or storing it; `buddy.dialogs.choice(text, options)` returns the
 chosen option. Prompts allow up to 500 characters, choices 2–20 options, and
-text or password answers up to 4096 characters. PowerShell execution is not yet
-available in the real app.
+text or password answers up to 4096 characters.
+PowerShell scripts require PowerShell 7 (`pwsh`) and run separately from the
+JavaScript engine. The script editor switches between JavaScript and PowerShell
+7, updates the starter template and shows the trusted-code warning. PowerShell
+scripts accept arguments through `param([string[]]$Arguments)` and use helper
+functions `Buddy-ReadClipboard`, `Buddy-WriteClipboard`, `Buddy-Notify`,
+`Buddy-PickSnippet`, `Buddy-ReadFile`, `Buddy-WriteFile`, `Buddy-ListFiles`,
+`Buddy-RemoveFile`, `Buddy-CreateFolder`, `Buddy-RemoveFolder`,
+`Buddy-RenameFile`, `Buddy-ShowMessage`, `Buddy-Confirm`, `Buddy-ReadInput`,
+`Buddy-ReadPassword` and `Buddy-Choose`. If `pwsh` is missing, Buddybar reports
+that PowerShell 7 is unavailable while JavaScript scripts continue to work.
+PowerShell is trusted code: it can access files and the system outside the
+authorized folders, which limit only the Buddybar API helpers.
 The script editor shows line numbers (up to 10,000 lines) and supports
 Tab/Shift+Tab indentation, automatic indentation after Enter and undo for the
 last 16 assisted edits. Syntax coloring and full assisted-edit redo are not
@@ -143,7 +155,10 @@ The user approved the separate, smaller, rounded notification bubble on the
 Windows desktop. On 2026-12-26 the user also confirmed folder selection, file
 management, the searchable snippet picker and all script dialogs on the Windows
 desktop; the debug driver simulates script execution and does not open script
-dialogs or the picker or touch files.
+dialogs or the picker or touch files. On 2026-12-26 the user confirmed the
+script editor language selector, PowerShell consent warning and missing-`pwsh`
+error on the Windows desktop. Real PowerShell execution with `pwsh` installed
+still needs a desktop check.
 Before finishing the feature, verify that Shell opens a visible terminal and
 leaves it open after execution.
 On a Windows system with WSL, also verify the default distribution, inline
@@ -369,7 +384,8 @@ without a console window, run `cargo build --release --locked` and launch
 
 Pushing the `v1.0.0` version tag starts the Windows release workflow. It builds
 and publishes a portable Windows x64 ZIP on GitHub Releases. The ZIP contains
-the release executable and this README. It does not install the app or remove
+the release executable, this README and `sample-script.md` with JavaScript and
+PowerShell examples. It does not install the app or remove
 user data. Application data remains in `%LOCALAPPDATA%\ShortcutBuddy`.
 
 The shortcut monitor starts active. Ctrl itself is not swallowed. Clipboard

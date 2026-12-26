@@ -7,13 +7,17 @@
   permissions. Approved JavaScript scripts can read and write clipboard text
   and show five-second, non-activating notification bubbles outside Buddybar;
   the worker's execution budget pauses while it waits for an API response.
+  Scripts run with a fifteen-second limit (dialog waits excluded).
   Scripts can also authorize folders and manage text files and directories only
   inside those folders. `buddy.snippets.pick()` shows a searchable snippet
   picker, returns only the selected content, pauses the timeout while waiting
   and stops execution on cancel. Script dialogs provide message, text,
   masked password, Yes/No confirmation and multi-choice prompts; passwords stay
-  in memory, waits pause the timeout and cancellation stops execution.
-  PowerShell execution remains in progress.
+  in memory, waits pause the timeout and cancellation stops execution. Add
+  PowerShell 7 scripts in the editor with trusted-code warning, `pwsh` execution,
+  the same Buddybar API helpers, and a clear localized error when `pwsh` is
+  missing. The script execution timeout is now fifteen seconds. Add
+  `sample-script.md` with JavaScript and PowerShell examples to the portable ZIP.
 
 - Add `:` text expansions to Buddybar with four built-in local date/time
   commands and encrypted, editable personal entries. Live filtering and Enter
@@ -30,7 +34,7 @@
 - Add an optional Script action to Buddybar. Type `.exec ` to list saved scripts
   and filter by name, then press Enter to run a selection. Quoted and escaped
   command-line arguments are passed as separate strings to `main(args)`. Each
-  script runs in a Boa worker process with bounded output and a five-second
+  script runs in a Boa worker process with bounded output and a fifteen-second
   timeout. Script settings, the `.exec` prefix and the encrypted local script
   catalog can be managed independently from Shell; the `sample` seed is added
   only once. Script settings include an Italian/English usage popup with
