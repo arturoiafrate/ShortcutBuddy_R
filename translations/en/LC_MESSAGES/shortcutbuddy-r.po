@@ -787,8 +787,8 @@ msgstr "Start prefix"
 msgid "Modello"
 msgstr "Model"
 
-msgid "Chiave API OpenAI"
-msgstr "OpenAI API key"
+msgid "Provider"
+msgstr "Provider"
 
 msgid "Inserisci la chiave API"
 msgstr "Enter the API key"

@@ -166,7 +166,10 @@ pub(crate) struct SettingsView {
     pub(crate) buddybar_scripts: Vec<(String, String, i32)>,
     pub(crate) buddybar_ai_enabled: bool,
     pub(crate) buddybar_ai_prefix: String,
+    pub(crate) buddybar_ai_providers: Vec<String>,
+    pub(crate) buddybar_ai_provider: i32,
     pub(crate) buddybar_ai_model: String,
+    pub(crate) ai_key_label: String,
     pub(crate) ai_api_key_set: bool,
     pub(crate) expansion_date_format: String,
     pub(crate) expansion_time_format: String,
@@ -1009,7 +1012,10 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_buddybar_script_prefix(view.buddybar_script_prefix.into());
             component.set_buddybar_ai_enabled(view.buddybar_ai_enabled);
             component.set_buddybar_ai_prefix(view.buddybar_ai_prefix.into());
+            component.set_ai_providers(string_model(&view.buddybar_ai_providers));
+            component.set_buddybar_ai_provider(view.buddybar_ai_provider);
             component.set_buddybar_ai_model(view.buddybar_ai_model.into());
+            component.set_ai_key_label(view.ai_key_label.into());
             component.set_ai_api_key_set(view.ai_api_key_set);
             component.set_buddybar_scripts(ModelRc::from(Rc::new(VecModel::from(
                 view.buddybar_scripts

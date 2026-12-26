@@ -6,11 +6,12 @@
   checks), fixing TLS failures with the native provider.
 
 - Add the optional AI module to Buddybar: enable it in Settings → Buddybar →
-  Available actions, save an OpenAI API key (encrypted at rest), choose the
-  model and optionally change the `.ask` prefix. `.ask <question>` closes
-  Buddybar, shows a notification while the model is asked, and opens the answer
-  in the viewer when it arrives; errors open the same viewer and a new question
-  cancels the previous request. Questions and answers are not saved or logged.
+  Available actions, choose the provider from a dropdown (OpenAI or OpenCode
+  Go), save an encrypted API key per provider, choose the model and optionally
+  change the `.ask` prefix. `.ask <question>` closes Buddybar, shows a
+  notification while the model is asked, and opens the answer in the viewer
+  when it arrives; errors open the same viewer and a new question cancels the
+  previous request. Questions and answers are not saved or logged.
 
 - Script notifications are now clickable: clicking a notification bubble hides
   it and opens the full message in a viewer with a copy button, Esc and close.

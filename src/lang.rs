@@ -807,17 +807,19 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "Configura il modello AI in Impostazioni → Buddybar → Azioni disponibili.",
         "Configure the AI model in Settings → Buddybar → Available actions.",
     ),
+    ("Chiedi a {} con il modello {}", "Ask {} with model {}"),
+    ("Chiave API {}", "{} API key"),
     (
-        "Chiedi a OpenAI con il modello {}",
-        "Ask OpenAI with model {}",
+        "Inserisci la chiave API {} in Impostazioni → Buddybar → Azioni disponibili.",
+        "Enter the {} API key in Settings → Buddybar → Available actions.",
     ),
     (
-        "Inserisci la chiave API OpenAI in Impostazioni → Buddybar → Azioni disponibili.",
-        "Enter the OpenAI API key in Settings → Buddybar → Available actions.",
+        "Impossibile leggere la chiave API.",
+        "Could not read the API key.",
     ),
     (
-        "Impossibile leggere la chiave API OpenAI.",
-        "Could not read the OpenAI API key.",
+        "Impossibile preparare la sessione OpenCode Go.",
+        "Could not prepare the OpenCode Go session.",
     ),
 ];
 

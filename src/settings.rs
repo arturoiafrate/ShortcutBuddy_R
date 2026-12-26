@@ -23,7 +23,11 @@ pub(crate) const BUDDYBAR_SCRIPT_PREFIX_KEY: &str = "buddybar_script_prefix";
 pub(crate) const BUDDYBAR_AI_ENABLED_KEY: &str = "buddybar_ai_enabled";
 pub(crate) const BUDDYBAR_AI_PREFIX_KEY: &str = "buddybar_ai_prefix";
 pub(crate) const BUDDYBAR_AI_MODEL_KEY: &str = "buddybar_ai_model";
-pub(crate) const AI_API_KEY_KEY: &str = "ai_openai_api_key";
+pub(crate) const AI_PROVIDER_KEY: &str = "ai_provider";
+pub(crate) const AI_OPENCODE_MODEL_KEY: &str = "ai_opencode_model";
+pub(crate) const AI_OPENAI_API_KEY_KEY: &str = "ai_openai_api_key";
+pub(crate) const AI_OPENCODE_API_KEY_KEY: &str = "ai_opencode_api_key";
+pub(crate) const AI_OPENCODE_SESSION_KEY: &str = "ai_opencode_session";
 pub(crate) const EXPANSION_DATE_FORMAT_KEY: &str = "expansion_date_format";
 pub(crate) const EXPANSION_TIME_FORMAT_KEY: &str = "expansion_time_format";
 pub(crate) const EXPANSION_ENABLED_KEY: &str = "expansion_enabled";
@@ -555,7 +559,9 @@ pub(crate) struct Settings {
     pub(crate) buddybar_script_prefix: String,
     pub(crate) buddybar_ai_enabled: bool,
     pub(crate) buddybar_ai_prefix: String,
+    pub(crate) buddybar_ai_provider: crate::ai::AiProvider,
     pub(crate) buddybar_ai_model: String,
+    pub(crate) ai_opencode_model: String,
     pub(crate) expansion_date_format: String,
     pub(crate) expansion_time_format: String,
     pub(crate) expansion_enabled: bool,
@@ -594,7 +600,9 @@ impl Default for Settings {
             buddybar_script_prefix: ".exec".into(),
             buddybar_ai_enabled: false,
             buddybar_ai_prefix: ".ask".into(),
-            buddybar_ai_model: crate::ai::DEFAULT_MODEL.into(),
+            buddybar_ai_provider: crate::ai::AiProvider::default(),
+            buddybar_ai_model: crate::ai::AiProvider::OpenAi.default_model().into(),
+            ai_opencode_model: crate::ai::AiProvider::OpenCodeGo.default_model().into(),
             expansion_date_format: "short".into(),
             expansion_time_format: "24".into(),
             expansion_enabled: true,
@@ -763,11 +771,20 @@ impl Settings {
             buddybar_script_prefix: script_prefix,
             buddybar_ai_enabled: stored_bool(values.get(BUDDYBAR_AI_ENABLED_KEY), false),
             buddybar_ai_prefix: ai_prefix,
+            buddybar_ai_provider: values
+                .get(AI_PROVIDER_KEY)
+                .and_then(|value| crate::ai::AiProvider::from_stored(value))
+                .unwrap_or_default(),
             buddybar_ai_model: values
                 .get(BUDDYBAR_AI_MODEL_KEY)
                 .filter(|model| valid_ai_model(model))
                 .cloned()
-                .unwrap_or_else(|| crate::ai::DEFAULT_MODEL.into()),
+                .unwrap_or_else(|| crate::ai::AiProvider::OpenAi.default_model().into()),
+            ai_opencode_model: values
+                .get(AI_OPENCODE_MODEL_KEY)
+                .filter(|model| valid_ai_model(model))
+                .cloned()
+                .unwrap_or_else(|| crate::ai::AiProvider::OpenCodeGo.default_model().into()),
             expansion_date_format: values
                 .get(EXPANSION_DATE_FORMAT_KEY)
                 .filter(|value| matches!(value.as_str(), "short" | "iso" | "long"))
@@ -1433,10 +1450,13 @@ mod tests {
 
     #[test]
     fn ai_settings_persist_and_prefixes_do_not_collide() {
+        use crate::ai::AiProvider;
         let mut settings = Settings::default();
         assert!(!settings.buddybar_ai_enabled);
         assert_eq!(settings.buddybar_ai_prefix, ".ask");
-        assert_eq!(settings.buddybar_ai_model, crate::ai::DEFAULT_MODEL);
+        assert_eq!(settings.buddybar_ai_provider, AiProvider::OpenAi);
+        assert_eq!(settings.buddybar_ai_model, "gpt-4o-mini");
+        assert_eq!(settings.ai_opencode_model, "deepseek-v4.1-flash");
         assert_eq!(
             settings.set_ai_prefix(".EXEC"),
             Err(ShellPrefixError::Duplicate)
@@ -1462,11 +1482,15 @@ mod tests {
         let loaded = Settings::load(&preferences(&[
             (BUDDYBAR_AI_ENABLED_KEY, "true"),
             (BUDDYBAR_AI_PREFIX_KEY, ".chiedi"),
+            (AI_PROVIDER_KEY, "opencode_go"),
             (BUDDYBAR_AI_MODEL_KEY, "gpt-test"),
+            (AI_OPENCODE_MODEL_KEY, "kimi-k3"),
         ]));
         assert!(loaded.buddybar_ai_enabled);
         assert_eq!(loaded.buddybar_ai_prefix, ".chiedi");
+        assert_eq!(loaded.buddybar_ai_provider, AiProvider::OpenCodeGo);
         assert_eq!(loaded.buddybar_ai_model, "gpt-test");
+        assert_eq!(loaded.ai_opencode_model, "kimi-k3");
 
         let collision = Settings::load(&preferences(&[(BUDDYBAR_AI_PREFIX_KEY, ".SHELL")]));
         assert_eq!(collision.buddybar_ai_prefix, ".ask");
@@ -1489,8 +1513,14 @@ mod tests {
         assert_eq!(triple_collision.buddybar_script_prefix, ".exec");
         assert_eq!(triple_collision.buddybar_ai_prefix, ".ask");
 
-        let invalid_model = Settings::load(&preferences(&[(BUDDYBAR_AI_MODEL_KEY, "due parole")]));
-        assert_eq!(invalid_model.buddybar_ai_model, crate::ai::DEFAULT_MODEL);
+        let invalid_model = Settings::load(&preferences(&[
+            (BUDDYBAR_AI_MODEL_KEY, "due parole"),
+            (AI_OPENCODE_MODEL_KEY, "due parole"),
+            (AI_PROVIDER_KEY, "unknown"),
+        ]));
+        assert_eq!(invalid_model.buddybar_ai_model, "gpt-4o-mini");
+        assert_eq!(invalid_model.ai_opencode_model, "deepseek-v4.1-flash");
+        assert_eq!(invalid_model.buddybar_ai_provider, AiProvider::OpenAi);
     }
 
     #[test]

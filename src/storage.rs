@@ -49,6 +49,18 @@ fn crypto_error(error: crypto::CryptoError) -> rusqlite::Error {
     rusqlite::Error::ToSqlConversionFailure(Box::new(error))
 }
 
+fn ai_key_location(provider: crate::ai::AiProvider) -> (&'static str, &'static [u8]) {
+    match provider {
+        crate::ai::AiProvider::OpenAi => {
+            (crate::settings::AI_OPENAI_API_KEY_KEY, crypto::AI_API_KEY)
+        }
+        crate::ai::AiProvider::OpenCodeGo => (
+            crate::settings::AI_OPENCODE_API_KEY_KEY,
+            crypto::AI_OPENCODE_API_KEY,
+        ),
+    }
+}
+
 fn encode_hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -463,12 +475,16 @@ impl History {
         Ok(())
     }
 
-    pub(crate) fn ai_api_key(&self) -> rusqlite::Result<Option<String>> {
+    pub(crate) fn ai_api_key(
+        &self,
+        provider: crate::ai::AiProvider,
+    ) -> rusqlite::Result<Option<String>> {
+        let (preference, context) = ai_key_location(provider);
         let stored: Option<String> = self
             .connection
             .query_row(
                 "SELECT value FROM preferences WHERE key = ?1",
-                [crate::settings::AI_API_KEY_KEY],
+                [preference],
                 |row| row.get(0),
             )
             .optional()?;
@@ -476,33 +492,57 @@ impl History {
             return Ok(None);
         };
         let sealed = decode_hex(&stored).ok_or(rusqlite::Error::InvalidQuery)?;
-        let key = self
-            .cipher
-            .open(&sealed, crypto::AI_API_KEY)
-            .map_err(crypto_error)?;
+        let key = self.cipher.open(&sealed, context).map_err(crypto_error)?;
         if key.trim().is_empty() {
             return Ok(None);
         }
         Ok(Some(key))
     }
 
-    pub(crate) fn set_ai_api_key(&self, key: Option<&str>) -> rusqlite::Result<()> {
+    pub(crate) fn set_ai_api_key(
+        &self,
+        provider: crate::ai::AiProvider,
+        key: Option<&str>,
+    ) -> rusqlite::Result<()> {
+        let (preference, context) = ai_key_location(provider);
         match key {
             Some(key) => {
-                let sealed = self
-                    .cipher
-                    .seal(key, crypto::AI_API_KEY)
-                    .map_err(crypto_error)?;
-                self.set_preference(crate::settings::AI_API_KEY_KEY, &encode_hex(&sealed))
+                let sealed = self.cipher.seal(key, context).map_err(crypto_error)?;
+                self.set_preference(preference, &encode_hex(&sealed))
             }
             None => {
-                self.connection.execute(
-                    "DELETE FROM preferences WHERE key = ?1",
-                    [crate::settings::AI_API_KEY_KEY],
-                )?;
+                self.connection
+                    .execute("DELETE FROM preferences WHERE key = ?1", [preference])?;
                 Ok(())
             }
         }
+    }
+
+    pub(crate) fn ai_opencode_session(&self) -> rusqlite::Result<String> {
+        let existing: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT value FROM preferences WHERE key = ?1",
+                [crate::settings::AI_OPENCODE_SESSION_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(existing) = existing {
+            let trimmed = existing.trim();
+            if !trimmed.is_empty()
+                && trimmed.len() <= 128
+                && trimmed
+                    .chars()
+                    .all(|value| value.is_ascii_alphanumeric() || value == '-')
+            {
+                return Ok(trimmed.to_owned());
+            }
+        }
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        let session = encode_hex(&bytes);
+        self.set_preference(crate::settings::AI_OPENCODE_SESSION_KEY, &session)?;
+        Ok(session)
     }
 
     pub(crate) fn history_stats(&self) -> rusqlite::Result<HistoryStats> {
@@ -2409,41 +2449,105 @@ mod tests {
     }
 
     #[test]
-    fn ai_api_key_is_encrypted_and_can_be_removed() {
-        let secret = "sk-test-secret-123";
+    fn ai_api_keys_are_encrypted_per_provider_and_can_be_removed() {
+        use crate::ai::AiProvider;
+        let openai_secret = "sk-test-openai-secret";
+        let go_secret = "sk-test-opencode-secret";
         let db = TempDb::new();
         {
             let history = open(&db.0);
-            assert_eq!(history.ai_api_key().unwrap(), None);
-            history.set_ai_api_key(Some(secret)).unwrap();
-            assert_eq!(history.ai_api_key().unwrap().as_deref(), Some(secret));
-            let stored = history
-                .preferences()
-                .unwrap()
-                .remove(crate::settings::AI_API_KEY_KEY)
+            assert_eq!(history.ai_api_key(AiProvider::OpenAi).unwrap(), None);
+            assert_eq!(history.ai_api_key(AiProvider::OpenCodeGo).unwrap(), None);
+            history
+                .set_ai_api_key(AiProvider::OpenAi, Some(openai_secret))
                 .unwrap();
-            assert!(!stored.contains(secret));
-            assert!(!stored.is_empty());
+            history
+                .set_ai_api_key(AiProvider::OpenCodeGo, Some(go_secret))
+                .unwrap();
+            assert_eq!(
+                history.ai_api_key(AiProvider::OpenAi).unwrap().as_deref(),
+                Some(openai_secret)
+            );
+            assert_eq!(
+                history
+                    .ai_api_key(AiProvider::OpenCodeGo)
+                    .unwrap()
+                    .as_deref(),
+                Some(go_secret)
+            );
+            let preferences = history.preferences().unwrap();
+            for key in [
+                crate::settings::AI_OPENAI_API_KEY_KEY,
+                crate::settings::AI_OPENCODE_API_KEY_KEY,
+            ] {
+                let stored = preferences.get(key).unwrap();
+                assert!(!stored.contains(openai_secret));
+                assert!(!stored.contains(go_secret));
+                assert!(!stored.is_empty());
+            }
         }
         {
             let reopened = open(&db.0);
-            assert_eq!(reopened.ai_api_key().unwrap().as_deref(), Some(secret));
+            assert_eq!(
+                reopened.ai_api_key(AiProvider::OpenAi).unwrap().as_deref(),
+                Some(openai_secret)
+            );
+            assert_eq!(
+                reopened
+                    .ai_api_key(AiProvider::OpenCodeGo)
+                    .unwrap()
+                    .as_deref(),
+                Some(go_secret)
+            );
         }
         {
             let wrong = History::open(&db.0, Cipher::from_key(&[7; crypto::KEY_BYTES])).unwrap();
-            assert!(wrong.ai_api_key().is_err());
+            assert!(wrong.ai_api_key(AiProvider::OpenAi).is_err());
+            assert!(wrong.ai_api_key(AiProvider::OpenCodeGo).is_err());
         }
         {
             let history = open(&db.0);
-            history.set_ai_api_key(None).unwrap();
-            assert_eq!(history.ai_api_key().unwrap(), None);
+            history.set_ai_api_key(AiProvider::OpenAi, None).unwrap();
+            assert_eq!(history.ai_api_key(AiProvider::OpenAi).unwrap(), None);
+            assert_eq!(
+                history
+                    .ai_api_key(AiProvider::OpenCodeGo)
+                    .unwrap()
+                    .as_deref(),
+                Some(go_secret)
+            );
             assert!(
                 !history
                     .preferences()
                     .unwrap()
-                    .contains_key(crate::settings::AI_API_KEY_KEY)
+                    .contains_key(crate::settings::AI_OPENAI_API_KEY_KEY)
             );
+            history
+                .set_ai_api_key(AiProvider::OpenCodeGo, None)
+                .unwrap();
+            assert_eq!(history.ai_api_key(AiProvider::OpenCodeGo).unwrap(), None);
         }
+    }
+
+    #[test]
+    fn opencode_session_is_generated_once_and_persists() {
+        let db = TempDb::new();
+        let first = {
+            let history = open(&db.0);
+            let session = history.ai_opencode_session().unwrap();
+            assert_eq!(session.len(), 32);
+            assert!(session.chars().all(|value| value.is_ascii_hexdigit()));
+            assert_eq!(history.ai_opencode_session().unwrap(), session);
+            session
+        };
+        let reopened = open(&db.0);
+        assert_eq!(reopened.ai_opencode_session().unwrap(), first);
+        reopened
+            .set_preference(crate::settings::AI_OPENCODE_SESSION_KEY, "bad value!")
+            .unwrap();
+        let repaired = reopened.ai_opencode_session().unwrap();
+        assert_ne!(repaired, "bad value!");
+        assert_eq!(repaired.len(), 32);
     }
 
     #[test]

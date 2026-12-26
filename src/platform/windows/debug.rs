@@ -163,6 +163,13 @@ impl MockClipboard {
     }
 }
 
+pub(crate) struct AiRequestLog {
+    pub(crate) provider: String,
+    pub(crate) model: String,
+    pub(crate) question: String,
+    pub(crate) token: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
 pub(crate) struct Runtime {
     pub(crate) real_io: bool,
     pub(crate) foreground: Option<WindowId>,
@@ -175,7 +182,7 @@ pub(crate) struct Runtime {
     pub(crate) shell_launches: Vec<(&'static str, Option<String>)>,
     pub(crate) inline_shell_runs: Vec<(&'static str, String)>,
     pub(crate) script_runs: Vec<(String, Vec<String>)>,
-    pub(crate) ai_requests: Vec<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    pub(crate) ai_requests: Vec<AiRequestLog>,
     pub(crate) shell_unavailable: bool,
     pub(crate) real_target: Option<isize>,
 }
@@ -565,7 +572,10 @@ fn run_command(request: Value) -> Value {
             let token = with_runtime(|runtime| {
                 let debug = runtime.debug.as_ref()?;
                 let index = requested.unwrap_or_else(|| debug.ai_requests.len().saturating_sub(1));
-                debug.ai_requests.get(index).map(|(_, token)| token.clone())
+                debug
+                    .ai_requests
+                    .get(index)
+                    .map(|request| request.token.clone())
             });
             match token {
                 Some(token) => {
@@ -1110,6 +1120,7 @@ fn run_action(request: &Value) -> Result<Value, String> {
         }
         "settings-toggle-buddybar-scripts" => handle_settings_action(43, 0, "", ""),
         "settings-toggle-buddybar-ai" => handle_settings_action(63, 0, "", ""),
+        "settings-set-ai-provider" => handle_settings_action(64, index, "", ""),
         "settings-set-ai-prefix" => {
             return save_ai_prefix(text)
                 .map(|()| Value::Null)
@@ -1345,8 +1356,9 @@ fn snapshot() -> Value {
             "notification_viewer_body": viewer.as_ref().map(|(_, body)| body.as_str()).unwrap_or(""),
             "buddybar_ai_enabled": runtime.settings.buddybar_ai_enabled,
             "buddybar_ai_prefix": runtime.settings.buddybar_ai_prefix,
-            "buddybar_ai_model": runtime.settings.buddybar_ai_model,
-            "ai_api_key_set": runtime.history.ai_api_key().ok().flatten().is_some(),
+            "buddybar_ai_provider": runtime.settings.buddybar_ai_provider.as_str(),
+            "buddybar_ai_model": active_ai_model(&runtime.settings),
+            "ai_api_key_set": runtime.history.ai_api_key(runtime.settings.buddybar_ai_provider).ok().flatten().is_some(),
             "ai_request_active": runtime.ai_request.is_some(),
             "expansion_date_format": runtime.settings.expansion_date_format,
             "expansion_time_format": runtime.settings.expansion_time_format,
@@ -1476,7 +1488,12 @@ fn snapshot() -> Value {
                 "shell_launches": debug.shell_launches,
                 "inline_shell_runs": debug.inline_shell_runs,
                 "script_runs": debug.script_runs,
-                "ai_requests": debug.ai_requests.iter().map(|(question, _)| question.clone()).collect::<Vec<_>>(),
+                "ai_requests": debug.ai_requests.iter().map(|request| request.question.clone()).collect::<Vec<_>>(),
+                "ai_request_details": debug.ai_requests.iter().map(|request| json!({
+                    "provider": request.provider,
+                    "model": request.model,
+                    "question": request.question,
+                })).collect::<Vec<_>>(),
                 "delivered": debug.delivered.iter().map(|delivery| json!({
                     "destination": delivery.destination.map(|window| window.0),
                     "label": delivery.label,

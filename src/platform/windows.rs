@@ -2031,6 +2031,13 @@ fn finish_settings_action() {
     }
 }
 
+fn active_ai_model(settings: &settings::Settings) -> &str {
+    match settings.buddybar_ai_provider {
+        crate::ai::AiProvider::OpenAi => &settings.buddybar_ai_model,
+        crate::ai::AiProvider::OpenCodeGo => &settings.ai_opencode_model,
+    }
+}
+
 fn settings_save_error() -> &'static str {
     crate::lang::t("Salvataggio non riuscito. L’impostazione è rimasta al valore precedente.")
 }
@@ -2274,8 +2281,22 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
         buddybar_script_prefix: runtime.settings.buddybar_script_prefix.clone(),
         buddybar_ai_enabled: runtime.settings.buddybar_ai_enabled,
         buddybar_ai_prefix: runtime.settings.buddybar_ai_prefix.clone(),
-        buddybar_ai_model: runtime.settings.buddybar_ai_model.clone(),
-        ai_api_key_set: runtime.history.ai_api_key().ok().flatten().is_some(),
+        buddybar_ai_providers: crate::ai::AiProvider::ALL
+            .iter()
+            .map(|provider| provider.label().to_owned())
+            .collect(),
+        buddybar_ai_provider: runtime.settings.buddybar_ai_provider.index(),
+        buddybar_ai_model: active_ai_model(&runtime.settings).to_owned(),
+        ai_key_label: crate::lang::tf(
+            "Chiave API {}",
+            &[runtime.settings.buddybar_ai_provider.label().to_owned()],
+        ),
+        ai_api_key_set: runtime
+            .history
+            .ai_api_key(runtime.settings.buddybar_ai_provider)
+            .ok()
+            .flatten()
+            .is_some(),
         buddybar_scripts: scripts.map_or_else(
             |_| Vec::new(),
             |scripts| {
@@ -3382,6 +3403,24 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
                 );
             });
         }
+        64 => {
+            let Some(provider) = crate::ai::AiProvider::from_index(index) else {
+                return;
+            };
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                if candidate.buddybar_ai_provider == provider {
+                    return;
+                }
+                candidate.buddybar_ai_provider = provider;
+                save_settings_candidate(
+                    runtime,
+                    candidate,
+                    settings::AI_PROVIDER_KEY,
+                    provider.as_str(),
+                );
+            });
+        }
         44 => with_runtime(|runtime| {
             runtime.settings_script_edit_id = None;
             runtime.settings_script_draft = Some((
@@ -3544,7 +3583,7 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         }),
         _ => {}
     }
-    if matches!(action, 41..=43 | 58 | 63) {
+    if matches!(action, 41..=43 | 58 | 63 | 64) {
         refresh_buddybar_after_shell_setting();
     }
     if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
@@ -3663,12 +3702,21 @@ fn save_ai_model(model: &str) -> Result<(), &'static str> {
         return Err(crate::lang::t("Inserisci un modello valido senza spazi."));
     }
     let changed = with_runtime(|runtime| {
-        if runtime.settings.buddybar_ai_model == model {
+        if active_ai_model(&runtime.settings) == model {
             return Ok(false);
         }
         let mut candidate = runtime.settings.clone();
-        candidate.buddybar_ai_model = model.to_owned();
-        if save_settings_candidate(runtime, candidate, settings::BUDDYBAR_AI_MODEL_KEY, model) {
+        let preference = match candidate.buddybar_ai_provider {
+            crate::ai::AiProvider::OpenAi => {
+                candidate.buddybar_ai_model = model.to_owned();
+                settings::BUDDYBAR_AI_MODEL_KEY
+            }
+            crate::ai::AiProvider::OpenCodeGo => {
+                candidate.ai_opencode_model = model.to_owned();
+                settings::AI_OPENCODE_MODEL_KEY
+            }
+        };
+        if save_settings_candidate(runtime, candidate, preference, model) {
             Ok(true)
         } else {
             Err(settings_save_error())
@@ -3691,7 +3739,8 @@ fn save_ai_key(key: &str) -> Result<(), &'static str> {
         return Err(crate::lang::t("Inserisci una chiave API valida."));
     }
     let saved = with_runtime(|runtime| {
-        if runtime.history.set_ai_api_key(Some(key)).is_ok() {
+        let provider = runtime.settings.buddybar_ai_provider;
+        if runtime.history.set_ai_api_key(provider, Some(key)).is_ok() {
             runtime.settings_error.clear();
             true
         } else {
@@ -3708,7 +3757,8 @@ fn save_ai_key(key: &str) -> Result<(), &'static str> {
 
 fn remove_ai_key() {
     let removed = with_runtime(|runtime| {
-        if runtime.history.set_ai_api_key(None).is_ok() {
+        let provider = runtime.settings.buddybar_ai_provider;
+        if runtime.history.set_ai_api_key(provider, None).is_ok() {
             runtime.settings_error.clear();
             true
         } else {
@@ -7853,20 +7903,22 @@ fn refresh_buddybar_view() {
                     "La domanda è troppo lunga (massimo {} caratteri).",
                     &[crate::ai::MAX_QUESTION_CHARS.to_string()],
                 )
-            } else if runtime.settings.buddybar_ai_model.trim().is_empty() {
+            } else if active_ai_model(&runtime.settings).trim().is_empty() {
                 crate::lang::t(
                     "Configura il modello AI in Impostazioni → Buddybar → Azioni disponibili.",
                 )
                 .to_owned()
             } else {
-                match runtime.history.ai_api_key() {
+                let provider = runtime.settings.buddybar_ai_provider;
+                match runtime.history.ai_api_key(provider) {
                     Ok(Some(_)) => {
+                        let model = active_ai_model(&runtime.settings).to_owned();
                         targets.push(BuddybarTarget::Ask(question.to_owned()));
                         rows.push(BuddybarRowView {
                             title: question.to_owned(),
                             detail: crate::lang::tf(
-                                "Chiedi a OpenAI con il modello {}",
-                                std::slice::from_ref(&runtime.settings.buddybar_ai_model),
+                                "Chiedi a {} con il modello {}",
+                                &[provider.label().to_owned(), model],
                             ),
                             target: 0,
                             kind: 6,
@@ -7877,13 +7929,11 @@ fn refresh_buddybar_view() {
                         });
                         String::new()
                     }
-                    Ok(None) => crate::lang::t(
-                        "Inserisci la chiave API OpenAI in Impostazioni → Buddybar → Azioni disponibili.",
-                    )
-                    .to_owned(),
-                    Err(_) => {
-                        crate::lang::t("Impossibile leggere la chiave API OpenAI.").to_owned()
-                    }
+                    Ok(None) => crate::lang::tf(
+                        "Inserisci la chiave API {} in Impostazioni → Buddybar → Azioni disponibili.",
+                        &[provider.label().to_owned()],
+                    ),
+                    Err(_) => crate::lang::t("Impossibile leggere la chiave API.").to_owned(),
                 }
             };
             runtime.buddybar_targets = targets;
@@ -8834,14 +8884,19 @@ fn start_ai_ask(question: String) {
     if question.is_empty() {
         return;
     }
-    let (model, api_key) = with_runtime(|runtime| {
+    let (provider, model, api_key, session) = with_runtime(|runtime| {
         if let Some(previous) = runtime.ai_request.take() {
             previous.store(true, Ordering::Relaxed);
         }
-        (
-            runtime.settings.buddybar_ai_model.trim().to_owned(),
-            runtime.history.ai_api_key(),
-        )
+        let provider = runtime.settings.buddybar_ai_provider;
+        let model = active_ai_model(&runtime.settings).trim().to_owned();
+        let api_key = runtime.history.ai_api_key(provider);
+        let session = if provider == crate::ai::AiProvider::OpenCodeGo {
+            Some(runtime.history.ai_opencode_session())
+        } else {
+            None
+        };
+        (provider, model, api_key, session)
     });
     let api_key = match api_key {
         Ok(Some(key)) => key,
@@ -8849,8 +8904,9 @@ fn start_ai_ask(question: String) {
             close_buddybar();
             open_notification_viewer(
                 crate::ai::error_title(),
-                crate::lang::t(
-                    "Inserisci la chiave API OpenAI in Impostazioni → Buddybar → Azioni disponibili.",
+                &crate::lang::tf(
+                    "Inserisci la chiave API {} in Impostazioni → Buddybar → Azioni disponibili.",
+                    &[provider.label().to_owned()],
                 ),
             );
             return;
@@ -8859,7 +8915,7 @@ fn start_ai_ask(question: String) {
             close_buddybar();
             open_notification_viewer(
                 crate::ai::error_title(),
-                crate::lang::t("Impossibile leggere la chiave API OpenAI."),
+                crate::lang::t("Impossibile leggere la chiave API."),
             );
             return;
         }
@@ -8874,12 +8930,29 @@ fn start_ai_ask(question: String) {
         );
         return;
     }
+    let session = match session {
+        Some(Ok(session)) => Some(session),
+        Some(Err(_)) => {
+            close_buddybar();
+            open_notification_viewer(
+                crate::ai::error_title(),
+                crate::lang::t("Impossibile preparare la sessione OpenCode Go."),
+            );
+            return;
+        }
+        None => None,
+    };
     let token = Arc::new(AtomicBool::new(false));
     with_runtime(|runtime| runtime.ai_request = Some(token.clone()));
     #[cfg(debug_assertions)]
     let simulated = with_runtime(|runtime| {
         if let Some(debug) = runtime.debug.as_mut() {
-            debug.ai_requests.push((question.clone(), token.clone()));
+            debug.ai_requests.push(debug::AiRequestLog {
+                provider: provider.as_str().to_owned(),
+                model: model.clone(),
+                question: question.clone(),
+                token: token.clone(),
+            });
             true
         } else {
             false
@@ -8896,7 +8969,7 @@ fn start_ai_ask(question: String) {
     let spawn = std::thread::Builder::new()
         .name("buddybar-ai".into())
         .spawn(move || {
-            let result = crate::ai::ask(&api_key, &model, &question)
+            let result = crate::ai::ask(provider, &api_key, &model, session.as_deref(), &question)
                 .map_err(|error| crate::ai::error_message(&error));
             if worker_token.load(Ordering::Relaxed) {
                 return;

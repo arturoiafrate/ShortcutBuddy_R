@@ -1,15 +1,69 @@
 use serde_json::{Value, json};
 
-pub(crate) const DEFAULT_MODEL: &str = "gpt-4o-mini";
 pub(crate) const MAX_QUESTION_CHARS: usize = 8_000;
-#[cfg(windows)]
-const ENDPOINT: &str = "https://api.openai.com/v1/chat/completions";
+const OPENAI_ENDPOINT: &str = "https://api.openai.com/v1/chat/completions";
+const OPENCODE_GO_ENDPOINT: &str = "https://opencode.ai/inference/go/openai/v1/chat/completions";
 #[cfg(windows)]
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
 #[cfg(windows)]
 const BODY_LIMIT: u64 = 256 * 1024;
 const DETAIL_LIMIT: usize = 300;
-const SYSTEM_PROMPT: &str = "Answer the user's question directly in the same language as the question. Give a complete, self-contained answer without asking follow-up questions; if the question is ambiguous, state reasonable assumptions and answer. Return a JSON object with a short title (at most six words) and the answer.";
+const SYSTEM_PROMPT: &str = "Answer the user's question directly in the same language as the question. Give a complete, self-contained answer without asking follow-up questions; if the question is ambiguous, state reasonable assumptions and answer. Return only a JSON object with a short title (at most six words) and the answer, without markdown fences.";
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum AiProvider {
+    #[default]
+    OpenAi,
+    OpenCodeGo,
+}
+
+impl AiProvider {
+    pub(crate) const ALL: [Self; 2] = [Self::OpenAi, Self::OpenCodeGo];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::OpenAi => "openai",
+            Self::OpenCodeGo => "opencode_go",
+        }
+    }
+
+    pub(crate) fn from_stored(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|provider| provider.as_str() == value)
+    }
+
+    pub(crate) fn index(self) -> i32 {
+        Self::ALL
+            .iter()
+            .position(|provider| *provider == self)
+            .unwrap_or(0) as i32
+    }
+
+    pub(crate) fn from_index(index: i32) -> Option<Self> {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| Self::ALL.get(index).copied())
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::OpenAi => "OpenAI",
+            Self::OpenCodeGo => "OpenCode Go",
+        }
+    }
+
+    pub(crate) fn default_model(self) -> &'static str {
+        match self {
+            Self::OpenAi => "gpt-4o-mini",
+            Self::OpenCodeGo => "deepseek-v4.1-flash",
+        }
+    }
+
+    fn uses_structured_output(self) -> bool {
+        matches!(self, Self::OpenAi)
+    }
+}
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct AiAnswer {
@@ -39,14 +93,42 @@ pub(crate) fn parse_command<'a>(query: &'a str, prefix: &str) -> Option<&'a str>
     Some(rest.trim())
 }
 
-pub(crate) fn request_body(model: &str, question: &str) -> String {
-    json!({
+fn endpoint(provider: AiProvider) -> &'static str {
+    match provider {
+        AiProvider::OpenAi => OPENAI_ENDPOINT,
+        AiProvider::OpenCodeGo => OPENCODE_GO_ENDPOINT,
+    }
+}
+
+fn provider_headers(
+    provider: AiProvider,
+    api_key: &str,
+    session: Option<&str>,
+) -> Vec<(&'static str, String)> {
+    let mut headers = vec![
+        ("Authorization", format!("Bearer {api_key}")),
+        ("Content-Type", "application/json".to_owned()),
+        ("Accept", "application/json".to_owned()),
+        ("User-Agent", "ShortcutBuddy".to_owned()),
+    ];
+    if provider == AiProvider::OpenCodeGo
+        && let Some(session) = session.filter(|session| !session.is_empty())
+    {
+        headers.push(("x-opencode-session", session.to_owned()));
+    }
+    headers
+}
+
+pub(crate) fn request_body(provider: AiProvider, model: &str, question: &str) -> String {
+    let mut body = json!({
         "model": model,
         "messages": [
             { "role": "system", "content": SYSTEM_PROMPT },
             { "role": "user", "content": question },
         ],
-        "response_format": {
+    });
+    if provider.uses_structured_output() {
+        body["response_format"] = json!({
             "type": "json_schema",
             "json_schema": {
                 "name": "ask_response",
@@ -61,9 +143,22 @@ pub(crate) fn request_body(model: &str, question: &str) -> String {
                     "additionalProperties": false,
                 },
             },
-        },
-    })
-    .to_string()
+        });
+    }
+    body.to_string()
+}
+
+fn strip_code_fence(content: &str) -> &str {
+    let trimmed = content.trim();
+    let Some(rest) = trimmed.strip_prefix("```") else {
+        return trimmed;
+    };
+    let rest = rest
+        .strip_prefix("json")
+        .or_else(|| rest.strip_prefix("JSON"))
+        .unwrap_or(rest);
+    let rest = rest.trim_start();
+    rest.strip_suffix("```").unwrap_or(rest).trim()
 }
 
 pub(crate) fn parse_response_body(body: &str, fallback_title: &str) -> Result<AiAnswer, AiError> {
@@ -73,7 +168,7 @@ pub(crate) fn parse_response_body(body: &str, fallback_title: &str) -> Result<Ai
         .map(str::trim)
         .filter(|content| !content.is_empty())
         .ok_or(AiError::InvalidResponse)?;
-    if let Ok(parsed) = serde_json::from_str::<Value>(content) {
+    if let Ok(parsed) = serde_json::from_str::<Value>(strip_code_fence(content)) {
         let title = parsed["title"]
             .as_str()
             .map(str::trim)
@@ -139,7 +234,13 @@ pub(crate) fn error_title() -> &'static str {
 }
 
 #[cfg(windows)]
-pub(crate) fn ask(api_key: &str, model: &str, question: &str) -> Result<AiAnswer, AiError> {
+pub(crate) fn ask(
+    provider: AiProvider,
+    api_key: &str,
+    model: &str,
+    session: Option<&str>,
+    question: &str,
+) -> Result<AiAnswer, AiError> {
     let config = ureq::config::Config::builder()
         .https_only(true)
         .http_status_as_error(false)
@@ -152,13 +253,12 @@ pub(crate) fn ask(api_key: &str, model: &str, question: &str) -> Result<AiAnswer
         )
         .build();
     let agent = config.new_agent();
-    let body = request_body(model, question);
-    let mut response = agent
-        .post(ENDPOINT)
-        .header("Authorization", format!("Bearer {api_key}"))
-        .header("Content-Type", "application/json")
-        .header("Accept", "application/json")
-        .header("User-Agent", "ShortcutBuddy")
+    let body = request_body(provider, model, question);
+    let mut request = agent.post(endpoint(provider));
+    for (name, value) in provider_headers(provider, api_key, session) {
+        request = request.header(name, value.as_str());
+    }
+    let mut response = request
         .send(body.as_bytes())
         .map_err(|_| AiError::Network)?;
     let status = response.status().as_u16();
@@ -182,6 +282,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn providers_round_trip_through_stored_values_and_indices() {
+        for provider in AiProvider::ALL {
+            assert_eq!(AiProvider::from_stored(provider.as_str()), Some(provider));
+            assert_eq!(AiProvider::from_index(provider.index()), Some(provider));
+            assert!(!provider.label().is_empty());
+            assert!(!provider.default_model().is_empty());
+        }
+        assert_eq!(AiProvider::default(), AiProvider::OpenAi);
+        assert_eq!(AiProvider::from_stored("unknown"), None);
+        assert_eq!(AiProvider::from_index(-1), None);
+        assert_eq!(AiProvider::from_index(2), None);
+    }
+
+    #[test]
+    fn endpoints_and_session_header_are_provider_specific() {
+        assert_eq!(endpoint(AiProvider::OpenAi), OPENAI_ENDPOINT);
+        assert_eq!(endpoint(AiProvider::OpenCodeGo), OPENCODE_GO_ENDPOINT);
+        let openai = provider_headers(AiProvider::OpenAi, "key", Some("session"));
+        assert!(
+            openai
+                .iter()
+                .any(|(name, value)| *name == "Authorization" && value == "Bearer key")
+        );
+        assert!(!openai.iter().any(|(name, _)| *name == "x-opencode-session"));
+        let go = provider_headers(AiProvider::OpenCodeGo, "key", Some("session"));
+        assert!(
+            go.iter()
+                .any(|(name, value)| *name == "x-opencode-session" && value == "session")
+        );
+        let go_without_session = provider_headers(AiProvider::OpenCodeGo, "key", None);
+        assert!(
+            !go_without_session
+                .iter()
+                .any(|(name, _)| *name == "x-opencode-session")
+        );
+    }
+
+    #[test]
     fn ask_prefix_requires_a_space_and_trims_the_question() {
         assert_eq!(parse_command(".ask cosa fa?", ".ask"), Some("cosa fa?"));
         assert_eq!(parse_command(".ASK   domanda  ", ".ask"), Some("domanda"));
@@ -191,8 +329,9 @@ mod tests {
     }
 
     #[test]
-    fn request_uses_strict_json_schema_for_title_and_answer() {
-        let body: Value = serde_json::from_str(&request_body("gpt-test", "Perché?")).unwrap();
+    fn openai_request_uses_strict_json_schema() {
+        let body: Value =
+            serde_json::from_str(&request_body(AiProvider::OpenAi, "gpt-test", "Perché?")).unwrap();
         assert_eq!(body["model"], "gpt-test");
         assert_eq!(body["messages"][1]["content"], "Perché?");
         assert_eq!(body["messages"][0]["role"], "system");
@@ -205,6 +344,19 @@ mod tests {
     }
 
     #[test]
+    fn opencode_request_relies_on_prompt_json_without_response_format() {
+        let body: Value = serde_json::from_str(&request_body(
+            AiProvider::OpenCodeGo,
+            "deepseek-v4.1-flash",
+            "Domanda",
+        ))
+        .unwrap();
+        assert_eq!(body["model"], "deepseek-v4.1-flash");
+        assert_eq!(body["messages"][1]["content"], "Domanda");
+        assert!(body.get("response_format").is_none());
+    }
+
+    #[test]
     fn response_parses_structured_json_with_a_fallback_for_raw_content() {
         let structured = json!({
             "choices": [{ "message": { "content": "{\"title\":\"Titolo\",\"answer\":\"Testo\"}" } }]
@@ -212,6 +364,18 @@ mod tests {
         .to_string();
         assert_eq!(
             parse_response_body(&structured, "Fallback"),
+            Ok(AiAnswer {
+                title: "Titolo".into(),
+                answer: "Testo".into(),
+            })
+        );
+
+        let fenced = json!({
+            "choices": [{ "message": { "content": "```json\n{\"title\":\"Titolo\",\"answer\":\"Testo\"}\n```" } }]
+        })
+        .to_string();
+        assert_eq!(
+            parse_response_body(&fenced, "Fallback"),
             Ok(AiAnswer {
                 title: "Titolo".into(),
                 answer: "Testo".into(),

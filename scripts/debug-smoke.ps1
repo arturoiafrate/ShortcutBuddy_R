@@ -1921,6 +1921,29 @@ function Test-AiMode {
         Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_heading -eq 'Risposta AI' -and $s.runtime.notification_viewer_body -eq 'Risposta grezza') 'an empty title falls back to the generic answer title'
         Invoke-Command $app 'notification-viewer-close' | Out-Null
 
+        Assert-True ($s.runtime.buddybar_ai_provider -eq 'openai') 'OpenAI is the default provider'
+        Invoke-Action $app 'settings-set-ai-provider' @{ index = 1 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_ai_provider -eq 'opencode_go' -and $s.runtime.buddybar_ai_model -eq 'deepseek-v4.1-flash' -and !$s.runtime.ai_api_key_set) 'OpenCode Go has its own default model and no saved key'
+        Invoke-Action $app 'settings-set-ai-key' @{ text = 'oc-go-secret' } | Out-Null
+        Invoke-Action $app 'settings-set-ai-model' @{ text = 'kimi-k3' } | Out-Null
+        Assert-True ((Get-State $app).runtime.ai_api_key_set) 'OpenCode Go saves its own key'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask domanda per Go' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.ai_request_details[4].provider -eq 'opencode_go' -and $s.debug.ai_request_details[4].model -eq 'kimi-k3') 'the pending request records the selected provider and model'
+        Invoke-Command $app 'ai-respond' @{ index = 4; title = 'Go'; answer = 'Risposta Go' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_body -eq 'Risposta Go') 'OpenCode Go responses use the same viewer'
+        Invoke-Command $app 'notification-viewer-close' | Out-Null
+        Invoke-Action $app 'settings-set-ai-provider' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_ai_provider -eq 'openai' -and $s.runtime.buddybar_ai_model -eq 'gpt-test' -and $s.runtime.ai_api_key_set) 'switching providers keeps each provider model and key'
+        Invoke-Action $app 'settings-set-ai-provider' @{ index = 1 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_ai_model -eq 'kimi-k3' -and $s.runtime.ai_api_key_set) 'switching back restores the OpenCode Go model and key'
+
         $collision = Invoke-Command $app 'action' @{ name = 'settings-set-ai-prefix'; text = '.exec' }
         Assert-True (!$collision.ok) 'AI prefix cannot collide with the script prefix'
         $shellCollision = Invoke-Command $app 'action' @{ name = 'settings-set-buddybar-shell-prefix'; index = 0; text = '.ask' }
@@ -1938,10 +1961,13 @@ function Test-AiMode {
         Assert-True ($app.Process.WaitForExit(5000)) 'AI app exits before restart'
         $app = Start-DebugApp $dataDir
         $s = Get-State $app
-        Assert-True ($s.runtime.buddybar_ai_enabled -and $s.runtime.buddybar_ai_prefix -eq '.chiedi' -and $s.runtime.buddybar_ai_model -eq 'gpt-test') 'AI settings survive restart'
-        Assert-True ($s.runtime.ai_api_key_set) 'the encrypted API key survives restart'
+        Assert-True ($s.runtime.buddybar_ai_enabled -and $s.runtime.buddybar_ai_prefix -eq '.chiedi' -and $s.runtime.buddybar_ai_provider -eq 'opencode_go' -and $s.runtime.buddybar_ai_model -eq 'kimi-k3') 'AI settings and provider survive restart'
+        Assert-True ($s.runtime.ai_api_key_set) 'the encrypted OpenCode Go key survives restart'
         Invoke-Action $app 'settings-remove-ai-key' | Out-Null
-        Assert-True (!(Get-State $app).runtime.ai_api_key_set) 'removing the API key clears it'
+        Assert-True (!(Get-State $app).runtime.ai_api_key_set) 'removing the active provider key clears it'
+        Invoke-Action $app 'settings-set-ai-provider' @{ index = 0 } | Out-Null
+        Assert-True ((Get-State $app).runtime.ai_api_key_set) 'removing the OpenCode Go key keeps the OpenAI key'
+        Invoke-Action $app 'settings-set-ai-provider' @{ index = 1 } | Out-Null
         Invoke-Action $app 'open-buddybar' | Out-Null
         Invoke-Action $app 'buddybar-query' @{ text = '.chiedi domanda' } | Out-Null
         Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'removed key requires configuration again'

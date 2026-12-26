@@ -153,12 +153,17 @@ last 16 assisted edits. Syntax coloring and full assisted-edit redo are not
 available in Slint's plain-text input.
 
 **AI:** In Settings → Buddybar → Available actions, enable **AI**, expand its
-row and save an OpenAI API key (encrypted at rest), the model (default
-`gpt-4o-mini`) and, if needed, a different `.ask` prefix. Type `.ask <question>`
+row and choose the **Provider** from the dropdown: **OpenAI** or **OpenCode
+Go**. Each provider keeps its own encrypted API key and model (defaults
+`gpt-4o-mini` and `deepseek-v4.1-flash`), so switching does not lose them. For
+OpenCode Go create a personal API key in OpenCode Console for the workspace
+with the Go subscription; the app sends a stable `x-opencode-session` header
+automatically. The prefix can be changed from `.ask`. Type `.ask <question>`
 and press Enter: Buddybar closes, a notification says the model is being asked,
 and when the answer arrives it opens in the viewer with title, full answer and
-**Copia**. Questions and answers are sent to OpenAI and are not saved or logged.
-A second `.ask` cancels the previous request; errors appear in the same viewer.
+**Copia**. Questions and answers are sent to the selected provider and are not
+saved or logged. A second `.ask` cancels the previous request; errors appear in
+the same viewer.
 
 **Status:** The Buddybar and script feature set is complete. The simulated debug
 smoke suite covers search,
@@ -188,9 +193,10 @@ IT/US layouts, focus and placement across monitors and mixed DPI, installed
 app discovery/launch and icon fallbacks with real apps, and visual rendering
 on a Windows desktop. Also test text expansion and clipboard paste with
 third-party apps, including multiline text, changed focus and a closed
-destination. The clickable notification viewer and the AI settings panel and a
-real OpenAI request still need manual verification on a Windows desktop; the
-debug driver simulates script execution and AI responses.
+destination. The clickable notification viewer, the AI settings panel including
+the provider dropdown, and real OpenAI and OpenCode Go requests still need
+manual verification on a Windows desktop; the debug driver simulates script
+execution and AI responses.
 
 Clipboard capture is off on first launch. Press **Ctrl+Shift+F11**, use the
 tray menu or toggle it in Settings to enable or disable it; that choice

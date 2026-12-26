@@ -3760,6 +3760,113 @@
         }
     }
 
+    component SettingsDropdown inherits VerticalLayout {
+        in property<string> label;
+        in property<[string]> options;
+        in property<int> selected;
+        in-out property<bool> open;
+        callback select(int);
+        property<int> current: root.selected >= 0 && root.selected < root.options.length ? root.selected : 0;
+        spacing: 4px;
+        alignment: start;
+
+        Text {
+            text: root.label;
+            color: Theme.text-label;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        Rectangle {
+            height: 34px;
+            background: Theme.field;
+            border-width: 1px;
+            border-color: dropdown-focus.has-focus ? Theme.accent-focus : Theme.border-strong;
+            border-radius: 8px;
+            Text {
+                x: 10px;
+                width: parent.width - 34px;
+                height: 100%;
+                text: root.options.length > 0 ? root.options[root.current] : "";
+                color: Theme.text-strong;
+                font-size: 11px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                x: parent.width - 24px;
+                width: 16px;
+                height: 100%;
+                text: root.open ? "▴" : "▾";
+                color: Theme.text-muted;
+                font-family: "Segoe UI Symbol";
+                font-size: 11px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    dropdown-focus.focus();
+                    root.open = !root.open;
+                }
+            }
+            dropdown-focus := FocusScope {
+                key-pressed(event) => {
+                    if (event.text == Key.Return || event.text == Key.Space) {
+                        if (!event.repeat) { root.open = !root.open; }
+                        accept
+                    } else if (event.text == Key.Escape && root.open) {
+                        root.open = false;
+                        accept
+                    } else if ((event.text == Key.DownArrow || event.text == Key.UpArrow) && root.options.length > 0) {
+                        if (!event.repeat) {
+                            root.select(Math.mod(root.current + (event.text == Key.DownArrow ? 1 : root.options.length - 1), root.options.length));
+                            root.open = false;
+                        }
+                        accept
+                    } else {
+                        reject
+                    }
+                }
+            }
+        }
+        if root.open: Rectangle {
+            height: root.options.length * 32px + 8px;
+            background: Theme.surface-raised;
+            border-width: 1px;
+            border-color: Theme.accent-border;
+            border-radius: 8px;
+            VerticalLayout {
+                padding: 4px;
+                spacing: 0px;
+                for option[index] in root.options: Rectangle {
+                    height: 32px;
+                    background: index == root.selected ? Theme.accent-soft : (option-touch.has-hover ? Theme.fill : transparent);
+                    border-radius: 5px;
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: 100%;
+                        text: option;
+                        color: index == root.selected ? Theme.accent-text : Theme.text-label;
+                        font-size: 11px;
+                        font-weight: index == root.selected ? 600 : 400;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    option-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.select(index);
+                            root.open = false;
+                            dropdown-focus.focus();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     component SettingsAiKeyField inherits VerticalLayout {
         in property<string> label;
         in property<string> placeholder;
@@ -3947,9 +4054,13 @@
         in property<[BuddyScriptRow]> buddybar-scripts;
         in property<bool> buddybar-ai-enabled;
         in property<string> buddybar-ai-prefix;
+        in property<[string]> ai-providers;
+        in property<int> buddybar-ai-provider;
         in property<string> buddybar-ai-model;
+        in property<string> ai-key-label;
         in property<bool> ai-api-key-set;
         property<bool> ai-open;
+        property<bool> ai-provider-open;
         in property<string> expansion-date-format;
         in property<string> expansion-time-format;
         in property<bool> expansion-enabled;
@@ -4032,7 +4143,8 @@
             + (root.clipboard-exclusion-error != "" ? 24px : 0px);
         property<length> shell-options-height: root.shell-prefixes-open ? 130px : 0px;
         property<length> script-options-height: root.scripts-open ? 206px + root.buddybar-scripts.length * 46px : 0px;
-        property<length> ai-options-height: root.ai-open ? 228px : 0px;
+        property<length> ai-provider-list-height: root.ai-providers.length * 32px + 8px;
+        property<length> ai-options-height: root.ai-open ? 250px + (root.ai-provider-open ? root.ai-provider-list-height : 0px) : 0px;
         property<length> expansion-options-height: root.expansions-open ? 244px + root.expansions.length * 46px : 0px;
         property<length> available-actions-height: 425px + root.shell-options-height + root.script-options-height + root.ai-options-height + root.expansion-options-height;
         property<length> pane-height: root.tab == 0 ? 471px
@@ -6335,11 +6447,13 @@
                                                 alignment: start;
                                                 HorizontalLayout {
                                                     spacing: 14px;
-                                                    SettingsShellPrefixField {
+                                                    SettingsDropdown {
                                                         horizontal-stretch: 1;
-                                                        label: @tr("Prefisso di avvio");
-                                                        saved: root.buddybar-ai-prefix;
-                                                        save(value) => { root.ai-action("prefix", value) }
+                                                        label: @tr("Provider");
+                                                        options: root.ai-providers;
+                                                        selected: root.buddybar-ai-provider;
+                                                        open <=> root.ai-provider-open;
+                                                        select(index) => { root.action(64, index, "", ""); }
                                                     }
                                                     SettingsShellPrefixField {
                                                         horizontal-stretch: 1;
@@ -6348,8 +6462,13 @@
                                                         save(value) => { root.ai-action("model", value) }
                                                     }
                                                 }
+                                                SettingsShellPrefixField {
+                                                    label: @tr("Prefisso di avvio");
+                                                    saved: root.buddybar-ai-prefix;
+                                                    save(value) => { root.ai-action("prefix", value) }
+                                                }
                                                 SettingsAiKeyField {
-                                                    label: @tr("Chiave API OpenAI");
+                                                    label: root.ai-key-label;
                                                     placeholder: @tr("Inserisci la chiave API");
                                                     key-set: root.ai-api-key-set;
                                                     save(value) => { root.ai-action("key", value) }
