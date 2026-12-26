@@ -1128,6 +1128,17 @@ fn run_action(request: &Value) -> Result<Value, String> {
                 .map(|()| Value::Null)
                 .map_err(str::to_owned);
         }
+        "settings-toggle-buddybar-file-search" => handle_settings_action(67, 0, "", ""),
+        "settings-set-file-search-backend" => handle_settings_action(68, index, "", ""),
+        "settings-set-file-search-prefix" => {
+            return save_file_search_prefix(text)
+                .map(|()| Value::Null)
+                .map_err(str::to_owned);
+        }
+        "settings-add-file-search-root" => {
+            add_file_search_root(text);
+        }
+        "settings-remove-file-search-root" => handle_settings_action(70, index, "", ""),
         "settings-set-ai-prefix" => {
             return save_ai_prefix(text)
                 .map(|()| Value::Null)
@@ -1464,6 +1475,28 @@ fn snapshot() -> Value {
         object.insert("auto_update_check".into(), json!(auto_update_check));
         object.insert("update_checking".into(), json!(update_checking));
         object.insert("settings_picker".into(), json!(settings_picker));
+        let (file_search_enabled, file_search_backend, file_search_prefix, file_search_roots) =
+            with_runtime(|runtime| {
+                (
+                    runtime.settings.buddybar_file_search_enabled,
+                    runtime.settings.buddybar_file_search_backend.as_str(),
+                    runtime.settings.buddybar_file_search_prefix.clone(),
+                    runtime.settings.file_search_roots.paths().to_vec(),
+                )
+            });
+        object.insert(
+            "buddybar_file_search_enabled".into(),
+            json!(file_search_enabled),
+        );
+        object.insert(
+            "buddybar_file_search_backend".into(),
+            json!(file_search_backend),
+        );
+        object.insert(
+            "buddybar_file_search_prefix".into(),
+            json!(file_search_prefix),
+        );
+        object.insert("file_search_roots".into(), json!(file_search_roots));
     }
     let debug_state = with_runtime(|runtime| {
         runtime.debug.as_ref().map(|debug| {

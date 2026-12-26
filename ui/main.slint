@@ -4057,6 +4057,13 @@
         in property<int> buddybar-web-search-engine;
         in property<string> buddybar-web-search-prefix;
         in property<string> buddybar-web-search-quick-prefix;
+        in property<bool> buddybar-file-search-enabled;
+        in property<[string]> file-search-backends;
+        in property<int> buddybar-file-search-backend;
+        in property<string> buddybar-file-search-prefix;
+        in property<[string]> file-search-roots;
+        property<bool> file-search-open;
+        property<bool> file-search-backend-open;
         property<bool> search-open;
         property<bool> web-search-engine-open;
         in property<bool> buddybar-ai-enabled;
@@ -4151,11 +4158,14 @@
         property<length> shell-options-height: root.shell-prefixes-open ? 130px : 0px;
         property<length> web-search-engine-list-height: root.web-search-engines.length * 32px + 8px;
         property<length> search-options-height: root.search-open ? 180px + (root.web-search-engine-open ? root.web-search-engine-list-height : 0px) : 0px;
+        property<length> file-search-list-height: root.file-search-roots.length == 0 ? 0px : root.file-search-roots.length * 43px - 5px;
+        property<length> file-backend-list-height: root.file-search-backends.length * 32px + 8px;
+        property<length> file-search-options-height: root.file-search-open ? 250px + root.file-search-list-height + (root.file-search-backend-open ? root.file-backend-list-height : 0px) : 0px;
         property<length> script-options-height: root.scripts-open ? 206px + root.buddybar-scripts.length * 46px : 0px;
         property<length> ai-provider-list-height: root.ai-providers.length * 32px + 8px;
         property<length> ai-options-height: root.ai-open ? 250px + (root.ai-provider-open ? root.ai-provider-list-height : 0px) : 0px;
         property<length> expansion-options-height: root.expansions-open ? 244px + root.expansions.length * 46px : 0px;
-        property<length> available-actions-height: 496px + root.shell-options-height + root.search-options-height + root.script-options-height + root.ai-options-height + root.expansion-options-height;
+        property<length> available-actions-height: 566px + root.shell-options-height + root.search-options-height + root.file-search-options-height + root.script-options-height + root.ai-options-height + root.expansion-options-height;
         property<length> pane-height: root.tab == 0 ? 471px
             : root.tab == 1 ? 503px
             : root.tab == 2 ? 515px
@@ -6223,6 +6233,168 @@
                                                     color: Theme.text-muted;
                                                     font-size: 10.5px;
                                                     wrap: word-wrap;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: Theme.divider; }
+                                Rectangle {
+                                    height: 70px;
+                                    HorizontalLayout {
+                                        height: 100%;
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 16px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Rectangle {
+                                                height: 19px;
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: 0px;
+                                                    width: 100px;
+                                                    height: 100%;
+                                                    border-width: file-disclosure.has-focus ? 1px : 0px;
+                                                    border-color: Theme.accent-focus;
+                                                    border-radius: 4px;
+                                                    accessible-role: button;
+                                                    accessible-label: @tr("Dettagli Ricerca file");
+                                                    accessible-expanded: root.file-search-open;
+                                                    accessible-action-default => { root.file-search-open = !root.file-search-open; }
+                                                    HorizontalLayout {
+                                                        width: 100%;
+                                                        height: 100%;
+                                                        alignment: start;
+                                                        spacing: 7px;
+                                                        Text {
+                                                            width: 10px;
+                                                            text: root.file-search-open ? "▾" : "▸";
+                                                            color: Theme.accent-text;
+                                                            font-family: "Segoe UI Symbol";
+                                                            font-size: 13px;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        Text {
+                                                            text: @tr("Ricerca file");
+                                                            color: file-disclosure-touch.has-hover ? Theme.accent-text : Theme.text-label;
+                                                            font-size: 12px;
+                                                            font-weight: 600;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                    file-disclosure := FocusScope {
+                                                        key-pressed(event) => {
+                                                            if (event.text == Key.Return || event.text == Key.Space) {
+                                                                if (!event.repeat) { root.file-search-open = !root.file-search-open; }
+                                                                accept
+                                                            } else {
+                                                                reject
+                                                            }
+                                                        }
+                                                    }
+                                                    file-disclosure-touch := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => {
+                                                            file-disclosure.focus();
+                                                            root.file-search-open = !root.file-search-open;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Text {
+                                                text: @tr("Trova file e cartelle nelle cartelle scelte.");
+                                                color: Theme.text-muted;
+                                                font-size: 10.5px;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SettingsSwitch {
+                                                checked: root.buddybar-file-search-enabled;
+                                                toggled => { root.action(67, 0, "", ""); }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    visible: root.file-search-open;
+                                    height: root.file-search-options-height;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        padding-bottom: 12px;
+                                        Rectangle {
+                                            background: Theme.field-muted;
+                                            border-width: 1px;
+                                            border-color: Theme.border;
+                                            border-radius: 9px;
+                                            VerticalLayout {
+                                                padding: 11px;
+                                                spacing: 8px;
+                                                alignment: start;
+                                                HorizontalLayout {
+                                                    height: 52px;
+                                                    spacing: 14px;
+                                                    SettingsDropdown {
+                                                        width: 240px;
+                                                        label: @tr("Motore");
+                                                        options: root.file-search-backends;
+                                                        selected: root.buddybar-file-search-backend;
+                                                        open <=> root.file-search-backend-open;
+                                                        select(index) => { root.action(68, index, "", ""); }
+                                                    }
+                                                    Text {
+                                                        horizontal-stretch: 1;
+                                                        text: @tr("L’indice interno cerca subito; Everything richiede l’app installata e in esecuzione.");
+                                                        color: Theme.text-muted;
+                                                        font-size: 10px;
+                                                        wrap: word-wrap;
+                                                        vertical-alignment: bottom;
+                                                    }
+                                                }
+                                                SettingsShellPrefixField {
+                                                    height: 52px;
+                                                    label: @tr("Prefisso ricerca file");
+                                                    saved: root.buddybar-file-search-prefix;
+                                                    save(value) => { root.text-action("file.prefix", value) }
+                                                }
+                                                HorizontalLayout {
+                                                    height: 34px;
+                                                    spacing: 10px;
+                                                    ManagerButton {
+                                                        width: 170px;
+                                                        height: 34px;
+                                                        label: @tr("Aggiungi cartella…");
+                                                        clicked => { root.action(69, 0, "", ""); }
+                                                    }
+                                                    Text {
+                                                        horizontal-stretch: 1;
+                                                        text: @tr("Nel pannello scrivi il nome o una parte del percorso dopo il prefisso e uno spazio.");
+                                                        color: Theme.text-muted;
+                                                        font-size: 10.5px;
+                                                        wrap: word-wrap;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                                if root.file-search-roots.length > 0: VerticalLayout {
+                                                    width: 100%;
+                                                    height: root.file-search-list-height;
+                                                    spacing: 5px;
+                                                    alignment: start;
+                                                    for folder[index] in root.file-search-roots: SettingsExclusionRow {
+                                                        height: 38px;
+                                                        name: folder;
+                                                        icon-glyph: "▸";
+                                                        remove => { root.action(70, index, "", ""); }
+                                                    }
+                                                }
+                                                if root.file-search-roots.length == 0: Text {
+                                                    text: @tr("Nessuna cartella configurata.");
+                                                    color: Theme.text-muted;
+                                                    font-size: 10.5px;
                                                 }
                                             }
                                         }

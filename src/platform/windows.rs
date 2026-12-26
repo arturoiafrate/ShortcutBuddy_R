@@ -60,6 +60,10 @@ use windows::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
 };
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoTaskMemFree, CoUninitialize,
+};
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
     GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
@@ -89,9 +93,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{
-    DefSubclassProc, ExtractIconExW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD,
+    DefSubclassProc, ExtractIconExW, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS,
+    FileOpenDialog, IFileOpenDialog, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD,
     NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, RemoveWindowSubclass, SHFILEINFOW, SHGFI_ICON,
-    SHGFI_SMALLICON, SHGetFileInfoW, SetWindowSubclass, Shell_NotifyIconW, ShellExecuteW,
+    SHGFI_SMALLICON, SHGetFileInfoW, SIGDN_FILESYSPATH, SetWindowSubclass, Shell_NotifyIconW,
+    ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
@@ -842,6 +848,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             "search.prefix" => save_search_prefix(0, &text).err().unwrap_or("").into(),
             "search.quick" => save_search_prefix(1, &text).err().unwrap_or("").into(),
+            "file.prefix" => save_file_search_prefix(&text).err().unwrap_or("").into(),
             _ => "".into(),
         },
         |name, description, source, language| {
@@ -2317,6 +2324,14 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
         buddybar_web_search_engine: runtime.settings.buddybar_web_search_engine.index(),
         buddybar_web_search_prefix: runtime.settings.buddybar_web_search_prefix.clone(),
         buddybar_web_search_quick_prefix: runtime.settings.buddybar_web_search_quick_prefix.clone(),
+        buddybar_file_search_enabled: runtime.settings.buddybar_file_search_enabled,
+        buddybar_file_search_backends: crate::fs_search::SearchBackend::ALL
+            .iter()
+            .map(|backend| crate::lang::t(backend.label()).to_owned())
+            .collect(),
+        buddybar_file_search_backend: runtime.settings.buddybar_file_search_backend.index(),
+        buddybar_file_search_prefix: runtime.settings.buddybar_file_search_prefix.clone(),
+        file_search_roots: runtime.settings.file_search_roots.paths().to_vec(),
         buddybar_scripts: scripts.map_or_else(
             |_| Vec::new(),
             |scripts| {
@@ -3626,6 +3641,39 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
             }
         }),
         57 => with_runtime(|runtime| runtime.settings_expansion_delete_id = None),
+        67 => {
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                candidate.buddybar_file_search_enabled = !candidate.buddybar_file_search_enabled;
+                let value = candidate.buddybar_file_search_enabled.to_string();
+                save_settings_candidate(
+                    runtime,
+                    candidate,
+                    settings::BUDDYBAR_FILE_SEARCH_ENABLED_KEY,
+                    &value,
+                );
+            });
+        }
+        68 => {
+            let Some(backend) = crate::fs_search::SearchBackend::from_index(index) else {
+                return;
+            };
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                if candidate.buddybar_file_search_backend == backend {
+                    return;
+                }
+                candidate.buddybar_file_search_backend = backend;
+                save_settings_candidate(
+                    runtime,
+                    candidate,
+                    settings::BUDDYBAR_FILE_SEARCH_BACKEND_KEY,
+                    backend.as_str(),
+                );
+            });
+        }
+        69 => choose_file_search_root(),
+        70 => remove_file_search_root(index),
         58 => with_runtime(|runtime| {
             let mut candidate = runtime.settings.clone();
             candidate.expansion_enabled = !candidate.expansion_enabled;
@@ -3634,7 +3682,7 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         }),
         _ => {}
     }
-    if matches!(action, 41..=43 | 58 | 63..=66) {
+    if matches!(action, 41..=43 | 58 | 63..=70) {
         refresh_buddybar_after_shell_setting();
     }
     if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
@@ -3703,6 +3751,55 @@ fn save_search_prefix(index: i32, prefix: &str) -> Result<(), &'static str> {
         _ => return Err("Unknown search prefix"),
     };
     save_prefix_slot(slot, prefix, true)
+}
+
+fn save_file_search_prefix(prefix: &str) -> Result<(), &'static str> {
+    save_prefix_slot(settings::PrefixSlot::FileSearch, prefix, true)
+}
+
+fn choose_file_search_root() {
+    let Some(path) = pick_settings_folder(crate::lang::t("Scegli cartella da cercare")) else {
+        return;
+    };
+    add_file_search_root(&path.to_string_lossy());
+}
+
+fn add_file_search_root(path: &str) {
+    with_runtime(|runtime| {
+        let mut candidate = runtime.settings.clone();
+        match candidate.file_search_roots.add(&path) {
+            Ok(()) => {
+                let json = candidate.file_search_roots.to_json();
+                save_settings_candidate(runtime, candidate, settings::FILE_SEARCH_ROOTS_KEY, &json);
+            }
+            Err(settings::RootError::Missing) => {
+                runtime.settings_error =
+                    crate::lang::t("La cartella selezionata non esiste più.").into();
+            }
+            Err(settings::RootError::Duplicate) => {
+                runtime.settings_error =
+                    crate::lang::t("Questa cartella è già nell’elenco o è contenuta in un’altra.")
+                        .into();
+            }
+            Err(settings::RootError::Invalid) => {
+                runtime.settings_error = crate::lang::t("Cartella non valida.").into();
+            }
+        }
+    });
+}
+
+fn remove_file_search_root(index: i32) {
+    let Ok(index) = usize::try_from(index) else {
+        return;
+    };
+    with_runtime(|runtime| {
+        let mut candidate = runtime.settings.clone();
+        if !candidate.file_search_roots.remove(index) {
+            return;
+        }
+        let json = candidate.file_search_roots.to_json();
+        save_settings_candidate(runtime, candidate, settings::FILE_SEARCH_ROOTS_KEY, &json);
+    });
 }
 
 fn save_ai_model(model: &str) -> Result<(), &'static str> {
@@ -4396,6 +4493,41 @@ fn pick_settings_open_file(title: &str, filter: &str) -> Option<PathBuf> {
         .map(|hwnd| HWND(hwnd as *mut _))
         .unwrap_or_default();
     pick_open_file(owner, title, filter)
+}
+
+fn pick_settings_folder(title: &str) -> Option<PathBuf> {
+    let owner = ui::settings_hwnd()
+        .map(|hwnd| HWND(hwnd as *mut _))
+        .unwrap_or_default();
+    let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let owned = init.is_ok();
+    let result = pick_folder(owner, title);
+    if owned {
+        unsafe { CoUninitialize() };
+    }
+    result
+}
+
+fn pick_folder(owner: HWND, title: &str) -> Option<PathBuf> {
+    let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let options = dialog.GetOptions().ok()?;
+        dialog
+            .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)
+            .ok()?;
+        dialog.SetTitle(windows::core::PCWSTR(wide.as_ptr())).ok()?;
+        if dialog.Show(Some(owner)).is_err() {
+            return None;
+        }
+        let item = dialog.GetResult().ok()?;
+        let raw = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = raw.to_string().ok()?;
+        CoTaskMemFree(Some(raw.0 as *const _));
+        let path = PathBuf::from(path);
+        (!path.as_os_str().is_empty()).then_some(path)
+    }
 }
 
 fn pick_open_file(owner: HWND, title: &str, filter: &str) -> Option<PathBuf> {

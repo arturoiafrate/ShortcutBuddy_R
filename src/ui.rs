@@ -176,6 +176,11 @@ pub(crate) struct SettingsView {
     pub(crate) buddybar_web_search_engine: i32,
     pub(crate) buddybar_web_search_prefix: String,
     pub(crate) buddybar_web_search_quick_prefix: String,
+    pub(crate) buddybar_file_search_enabled: bool,
+    pub(crate) buddybar_file_search_backends: Vec<String>,
+    pub(crate) buddybar_file_search_backend: i32,
+    pub(crate) buddybar_file_search_prefix: String,
+    pub(crate) file_search_roots: Vec<String>,
     pub(crate) expansion_date_format: String,
     pub(crate) expansion_time_format: String,
     pub(crate) expansion_enabled: bool,
@@ -1029,6 +1034,11 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_buddybar_web_search_prefix(view.buddybar_web_search_prefix.into());
             component
                 .set_buddybar_web_search_quick_prefix(view.buddybar_web_search_quick_prefix.into());
+            component.set_buddybar_file_search_enabled(view.buddybar_file_search_enabled);
+            component.set_file_search_backends(string_model(&view.buddybar_file_search_backends));
+            component.set_buddybar_file_search_backend(view.buddybar_file_search_backend);
+            component.set_buddybar_file_search_prefix(view.buddybar_file_search_prefix.into());
+            component.set_file_search_roots(string_model(&view.file_search_roots));
             component.set_buddybar_scripts(ModelRc::from(Rc::new(VecModel::from(
                 view.buddybar_scripts
                     .into_iter()
