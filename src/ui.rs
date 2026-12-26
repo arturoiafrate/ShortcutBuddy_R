@@ -35,6 +35,8 @@ thread_local! {
     static BUDDYBAR: RefCell<Option<BuddybarWindow>> = const { RefCell::new(None) };
     static PICKER_PROMPT: RefCell<Option<WindowPickerPrompt>> =
         const { RefCell::new(None) };
+    static NOTIFICATION_VIEWER: RefCell<Option<NotificationViewer>> =
+        const { RefCell::new(None) };
     static ICON_CACHE: RefCell<HashMap<(i64, i64), slint::Image>> =
         RefCell::new(HashMap::new());
     static DRAFT_ICON_CACHE: RefCell<Option<(u64, slint::Image)>> =
@@ -453,6 +455,11 @@ fn refresh_theme() {
             apply_theme!(component);
         }
     });
+    NOTIFICATION_VIEWER.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            apply_theme!(component);
+        }
+    });
 }
 
 pub(crate) fn refresh_motion_preferences() {
@@ -478,6 +485,11 @@ pub(crate) fn refresh_motion_preferences() {
         }
     });
     PICKER_PROMPT.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            component.global::<Motion>().set_enabled(enabled);
+        }
+    });
+    NOTIFICATION_VIEWER.with(|slot| {
         if let Some(component) = slot.borrow().as_ref() {
             component.global::<Motion>().set_enabled(enabled);
         }
@@ -1152,6 +1164,72 @@ pub(crate) fn hide_picker_prompt() {
 
 pub(crate) fn picker_prompt_hwnd() -> Option<isize> {
     PICKER_PROMPT.with(|slot| {
+        let borrowed = slot.borrow();
+        let component = borrowed.as_ref()?;
+        let handle = component.window().window_handle();
+        match handle.window_handle().ok()?.as_raw() {
+            raw_window_handle::RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+            _ => None,
+        }
+    })
+}
+
+pub(crate) fn init_notification_viewer(
+    on_copy: impl FnMut() + 'static,
+    on_dismiss: impl FnMut() + 'static,
+) -> Result<(), slint::PlatformError> {
+    let component = NotificationViewer::new()?;
+    apply_theme!(component);
+    component.on_copy(on_copy);
+    let dismiss = Rc::new(RefCell::new(on_dismiss));
+    let dismiss_button = dismiss.clone();
+    component.on_dismiss(move || {
+        (dismiss_button.borrow_mut())();
+    });
+    component.window().on_close_requested(move || {
+        (dismiss.borrow_mut())();
+        slint::CloseRequestResponse::HideWindow
+    });
+    NOTIFICATION_VIEWER.with(|slot| *slot.borrow_mut() = Some(component));
+    Ok(())
+}
+
+pub(crate) fn show_notification_viewer(heading: &str, body: &str) -> bool {
+    if is_headless() {
+        return true;
+    }
+    crate::platform::windows::refresh_theme_if_possible();
+    NOTIFICATION_VIEWER.with(|slot| {
+        slot.borrow().as_ref().is_some_and(|component| {
+            apply_motion_preferences!(component);
+            apply_theme!(component);
+            component.set_heading(heading.into());
+            component.set_body(body.into());
+            component.set_copied(false);
+            let window = component.window();
+            let shown = window.show().is_ok();
+            if shown {
+                watch_rounded_window(window);
+                component.invoke_focus_content();
+            }
+            shown
+        })
+    })
+}
+
+pub(crate) fn hide_notification_viewer() {
+    if is_headless() {
+        return;
+    }
+    NOTIFICATION_VIEWER.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            let _ = component.window().hide();
+        }
+    });
+}
+
+pub(crate) fn notification_viewer_hwnd() -> Option<isize> {
+    NOTIFICATION_VIEWER.with(|slot| {
         let borrowed = slot.borrow();
         let component = borrowed.as_ref()?;
         let handle = component.window().window_handle();

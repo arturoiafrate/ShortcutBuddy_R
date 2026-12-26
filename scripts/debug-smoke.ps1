@@ -1798,6 +1798,53 @@ function Test-BuddybarMode {
     }
 }
 
+function Test-NotificationMode {
+    Write-Host "== Notification viewer (simulated) =="
+    $dataDir = New-DebugDataDir 'notification'
+    $app = Start-DebugApp $dataDir
+    try {
+        $s = Get-State $app
+        Assert-True (!$s.runtime.notification_visible -and !$s.runtime.notification_viewer_open) 'notifications start hidden'
+        $text = 'Prima notifica con tutte le parole necessarie per il contenuto completo'
+        Invoke-Command $app 'notification-show' @{ text = $text } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.notification_visible -and $s.runtime.notification_text -eq $text) 'notification shows its text'
+        $replacement = 'Seconda notifica sostituisce la prima'
+        Invoke-Command $app 'notification-show' @{ text = $replacement } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.notification_visible -and $s.runtime.notification_text -eq $replacement -and !$s.runtime.notification_viewer_open) 'a new notification replaces the visible one'
+        $invalid = Invoke-Command $app 'notification-show' @{ text = ('x' * 251) }
+        Assert-True ($invalid.ok -eq $false -and (Get-State $app).runtime.notification_text -eq $replacement) 'notifications over 250 characters are rejected'
+        $control = Invoke-Command $app 'notification-show' @{ text = "linea`nnuova" }
+        Assert-True ($control.ok -eq $false) 'notification control characters are rejected'
+        Invoke-Command $app 'notification-click' | Out-Null
+        $s = Get-State $app
+        Assert-True (!$s.runtime.notification_visible -and $s.runtime.notification_viewer_open) 'clicking the notification opens the viewer and hides the toast'
+        Assert-True ($s.runtime.notification_viewer_heading -eq 'Notifica' -and $s.runtime.notification_viewer_body -eq $replacement) 'viewer uses the generic title and the full notification text'
+        Invoke-Command $app 'notification-viewer-copy' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.clipboard -eq $replacement) 'viewer copy writes the full notification text to the clipboard'
+        Assert-True ($s.runtime.notification_viewer_open) 'copying keeps the viewer open'
+        Invoke-Command $app 'notification-viewer-close' | Out-Null
+        $s = Get-State $app
+        Assert-True (!$s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_body -eq '') 'closing the viewer clears its content'
+        Invoke-Command $app 'notification-click' | Out-Null
+        Assert-True (!(Get-State $app).runtime.notification_viewer_open) 'clicking without a visible notification does nothing'
+        Invoke-Command $app 'notification-show' @{ text = 'senza click' } | Out-Null
+        Invoke-Command $app 'notification-viewer-copy' | Out-Null
+        Assert-True ((Get-State $app).debug.clipboard -eq $replacement) 'copy without an open viewer keeps the clipboard unchanged'
+        Invoke-Command $app 'notification-click' | Out-Null
+        Invoke-Command $app 'notification-show' @{ text = 'nuova mentre il viewer e aperto' } | Out-Null
+        Invoke-Command $app 'notification-click' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_body -eq 'nuova mentre il viewer e aperto') 'clicking another notification replaces the viewer content'
+        Invoke-Command $app 'notification-viewer-close' | Out-Null
+    } finally {
+        Stop-DebugApp $app
+        try { Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue } catch {}
+    }
+}
+
 function Test-EnglishUi {
     Write-Host "== English UI (simulated) =="
     $dataDir = New-DebugDataDir 'en'
@@ -1951,6 +1998,7 @@ if (-not $SkipSimulated) {
     Test-ImageClipboardMode
     Test-SettingsMode
     Test-BuddybarMode
+    Test-NotificationMode
     Test-TextExpansionMode
     Test-ExclusionsMode
     Test-EnglishUi

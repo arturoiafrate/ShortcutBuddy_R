@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Script notifications are now clickable: clicking a notification bubble hides
+  it and opens the full message in a viewer with a copy button, Esc and close.
+  The viewer opens without stealing focus, adapts to the current theme and DPI,
+  and the existing `buddy.notify(text)` / `Buddy-Notify` API is unchanged.
+
 - Add an interface theme choice in Settings → Generale: **Segui Windows**
   (default), **Chiaro** or **Scuro**, using the Windows accent color. Theme
   changes apply immediately to every window, the shortcut overlay, Buddybar

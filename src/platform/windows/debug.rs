@@ -536,6 +536,28 @@ fn run_command(request: Value) -> Value {
             close_buddybar();
             ok_with(snapshot())
         }
+        "notification-show" => match request["text"].as_str() {
+            None => json!({"ok": false, "error": "missing text"}),
+            Some(text) if validate_notification_text(text).is_err() => {
+                json!({"ok": false, "error": "invalid notification text"})
+            }
+            Some(text) => match show_script_notification(text) {
+                Ok(()) => ok_with(Value::Null),
+                Err(()) => json!({"ok": false, "error": "could not show notification"}),
+            },
+        },
+        "notification-click" => {
+            activate_script_notification();
+            ok_with(Value::Null)
+        }
+        "notification-viewer-copy" => {
+            copy_notification_viewer();
+            ok_with(Value::Null)
+        }
+        "notification-viewer-close" => {
+            close_notification_viewer();
+            ok_with(Value::Null)
+        }
         other => json!({"ok": false, "error": format!("unknown cmd: {other}")}),
     };
     flush_writer_for_debug();
@@ -1228,6 +1250,8 @@ fn snapshot() -> Value {
             MonitorState::Exited => "exited",
         };
         let shell = buddybar_shell_view(runtime, "");
+        let notification = current_script_notification();
+        let viewer = current_notification_viewer();
         let completion = if runtime.settings.buddybar_scripts_enabled {
             runtime
                 .history
@@ -1272,6 +1296,11 @@ fn snapshot() -> Value {
             "buddybar_completion": completion,
             "buddybar_script_consent": runtime.buddybar_pending_script.as_ref().map(|pending| pending.name.as_str()),
             "buddybar_script_folders": runtime.buddybar_pending_script.as_ref().map(|pending| &pending.folders),
+            "notification_visible": notification.is_some(),
+            "notification_text": notification.unwrap_or_default(),
+            "notification_viewer_open": viewer.is_some(),
+            "notification_viewer_heading": viewer.as_ref().map(|(heading, _)| heading.as_str()).unwrap_or(""),
+            "notification_viewer_body": viewer.as_ref().map(|(_, body)| body.as_str()).unwrap_or(""),
             "expansion_date_format": runtime.settings.expansion_date_format,
             "expansion_time_format": runtime.settings.expansion_time_format,
             "expansion_enabled": runtime.settings.expansion_enabled,

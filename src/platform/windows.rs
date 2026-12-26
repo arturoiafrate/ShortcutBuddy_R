@@ -50,9 +50,9 @@ use windows::Win32::Foundation::{
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CLEARTYPE_QUALITY,
     CLIP_DEFAULT_PRECIS, CreateFontW, CreateRoundRectRgn, CreateSolidBrush, DEFAULT_CHARSET,
-    DEFAULT_PITCH, DIB_RGB_COLORS, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_WORDBREAK,
-    DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, GetDIBits, GetMonitorInfoW, GetObjectW,
-    HGDIOBJ, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    DEFAULT_PITCH, DIB_RGB_COLORS, DT_END_ELLIPSIS, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
+    DT_WORDBREAK, DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, GetDIBits, GetMonitorInfoW,
+    GetObjectW, HGDIOBJ, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
     MonitorFromWindow, OUT_DEFAULT_PRECIS, PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode,
     SetTextColor, SetWindowRgn, TRANSPARENT,
 };
@@ -83,10 +83,10 @@ use windows::Win32::UI::Controls::Dialogs::{
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
-    KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, SetFocus, ToUnicodeEx,
-    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F2, VK_F3, VK_INSERT, VK_K,
-    VK_LCONTROL, VK_LEFT, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_SHIFT, VK_SPACE, VK_TAB,
-    VK_UP,
+    KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, ReleaseCapture, SendInput, SetCapture,
+    SetFocus, ToUnicodeEx, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F2,
+    VK_F3, VK_INSERT, VK_K, VK_LCONTROL, VK_LEFT, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU,
+    VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{
     DefSubclassProc, ExtractIconExW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD,
@@ -531,9 +531,14 @@ struct Tray {
 }
 
 struct ScriptNotification {
-    hwnd: HWND,
+    hwnd: Option<HWND>,
     text: String,
     dpi: u32,
+}
+
+struct NotificationViewerState {
+    heading: String,
+    body: String,
 }
 
 thread_local! {
@@ -550,6 +555,9 @@ thread_local! {
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
     static SCRIPT_NOTIFICATION: RefCell<Option<ScriptNotification>> = const { RefCell::new(None) };
     static SCRIPT_NOTIFICATION_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
+    static NOTIFICATION_PRESSED: Cell<bool> = const { Cell::new(false) };
+    static NOTIFICATION_VIEWER_STATE: RefCell<Option<NotificationViewerState>> =
+        const { RefCell::new(None) };
     static PICKER_HOOK: RefCell<Option<HHOOK>> = const { RefCell::new(None) };
     static PICKER_LEFT_DOWN: Cell<bool> = const { Cell::new(false) };
     static PICKER_RIGHT_DOWN: Cell<bool> = const { Cell::new(false) };
@@ -807,6 +815,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     ui::init_history(handle_history_action, handle_quick_action)?;
     ui::init_buddybar(handle_buddybar_action)?;
+    ui::init_notification_viewer(copy_notification_viewer, close_notification_viewer)?;
     ui::init_catalog_editor(
         |action, index, first, second| handle_catalog_editor_action(action, index, &first, &second),
         || {
@@ -6384,6 +6393,7 @@ fn exit_application() {
     close_history();
     close_settings();
     hide_script_notification();
+    close_notification_viewer();
     pause_monitor();
     with_runtime(|runtime| runtime.monitor.exit());
     remove_tray();
@@ -6986,14 +6996,22 @@ fn mix_theme_color(base: [u8; 3], other: [u8; 3], factor: f32) -> [u8; 3] {
     ]
 }
 
+fn validate_notification_text(text: &str) -> Result<(), ()> {
+    if text.trim().is_empty() || text.chars().count() > 250 || text.chars().any(char::is_control) {
+        return Err(());
+    }
+    Ok(())
+}
+
 fn refresh_script_notification_theme() {
     SCRIPT_NOTIFICATION.with(|slot| {
         if let Some(notification) = slot.borrow().as_ref()
             && !notification.text.is_empty()
-            && unsafe { IsWindow(Some(notification.hwnd)) }.as_bool()
+            && let Some(hwnd) = notification.hwnd
+            && unsafe { IsWindow(Some(hwnd)) }.as_bool()
         {
             unsafe {
-                let _ = InvalidateRect(Some(notification.hwnd), None, true);
+                let _ = InvalidateRect(Some(hwnd), None, true);
             }
         }
     });
@@ -7007,12 +7025,29 @@ unsafe extern "system" fn script_notification_window_proc(
 ) -> LRESULT {
     match message {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_LBUTTONDOWN => {
+            NOTIFICATION_PRESSED.set(true);
+            unsafe {
+                SetCapture(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            if NOTIFICATION_PRESSED.replace(false) {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+                let _ = slint::invoke_from_event_loop(activate_script_notification);
+            }
+            LRESULT(0)
+        }
         WM_NCDESTROY => {
+            NOTIFICATION_PRESSED.set(false);
             SCRIPT_NOTIFICATION.with(|slot| {
                 let same_window = slot
                     .borrow()
                     .as_ref()
-                    .is_some_and(|notification| notification.hwnd == hwnd);
+                    .is_some_and(|notification| notification.hwnd == Some(hwnd));
                 if same_window {
                     slot.borrow_mut().take();
                 }
@@ -7023,7 +7058,7 @@ unsafe extern "system" fn script_notification_window_proc(
             let content = SCRIPT_NOTIFICATION.with(|slot| {
                 slot.borrow()
                     .as_ref()
-                    .filter(|notification| notification.hwnd == hwnd)
+                    .filter(|notification| notification.hwnd == Some(hwnd))
                     .map(|notification| (notification.text.clone(), notification.dpi))
             });
             let mut paint = PAINTSTRUCT::default();
@@ -7112,7 +7147,7 @@ unsafe extern "system" fn script_notification_window_proc(
                         left,
                         top: notification_pixels(38, dpi),
                         right: area.right - left,
-                        bottom: area.bottom - notification_pixels(10, dpi),
+                        bottom: area.bottom - notification_pixels(28, dpi),
                     };
                     let mut body: Vec<u16> = text.encode_utf16().collect();
                     unsafe {
@@ -7127,6 +7162,52 @@ unsafe extern "system" fn script_notification_window_proc(
                             let _ = DeleteObject(HGDIOBJ(font.0));
                         }
                     }
+                    let hint_font = unsafe {
+                        CreateFontW(
+                            -notification_pixels(11, dpi),
+                            0,
+                            0,
+                            0,
+                            400,
+                            0,
+                            0,
+                            0,
+                            DEFAULT_CHARSET,
+                            OUT_DEFAULT_PRECIS,
+                            CLIP_DEFAULT_PRECIS,
+                            CLEARTYPE_QUALITY,
+                            DEFAULT_PITCH.0 as u32,
+                            windows::core::w!("Segoe UI"),
+                        )
+                    };
+                    let previous_hint_font = if hint_font.0.is_null() {
+                        None
+                    } else {
+                        Some(unsafe { SelectObject(dc, HGDIOBJ(hint_font.0)) })
+                    };
+                    unsafe {
+                        SetTextColor(dc, theme_colorref(accent_text));
+                    }
+                    let mut hint_area = RECT {
+                        left,
+                        top: area.bottom - notification_pixels(24, dpi),
+                        right: area.right - left,
+                        bottom: area.bottom - notification_pixels(8, dpi),
+                    };
+                    let mut hint: Vec<u16> =
+                        crate::lang::t("Clic per aprire").encode_utf16().collect();
+                    unsafe {
+                        DrawTextW(
+                            dc,
+                            &mut hint,
+                            &mut hint_area,
+                            DT_NOPREFIX | DT_SINGLELINE | DT_RIGHT,
+                        );
+                        if let Some(previous_hint_font) = previous_hint_font {
+                            SelectObject(dc, previous_hint_font);
+                            let _ = DeleteObject(HGDIOBJ(hint_font.0));
+                        }
+                    }
                 }
             }
             unsafe {
@@ -7139,11 +7220,14 @@ unsafe extern "system" fn script_notification_window_proc(
 }
 
 fn hide_script_notification() {
+    SCRIPT_NOTIFICATION_TIMER.with(|timer| timer.borrow().stop());
     SCRIPT_NOTIFICATION.with(|slot| {
         if let Some(notification) = slot.borrow_mut().as_mut() {
-            notification.text = String::new();
-            unsafe {
-                let _ = ShowWindow(notification.hwnd, SW_HIDE);
+            notification.text.clear();
+            if let Some(hwnd) = notification.hwnd {
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
             }
         }
     });
@@ -7151,6 +7235,13 @@ fn hide_script_notification() {
 
 fn show_script_notification(text: &str) -> Result<(), ()> {
     if ui::is_headless() {
+        SCRIPT_NOTIFICATION.with(|slot| {
+            *slot.borrow_mut() = Some(ScriptNotification {
+                hwnd: None,
+                text: text.to_owned(),
+                dpi: 96,
+            });
+        });
         return Ok(());
     }
     let result = (|| {
@@ -7181,11 +7272,12 @@ fn show_script_notification(text: &str) -> Result<(), ()> {
         let hwnd = SCRIPT_NOTIFICATION.with(|slot| {
             let mut slot = slot.borrow_mut();
             if let Some(notification) = slot.as_mut()
-                && unsafe { IsWindow(Some(notification.hwnd)) }.as_bool()
+                && let Some(existing) = notification.hwnd
+                && unsafe { IsWindow(Some(existing)) }.as_bool()
             {
                 notification.text = text.to_owned();
                 notification.dpi = dpi;
-                return Ok(notification.hwnd);
+                return Ok(existing);
             }
             slot.take();
             let instance = unsafe { GetModuleHandleW(None) }.map_err(|_| ())?;
@@ -7219,7 +7311,7 @@ fn show_script_notification(text: &str) -> Result<(), ()> {
             }
             .map_err(|_| ())?;
             *slot = Some(ScriptNotification {
-                hwnd,
+                hwnd: Some(hwnd),
                 text: text.to_owned(),
                 dpi,
             });
@@ -7267,6 +7359,124 @@ fn show_script_notification(text: &str) -> Result<(), ()> {
         hide_script_notification();
     }
     result
+}
+
+fn activate_script_notification() {
+    SCRIPT_NOTIFICATION_TIMER.with(|timer| timer.borrow().stop());
+    let text = SCRIPT_NOTIFICATION.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let notification = slot.as_mut()?;
+        if notification.text.trim().is_empty() {
+            return None;
+        }
+        let text = std::mem::take(&mut notification.text);
+        if let Some(hwnd) = notification.hwnd {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+        Some(text)
+    });
+    let Some(text) = text else {
+        return;
+    };
+    open_notification_viewer(crate::lang::t("Notifica"), &text);
+}
+
+fn open_notification_viewer(heading: &str, body: &str) {
+    NOTIFICATION_VIEWER_STATE.with(|slot| {
+        *slot.borrow_mut() = Some(NotificationViewerState {
+            heading: heading.to_owned(),
+            body: body.to_owned(),
+        });
+    });
+    if ui::is_headless() {
+        return;
+    }
+    let previous = unsafe { GetForegroundWindow() };
+    if ui::show_notification_viewer(heading, body) {
+        present_notification_viewer(previous);
+    } else {
+        close_notification_viewer();
+    }
+}
+
+fn present_notification_viewer(previous: HWND) {
+    let Some(raw) = ui::notification_viewer_hwnd() else {
+        return;
+    };
+    let hwnd = HWND(raw as *mut _);
+    let monitor = unsafe { MonitorFromWindow(previous, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if monitor.0.is_null() || !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        return;
+    }
+    let mut dpi_x = 96;
+    let mut dpi_y = 96;
+    let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
+    let dpi = dpi_x.max(96);
+    let work = info.rcWork;
+    let width =
+        notification_pixels(560, dpi).min((work.right - work.left).saturating_sub(32).max(1));
+    let height =
+        notification_pixels(380, dpi).min((work.bottom - work.top).saturating_sub(32).max(1));
+    let x = work.left + ((work.right - work.left) - width) / 2;
+    let y = work.top + ((work.bottom - work.top) - height) / 2;
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let new_ex =
+            (ex & !(WS_EX_APPWINDOW.0 as isize)) | (WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0) as isize;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            x,
+            y,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+        );
+        if GetForegroundWindow() == hwnd && !previous.0.is_null() {
+            let _ = SetForegroundWindow(previous);
+        }
+    }
+}
+
+fn copy_notification_viewer() {
+    let body = NOTIFICATION_VIEWER_STATE
+        .with(|slot| slot.borrow().as_ref().map(|state| state.body.clone()));
+    if let Some(body) = body {
+        let _ = app_clipboard_write(&body);
+    }
+}
+
+fn close_notification_viewer() {
+    NOTIFICATION_VIEWER_STATE.with(|slot| {
+        slot.borrow_mut().take();
+    });
+    ui::hide_notification_viewer();
+}
+
+#[cfg(debug_assertions)]
+fn current_script_notification() -> Option<String> {
+    SCRIPT_NOTIFICATION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|notification| !notification.text.is_empty())
+            .map(|notification| notification.text.clone())
+    })
+}
+
+#[cfg(debug_assertions)]
+fn current_notification_viewer() -> Option<(String, String)> {
+    NOTIFICATION_VIEWER_STATE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|state| (state.heading.clone(), state.body.clone()))
+    })
 }
 
 fn close_buddybar() {
@@ -8579,17 +8789,13 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
                                         }),
                                     "notify" => data
                                         .as_deref()
-                                        .filter(|text| {
-                                            !text.trim().is_empty()
-                                                && text.chars().count() <= 250
-                                                && !text.chars().any(char::is_control)
-                                        })
                                         .ok_or_else(|| "Invalid notification text.".to_owned())
                                         .and_then(|text| {
+                                            validate_notification_text(text).map_err(|()| {
+                                                "Invalid notification text.".to_owned()
+                                            })?;
                                             show_script_notification(text).map(|()| None).map_err(
-                                                |_| {
-                                                    "Could not show script notification.".to_owned()
-                                                },
+                                                |()| "Could not show script notification.".to_owned(),
                                             )
                                         }),
                                     _ => Err("Unknown Buddybar API.".into()),
@@ -12395,6 +12601,15 @@ mod tests {
         };
         let position = notification_origin(small, 410, 164);
         assert_eq!((position.x, position.y), (100, 200));
+    }
+
+    #[test]
+    fn script_notification_text_validation_keeps_legacy_limits() {
+        assert!(validate_notification_text("hello").is_ok());
+        assert!(validate_notification_text(&"a".repeat(250)).is_ok());
+        assert!(validate_notification_text(&"a".repeat(251)).is_err());
+        assert!(validate_notification_text("   ").is_err());
+        assert!(validate_notification_text("line\nbreak").is_err());
     }
 
     #[test]

@@ -105,7 +105,10 @@ Buddybar APIs. An approved script can call `buddy.clipboard.readText()` and
 per-call prompts. The fifteen-second execution budget pauses while an API call
 waits for Buddybar. `buddy.notify("message")` shows a temporary, non-activating
 bubble in the lower-right corner of the foreground monitor for five seconds,
-without adding it to the script output or Windows notification history. During
+without adding it to the script output or Windows notification history. Click
+the bubble to open its full text in a viewer with **Copia** and Esc/close; the
+viewer appears without taking focus and clicking the bubble hides the toast.
+During
 approval, paste the paths of one or more existing folders and select **Aggiungi**
 for each; they are optional. The displayed numbers identify folders in the
 script's file APIs: `buddy.files.readText(0, "notes.txt")`,

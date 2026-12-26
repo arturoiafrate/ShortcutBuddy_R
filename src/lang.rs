@@ -657,6 +657,8 @@ const EN_PAIRS: &[(&str, &str)] = &[
     ("SCRIPT", "SCRIPTS"),
     ("Script JavaScript", "JavaScript script"),
     ("Notifica script", "Script notification"),
+    ("Notifica", "Notification"),
+    ("Clic per aprire", "Click to open"),
     ("Esecuzione annullata.", "Execution cancelled."),
     ("Script PowerShell 7", "PowerShell 7 script"),
     (

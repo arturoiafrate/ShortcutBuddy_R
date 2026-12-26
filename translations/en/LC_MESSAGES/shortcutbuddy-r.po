@@ -766,6 +766,15 @@ msgstr "↑ ↓ scroll output"
 msgid "Esc chiudi"
 msgstr "Esc close"
 
+msgid "Copia"
+msgstr "Copy"
+
+msgid "Copiato"
+msgstr "Copied"
+
+msgid "Chiudi"
+msgstr "Close"
+
 msgid "Esc annulla"
 msgstr "Esc cancel"
 
