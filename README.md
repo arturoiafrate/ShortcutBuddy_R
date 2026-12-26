@@ -113,8 +113,13 @@ script's file APIs: `buddy.files.readText(0, "notes.txt")`,
 `buddy.files.rename(0, "old.txt", "new.txt")`. Paths are relative to the selected
 folder; attempts to escape it, including through links, are rejected. Text
 files and writes are limited to 256 KiB. **Revoca permessi** in script settings
-removes the approved folders and prompts again on the next run. Snippet
-selection, dialogs and PowerShell execution are not yet available in the real app.
+removes the approved folders and prompts again on the next run.
+`buddy.snippets.pick()` opens a searchable picker over saved snippets and returns
+only the chosen snippet's content as a string. An optional string argument sets
+the initial search (200 characters maximum); typing filters by title, content
+and tags. Enter or a click selects; Esc or **Annulla esecuzione** stops the
+script immediately. Dialog APIs and PowerShell execution are not yet available
+in the real app.
 The script editor shows line numbers (up to 10,000 lines) and supports
 Tab/Shift+Tab indentation, automatic indentation after Enter and undo for the
 last 16 assisted edits. Syntax coloring and full assisted-edit redo are not
@@ -128,8 +133,9 @@ On 2026-12-25 the user confirmed on Windows that a new JavaScript script
 requested consent, refusal prevented execution, clipboard text read/write
 worked after approval, and changing its source requested consent again.
 The user approved the separate, smaller, rounded notification bubble on the
-Windows desktop. Folder selection and file management still need a desktop
-check; the debug driver simulates script execution and does not touch files.
+Windows desktop. On 2026-12-26 the user also confirmed folder selection, file
+management and the searchable snippet picker on the Windows desktop; the debug
+driver simulates script execution and does not open the picker or touch files.
 Before finishing the feature, verify that Shell opens a visible terminal and
 leaves it open after execution.
 On a Windows system with WSL, also verify the default distribution, inline

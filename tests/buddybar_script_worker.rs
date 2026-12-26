@@ -246,6 +246,65 @@ fn host_wait_does_not_consume_javascript_timeout() {
 }
 
 #[test]
+fn snippet_picker_returns_only_selected_content_and_pauses_timeout() {
+    let output = bridge::invoke_worker_with_binary(
+        Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),
+        r#"export async function main() {
+            await Promise.resolve();
+            const picked = buddy.snippets.pick("firma");
+            console.log(picked);
+            console.log(typeof picked);
+            return 0;
+        }"#,
+        &[],
+        &AtomicBool::new(false),
+        true,
+        |operation, data| {
+            assert_eq!(operation, "snippets.pick");
+            assert_eq!(data, Some("firma"));
+            thread::sleep(Duration::from_millis(5_300));
+            Ok(Some("testo selezionato".into()))
+        },
+    )
+    .unwrap();
+    assert_eq!(output.exit_code, Some(0));
+    assert_eq!(output.text, "testo selezionato\nstring\n");
+}
+
+#[test]
+fn snippet_picker_returns_large_escaped_content_through_bridge() {
+    let output = bridge::invoke_worker_with_binary(
+        Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),
+        "export function main() { const text = buddy.snippets.pick('large'); console.log(text.length); return 0; }",
+        &[],
+        &AtomicBool::new(false),
+        true,
+        |operation, _| {
+            assert_eq!(operation, "snippets.pick");
+            Ok(Some("\"".repeat(1024 * 1024)))
+        },
+    )
+    .unwrap();
+    assert_eq!(output.exit_code, Some(0));
+    assert_eq!(output.text, "1048576\n");
+}
+
+#[test]
+fn unapproved_script_cannot_pick_snippets() {
+    let output = bridge::invoke_worker_with_binary(
+        Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),
+        "export function main() { return buddy.snippets.pick().length; }",
+        &[],
+        &AtomicBool::new(false),
+        false,
+        |_, _| panic!("unapproved script contacted host"),
+    )
+    .unwrap();
+    assert_eq!(output.exit_code, Some(1));
+    assert!(output.text.contains("Authorize this script"));
+}
+
+#[test]
 fn approved_script_can_request_a_notification_without_console_output() {
     let output = bridge::invoke_worker_with_binary(
         Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),

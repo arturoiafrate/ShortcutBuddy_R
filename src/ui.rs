@@ -212,6 +212,11 @@ pub(crate) struct BuddybarRowView {
     pub(crate) glyph: String,
 }
 
+pub(crate) struct SnippetPickRowView {
+    pub(crate) title: String,
+    pub(crate) detail: String,
+}
+
 #[derive(Default)]
 pub(crate) struct BuddybarShellView {
     pub(crate) request: bool,
@@ -224,6 +229,10 @@ pub(crate) struct BuddybarShellView {
     pub(crate) consent_name: String,
     pub(crate) consent_folders: Vec<String>,
     pub(crate) consent_error: String,
+    pub(crate) snippet_pick_open: bool,
+    pub(crate) snippet_pick_query: String,
+    pub(crate) snippet_pick_rows: Vec<SnippetPickRowView>,
+    pub(crate) snippet_pick_selected: i32,
 }
 
 pub(crate) struct CatalogProfileRowView {
@@ -725,7 +734,7 @@ pub(crate) fn set_buddybar(
             if (shell.request || was_shell) && !is_headless() {
                 let window = component.window();
                 let size = window.size().to_logical(window.scale_factor());
-                let height = if !shell.consent_name.is_empty() {
+                let height = if !shell.consent_name.is_empty() || shell.snippet_pick_open {
                     430.0
                 } else if shell.request {
                     if !shell.output.is_empty() {
@@ -760,6 +769,19 @@ pub(crate) fn set_buddybar(
             ))));
             component.set_script_consent_error(shell.consent_error.into());
             component.set_script_consent_open(consent_open);
+            component.set_snippet_pick_open(shell.snippet_pick_open);
+            component.set_snippet_pick_query(shell.snippet_pick_query.into());
+            component.set_snippet_pick_selected(shell.snippet_pick_selected);
+            component.set_snippet_pick_rows(ModelRc::from(Rc::new(VecModel::from(
+                shell
+                    .snippet_pick_rows
+                    .into_iter()
+                    .map(|row| SnippetPickRow {
+                        title: row.title.into(),
+                        detail: row.detail.into(),
+                    })
+                    .collect::<Vec<_>>(),
+            ))));
         }
     });
 }

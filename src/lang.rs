@@ -657,6 +657,7 @@ const EN_PAIRS: &[(&str, &str)] = &[
     ("SCRIPT", "SCRIPTS"),
     ("Script JavaScript", "JavaScript script"),
     ("Notifica script", "Script notification"),
+    ("Esecuzione annullata.", "Execution cancelled."),
     (
         "Scegli una cartella esistente.",
         "Choose an existing folder.",

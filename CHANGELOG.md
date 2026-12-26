@@ -8,8 +8,10 @@
   and show five-second, non-activating notification bubbles outside Buddybar;
   the worker's execution budget pauses while it waits for an API response.
   Scripts can also authorize folders and manage text files and directories only
-  inside those folders. Further snippet/dialog APIs and PowerShell execution
-  remain in progress.
+  inside those folders. `buddy.snippets.pick()` shows a searchable snippet
+  picker, returns only the selected content, pauses the timeout while waiting
+  and stops execution on cancel. Dialog APIs and PowerShell execution remain in
+  progress.
 
 - Add `:` text expansions to Buddybar with four built-in local date/time
   commands and encrypted, editable personal entries. Live filtering and Enter

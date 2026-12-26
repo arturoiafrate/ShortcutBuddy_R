@@ -4,7 +4,7 @@ use crate::{
     shortcuts::{self, Key as ShortcutKey, KeyEvent, NamedKey},
     ui::{
         self, BuddybarRowView, BuddybarShellView, CatalogEditorView, CatalogProfileRowView,
-        CatalogShortcutRowView, Overlay, SettingsView,
+        CatalogShortcutRowView, Overlay, SettingsView, SnippetPickRowView,
     },
 };
 use crate::{
@@ -156,6 +156,7 @@ struct Runtime {
     buddybar_inline_shell: Option<InlineShell>,
     buddybar_running_script_id: Option<i64>,
     buddybar_pending_script: Option<PendingScriptConsent>,
+    buddybar_snippet_pick: Option<PendingSnippetPicker>,
     buddybar_apps: Vec<InstalledApp>,
     buddybar_apps_loaded: bool,
     buddybar_apps_loading: bool,
@@ -292,6 +293,12 @@ struct PendingScriptConsent {
     folder_error: String,
 }
 
+struct PendingSnippetPicker {
+    query: String,
+    selected: usize,
+    respond: mpsc::Sender<Result<Option<String>, String>>,
+}
+
 fn add_pending_script_folder(pending: &mut PendingScriptConsent, input: &str) -> bool {
     pending.folder_error.clear();
     match Path::new(input).canonicalize() {
@@ -315,6 +322,7 @@ fn add_pending_script_folder(pending: &mut PendingScriptConsent, input: &str) ->
 
 fn cancel_inline_shell(runtime: &mut Runtime) {
     runtime.buddybar_running_script_id = None;
+    runtime.buddybar_snippet_pick = None;
     if let Some(InlineShell::Running(cancelled)) = runtime.buddybar_inline_shell.take() {
         cancelled.store(true, Ordering::Relaxed);
     }
@@ -688,6 +696,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             buddybar_inline_shell: None,
             buddybar_running_script_id: None,
             buddybar_pending_script: None,
+            buddybar_snippet_pick: None,
             buddybar_apps: Vec::new(),
             buddybar_apps_loaded: false,
             buddybar_apps_loading: false,
@@ -7336,6 +7345,25 @@ fn buddybar_shell_view(runtime: &Runtime, message: &str) -> BuddybarShellView {
         view.consent_folders = pending.folders.clone();
         view.consent_error = pending.folder_error.clone();
     }
+    if let Some(pending) = &runtime.buddybar_snippet_pick {
+        let matches = runtime.cache.filter_snippets(&pending.query);
+        view.snippet_pick_open = true;
+        view.snippet_pick_query = pending.query.clone();
+        view.snippet_pick_selected = pending.selected.min(matches.len().saturating_sub(1)) as i32;
+        view.snippet_pick_rows = matches
+            .into_iter()
+            .filter_map(|index| runtime.cache.snippet(index))
+            .map(|snippet| SnippetPickRowView {
+                title: snippet.title.clone(),
+                detail: snippet
+                    .tags
+                    .iter()
+                    .map(|tag| format!("#{}", tag.name))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            })
+            .collect();
+    }
     match &runtime.buddybar_inline_shell {
         Some(InlineShell::Running(_)) => {
             view.status = t("In esecuzione…").into();
@@ -7369,6 +7397,103 @@ fn buddybar_shell_view(runtime: &Runtime, message: &str) -> BuddybarShellView {
         None => {}
     }
     view
+}
+
+fn validate_snippet_query(query: Option<&str>) -> Result<String, String> {
+    match query {
+        None => Ok(String::new()),
+        Some(query) if query.chars().count() <= 200 && !query.chars().any(char::is_control) => {
+            Ok(query.to_owned())
+        }
+        Some(_) => Err("Invalid snippet search query.".into()),
+    }
+}
+
+fn picked_snippet_content(cache: &HistoryCache, query: &str, selected: usize) -> Option<String> {
+    cache
+        .filter_snippets(query)
+        .get(selected)
+        .and_then(|index| cache.snippet(*index))
+        .map(|snippet| snippet.content.clone())
+}
+
+fn cancel_snippet_pick() {
+    let updated = with_runtime(|runtime| {
+        if runtime.buddybar_snippet_pick.take().is_none() {
+            return false;
+        }
+        if let Some(InlineShell::Running(cancelled)) = runtime.buddybar_inline_shell.take() {
+            cancelled.store(true, Ordering::Relaxed);
+            runtime.buddybar_running_script_id = None;
+            runtime.buddybar_inline_shell = Some(InlineShell::Finished(Ok(shell::Output {
+                text: crate::lang::t("Esecuzione annullata.").into(),
+                exit_code: Some(1),
+                truncated: false,
+            })));
+        }
+        true
+    });
+    if updated {
+        refresh_buddybar_view();
+    }
+}
+
+fn accept_snippet_pick(index: i32) {
+    let accepted = with_runtime(|runtime| {
+        let content = {
+            let pick = runtime.buddybar_snippet_pick.as_ref()?;
+            let selected = usize::try_from(index).ok()?;
+            picked_snippet_content(&runtime.cache, &pick.query, selected)?
+        };
+        let pick = runtime.buddybar_snippet_pick.take()?;
+        Some((pick.respond, content))
+    });
+    if let Some((respond, content)) = accepted {
+        let _ = respond.send(Ok(Some(content)));
+        refresh_buddybar_view();
+    }
+}
+
+fn move_snippet_pick(delta: i32) {
+    with_runtime(|runtime| {
+        let Some((current, count)) = runtime.buddybar_snippet_pick.as_ref().map(|pick| {
+            (
+                pick.selected,
+                runtime.cache.filter_snippets(&pick.query).len(),
+            )
+        }) else {
+            return;
+        };
+        if count == 0 {
+            return;
+        }
+        if let Some(pick) = runtime.buddybar_snippet_pick.as_mut() {
+            pick.selected = if delta < 0 {
+                current.min(count - 1).saturating_sub(1)
+            } else {
+                (current + 1).min(count - 1)
+            };
+        }
+    });
+    refresh_buddybar_view();
+}
+
+fn await_host_response(
+    token: &AtomicBool,
+    receiver: &mpsc::Receiver<Result<Option<String>, String>>,
+) -> Result<Option<String>, String> {
+    loop {
+        if token.load(Ordering::Relaxed) {
+            return Err("Script cancelled.".into());
+        }
+        match receiver.recv_timeout(Duration::from_millis(50)) {
+            Ok(result) => return result,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("Buddybar is unavailable.".into());
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
 }
 
 fn buddybar_shell_row(
@@ -7461,6 +7586,19 @@ fn handle_buddybar_action(action: i32, index: i32, text: slint::SharedString) {
             });
             refresh_buddybar_view();
         }
+        10 => {
+            with_runtime(|runtime| {
+                if let Some(pick) = runtime.buddybar_snippet_pick.as_mut() {
+                    pick.query = text.to_string();
+                    pick.selected = 0;
+                }
+            });
+            refresh_buddybar_view();
+        }
+        11 => cancel_snippet_pick(),
+        12 => accept_snippet_pick(index),
+        13 => move_snippet_pick(-1),
+        14 => move_snippet_pick(1),
         1 => {
             with_runtime(|runtime| {
                 runtime.buddybar_query = text.to_string();
@@ -7889,6 +8027,45 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
                                     .into())
                             };
                         }
+                        if operation == "snippets.pick" {
+                            if !api_approved {
+                                return Err(
+                                    "Authorize this script's Buddybar APIs before using them."
+                                        .into(),
+                                );
+                            }
+                            let query = validate_snippet_query(data)?;
+                            let (sender, receiver) = mpsc::channel();
+                            let ui_token = host_token.clone();
+                            let sender_error = sender.clone();
+                            slint::invoke_from_event_loop(move || {
+                                if ui_token.load(Ordering::Relaxed) {
+                                    let _ = sender_error.send(Err("Script cancelled.".into()));
+                                    return;
+                                }
+                                let result = with_runtime(move |runtime| {
+                                    if runtime.buddybar_snippet_pick.is_some() {
+                                        return Err("A snippet picker is already open.".to_owned());
+                                    }
+                                    if !runtime.buddybar_visible {
+                                        return Err("Buddybar is unavailable.".to_owned());
+                                    }
+                                    runtime.buddybar_snippet_pick = Some(PendingSnippetPicker {
+                                        query,
+                                        selected: 0,
+                                        respond: sender,
+                                    });
+                                    Ok(())
+                                });
+                                if let Err(error) = result {
+                                    let _ = sender_error.send(Err(error));
+                                } else {
+                                    refresh_buddybar_view();
+                                }
+                            })
+                            .map_err(|_| "Buddybar is unavailable.".to_owned())?;
+                            return await_host_response(&host_token, &receiver);
+                        }
                         let operation = operation.to_owned();
                         let data = data.map(str::to_owned);
                         let (sender, receiver) = mpsc::channel();
@@ -7933,18 +8110,7 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
                             let _ = sender.send(result);
                         })
                         .map_err(|_| "Buddybar is unavailable.".to_owned())?;
-                        loop {
-                            if host_token.load(Ordering::Relaxed) {
-                                return Err("Script cancelled.".into());
-                            }
-                            match receiver.recv_timeout(Duration::from_millis(50)) {
-                                Ok(result) => return result,
-                                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                                    return Err("Buddybar is unavailable.".into());
-                                }
-                                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                            }
-                        }
+                        await_host_response(&host_token, &receiver)
                     },
                 ) {
                     Ok(output) => shell::Output {
@@ -7979,6 +8145,7 @@ fn finish_inline_shell(token: &Arc<AtomicBool>, result: Result<shell::Output, ()
         Some(InlineShell::Running(current)) if Arc::ptr_eq(current, token) => {
             runtime.buddybar_inline_shell = Some(InlineShell::Finished(result));
             runtime.buddybar_running_script_id = None;
+            runtime.buddybar_snippet_pick = None;
             true
         }
         _ => false,
@@ -11494,6 +11661,52 @@ mod tests {
         assert!(update_check_is_current(true, 4, 4));
         assert!(!update_check_is_current(false, 4, 4));
         assert!(!update_check_is_current(true, 5, 4));
+    }
+
+    #[test]
+    fn snippet_pick_returns_only_the_selected_content() {
+        let snippet =
+            |id, title: &str, content: &str, tag: &str, updated_at| crate::storage::Snippet {
+                id,
+                title: title.into(),
+                content: content.into(),
+                kind: crate::clipboard::ContentKind::PlainText,
+                created_at: updated_at,
+                updated_at,
+                tags: vec![crate::snippets::Tag {
+                    name: tag.into(),
+                    normalized: tag.to_lowercase(),
+                }],
+            };
+        let cache = HistoryCache::new(
+            vec![],
+            vec![
+                snippet(1, "Firma", "Testo della firma", "Lavoro", 2),
+                snippet(2, "Indirizzo", "Via Roma", "Casa", 1),
+            ],
+        );
+        assert_eq!(
+            picked_snippet_content(&cache, "", 0),
+            Some("Testo della firma".into())
+        );
+        assert_eq!(
+            picked_snippet_content(&cache, "", 1),
+            Some("Via Roma".into())
+        );
+        assert_eq!(
+            picked_snippet_content(&cache, "#casa", 0),
+            Some("Via Roma".into())
+        );
+        assert_eq!(
+            picked_snippet_content(&cache, "firma", 0),
+            Some("Testo della firma".into())
+        );
+        assert_eq!(picked_snippet_content(&cache, "nessuno", 0), None);
+        assert_eq!(picked_snippet_content(&cache, "", 2), None);
+        assert_eq!(validate_snippet_query(None).unwrap(), "");
+        assert_eq!(validate_snippet_query(Some("firma")).unwrap(), "firma");
+        assert!(validate_snippet_query(Some("x\ny")).is_err());
+        assert!(validate_snippet_query(Some(&"x".repeat(201))).is_err());
     }
 
     #[test]

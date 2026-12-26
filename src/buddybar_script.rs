@@ -23,7 +23,8 @@ use std::{
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
 const REQUEST_LIMIT: u64 = 256 * 1024;
-const BRIDGE_LIMIT: u64 = 2 * 1024 * 1024;
+// Snippet content is up to 1 MiB; JSON escaping can multiply its wire size.
+const BRIDGE_LIMIT: u64 = 8 * 1024 * 1024;
 const OUTPUT_LIMIT: usize = 64 * 1024;
 const WORKER_TIMEOUT: Duration = Duration::from_secs(5);
 // Outside main(args)'s exit-code range, for the future console to recognize.
@@ -392,6 +393,13 @@ fn execute(request: &Request, waiting_for_host: Arc<AtomicBool>) -> JsResult<u8>
                 3,
             )
             .build();
+        let snippets = ObjectInitializer::new(&mut context)
+            .function(
+                NativeFunction::from_fn_ptr(pick_snippet),
+                js_string!("pick"),
+                1,
+            )
+            .build();
         let buddy = ObjectInitializer::new(&mut context)
             .property(
                 js_string!("clipboard"),
@@ -401,6 +409,11 @@ fn execute(request: &Request, waiting_for_host: Arc<AtomicBool>) -> JsResult<u8>
             .property(
                 js_string!("files"),
                 files,
+                boa_engine::property::Attribute::empty(),
+            )
+            .property(
+                js_string!("snippets"),
+                snippets,
                 boa_engine::property::Attribute::empty(),
             )
             .function(NativeFunction::from_fn_ptr(notify), js_string!("notify"), 1)
@@ -572,6 +585,30 @@ fn notify(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsVa
             .into());
     }
     call_host("notify", Some(text), context)
+}
+
+fn pick_snippet(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let query = match args.first() {
+        None => None,
+        Some(value) if value.is_null_or_undefined() => None,
+        Some(value) if value.is_string() => {
+            let text = value.to_string(context)?.to_std_string_escaped();
+            if text.chars().count() > 200 || text.chars().any(char::is_control) {
+                return Err(JsNativeError::range()
+                    .with_message(
+                        "Snippet search must be at most 200 characters without control characters.",
+                    )
+                    .into());
+            }
+            Some(text)
+        }
+        Some(_) => {
+            return Err(JsNativeError::typ()
+                .with_message("Snippet search must be a string.")
+                .into());
+        }
+    };
+    call_host("snippets.pick", query, context)
 }
 
 fn file_call(operation: &str, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
