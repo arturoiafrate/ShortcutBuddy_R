@@ -1682,6 +1682,8 @@ function Test-BuddybarMode {
         Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
         Assert-True ((Get-State $app).runtime.buddybar_script_consent -eq 'demo') 'editing script code revokes consent'
         Invoke-Action $app 'buddybar-script-refuse' | Out-Null
+        Invoke-Action $app 'settings-open-script-examples' | Out-Null
+        Assert-True (((Get-State $app).debug.opened -join '|') -like '*sample-script.md*') 'script guide opens sample-script.md'
 
         Invoke-Action $app 'open-buddybar' | Out-Null
         Invoke-Action $app 'buddybar-query' @{ text = '> echo hello' } | Out-Null

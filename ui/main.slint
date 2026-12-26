@@ -63,6 +63,11 @@
         name: string,
         description: string,
     }
+    export struct BuddyScriptRow {
+        name: string,
+        description: string,
+        language: int,
+    }
     export struct ScriptEdit {
         text: string,
         anchor: int,
@@ -3660,7 +3665,7 @@
         in property<string> buddybar-shell-terminal-prefix;
         in property<bool> buddybar-scripts-enabled;
         in property<string> buddybar-script-prefix;
-        in property<[SettingsScriptRow]> buddybar-scripts;
+        in property<[BuddyScriptRow]> buddybar-scripts;
         in property<string> expansion-date-format;
         in property<string> expansion-time-format;
         in property<bool> expansion-enabled;
@@ -5798,52 +5803,89 @@
                                                     font-size: 11px;
                                                 }
                                                 for script[index] in root.buddybar-scripts: Rectangle {
+                                                    width: 100%;
                                                     height: 40px;
                                                     background: #ffffff04;
                                                     border-width: 1px;
                                                     border-color: #ffffff0b;
                                                     border-radius: 8px;
                                                     HorizontalLayout {
+                                                        width: 100%;
+                                                        height: 100%;
                                                         padding-left: 8px;
                                                         padding-right: 5px;
-                                                        spacing: 5px;
+                                                        spacing: 6px;
+                                                        VerticalLayout {
+                                                            alignment: center;
+                                                            Rectangle {
+                                                                width: 24px;
+                                                                height: 24px;
+                                                                background: script.language == 1 ? #2671be : #f7df1e;
+                                                                border-width: 1px;
+                                                                border-color: script.language == 1 ? #8ab8ff66 : #00000033;
+                                                                border-radius: 6px;
+                                                                Text {
+                                                                    width: 100%;
+                                                                    height: 100%;
+                                                                    text: script.language == 1 ? "PS" : "JS";
+                                                                    color: script.language == 1 ? #ffffff : #16181d;
+                                                                    font-family: "Consolas";
+                                                                    font-size: 9px;
+                                                                    font-weight: 800;
+                                                                    horizontal-alignment: center;
+                                                                    vertical-alignment: center;
+                                                                }
+                                                            }
+                                                        }
                                                         VerticalLayout {
                                                             horizontal-stretch: 1;
                                                             alignment: center;
                                                             spacing: 2px;
                                                             Text {
+                                                                width: 100%;
                                                                 text: script.name;
                                                                 color: #dce2ff;
                                                                 font-family: "Consolas";
                                                                 font-size: 11px;
+                                                                overflow: elide;
                                                             }
                                                             Text {
+                                                                width: 100%;
                                                                 text: script.description == "" ? @tr("Nessuna descrizione") : script.description;
                                                                 color: #8c93a8;
                                                                 font-size: 10px;
                                                                 overflow: elide;
                                                             }
                                                         }
-                                                        ManagerButton {
-                                                            width: 110px;
-                                                            height: 26px;
-                                                            label: @tr("Revoca permessi");
-                                                            quiet: true;
-                                                            clicked => { root.action(60, index, "", ""); }
+                                                        VerticalLayout {
+                                                            alignment: center;
+                                                            ManagerButton {
+                                                                width: 110px;
+                                                                height: 26px;
+                                                                label: @tr("Revoca permessi");
+                                                                quiet: true;
+                                                                clicked => { root.action(60, index, "", ""); }
+                                                            }
                                                         }
-                                                        ManagerButton {
-                                                            width: 72px;
-                                                            height: 26px;
-                                                            label: @tr("Modifica");
-                                                            quiet: true;
-                                                            clicked => { root.action(45, index, "", ""); }
+                                                        VerticalLayout {
+                                                            alignment: center;
+                                                            ManagerButton {
+                                                                width: 72px;
+                                                                height: 26px;
+                                                                label: @tr("Modifica");
+                                                                quiet: true;
+                                                                clicked => { root.action(45, index, "", ""); }
+                                                            }
                                                         }
-                                                        ManagerButton {
-                                                            width: 65px;
-                                                            height: 26px;
-                                                            label: @tr("Elimina");
-                                                            danger: true;
-                                                            clicked => { root.action(47, index, "", ""); }
+                                                        VerticalLayout {
+                                                            alignment: center;
+                                                            ManagerButton {
+                                                                width: 65px;
+                                                                height: 26px;
+                                                                label: @tr("Elimina");
+                                                                danger: true;
+                                                                clicked => { root.action(47, index, "", ""); }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -6587,7 +6629,7 @@
                 x: (root.width - self.width) / 2;
                 y: (root.height - self.height) / 2;
                 width: min(540px, root.width - 28px);
-                height: min(500px, root.height - 28px);
+                height: min(620px, root.height - 28px);
                 background: #141720;
                 border-width: 1px;
                 border-color: #ffffff20;
@@ -6694,7 +6736,37 @@
                             }
                         }
                         Text {
+                            text: @tr("Esempio PowerShell 7");
+                            color: #dce2ff;
+                            font-size: 11px;
+                            font-weight: 600;
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 66px;
+                            background: #0b0e15;
+                            border-width: 1px;
+                            border-color: #292e3d;
+                            border-radius: 7px;
+                            Text {
+                                x: 9px;
+                                width: parent.width - 18px;
+                                height: 100%;
+                                text: "param([string[]]$Arguments)\nBuddy-Notify \"Pronto\"\nWrite-Output ($Arguments -join \" \")";
+                                color: #c9d2f0;
+                                font-family: "Consolas";
+                                font-size: 10px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Text {
                             text: @tr("Usa console.log() o console.error() per l’output. Restituisci un codice da 0 a 255; 0 indica successo. Lo script ha un limite di 15 secondi.");
+                            color: #8c93a8;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Esempi completi JavaScript e PowerShell 7 in sample-script.md, incluso nello ZIP portable.");
                             color: #8c93a8;
                             font-size: 10px;
                             wrap: word-wrap;
@@ -6702,6 +6774,12 @@
                         Rectangle { vertical-stretch: 1; }
                         HorizontalLayout {
                             alignment: end;
+                            spacing: 8px;
+                            ManagerButton {
+                                width: 190px;
+                                label: @tr("Apri sample-script.md");
+                                clicked => { root.action(61, 0, "", ""); }
+                            }
                             ManagerButton {
                                 width: 86px;
                                 label: @tr("Chiudi");

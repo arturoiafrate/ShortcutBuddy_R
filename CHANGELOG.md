@@ -17,7 +17,9 @@
   PowerShell 7 scripts in the editor with trusted-code warning, `pwsh` execution,
   the same Buddybar API helpers, and a clear localized error when `pwsh` is
   missing. The script execution timeout is now fifteen seconds. Add
-  `sample-script.md` with JavaScript and PowerShell examples to the portable ZIP.
+  `sample-script.md` with JavaScript and PowerShell examples to the portable ZIP,
+  colored JS/PS badges in the saved script list, and an **Apri sample-script.md**
+  button with a PowerShell example in the script guide dialog.
 
 - Add `:` text expansions to Buddybar with four built-in local date/time
   commands and encrypted, editable personal entries. Live filtering and Enter

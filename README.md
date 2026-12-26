@@ -138,14 +138,17 @@ functions `Buddy-ReadClipboard`, `Buddy-WriteClipboard`, `Buddy-Notify`,
 `Buddy-ReadPassword` and `Buddy-Choose`. If `pwsh` is missing, Buddybar reports
 that PowerShell 7 is unavailable while JavaScript scripts continue to work.
 PowerShell is trusted code: it can access files and the system outside the
-authorized folders, which limit only the Buddybar API helpers.
+authorized folders, which limit only the Buddybar API helpers. The saved script
+list marks each entry with a colored **JS** or **PS** badge, and **Guida agli
+script** includes a PowerShell example plus **Apri sample-script.md** to open
+the full example guide (with an embedded fallback if the file is missing).
 The script editor shows line numbers (up to 10,000 lines) and supports
 Tab/Shift+Tab indentation, automatic indentation after Enter and undo for the
 last 16 assisted edits. Syntax coloring and full assisted-edit redo are not
 available in Slint's plain-text input.
 
-**Continuation:** This feature remains on `feature/command-bar-mock`; do not
-merge it into `main` yet. The simulated debug smoke suite covers search,
+**Status:** The Buddybar and script feature set is complete. The simulated debug
+smoke suite covers search,
 selection, clipboard-only restore, snippet and text expansion delivery and
 cancellation after a focus change, and Shell and Script routing and settings.
 On 2026-12-25 the user confirmed on Windows that a new JavaScript script
@@ -159,8 +162,10 @@ dialogs or the picker or touch files. On 2026-12-26 the user confirmed the
 script editor language selector, PowerShell consent warning and missing-`pwsh`
 error on the Windows desktop. On the same day the user confirmed running
 PowerShell 7 scripts from the full UI on the Windows desktop; the worker path
-with installed `pwsh` is also covered by an integration test.
-Before finishing the feature, verify that Shell opens a visible terminal and
+with installed `pwsh` is also covered by an integration test. The user also
+confirmed the colored JS/PS script badges, aligned script action buttons, the
+PowerShell example in the guide and opening `sample-script.md` from the guide.
+Before the Windows release, verify that Shell opens a visible terminal and
 leaves it open after execution.
 On a Windows system with WSL, also verify the default distribution, inline
 output and exit codes, quoted commands, cancellation, and the interactive
@@ -170,7 +175,7 @@ IT/US layouts, focus and placement across monitors and mixed DPI, installed
 app discovery/launch and icon fallbacks with real apps, and visual rendering
 on a Windows desktop. Also test text expansion and clipboard paste with
 third-party apps, including multiline text, changed focus and a closed
-destination. Further Buddybar work can continue on this same branch.
+destination.
 
 Clipboard capture is off on first launch. Press **Ctrl+Shift+F11**, use the
 tray menu or toggle it in Settings to enable or disable it; that choice

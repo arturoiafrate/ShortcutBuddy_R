@@ -158,7 +158,7 @@ pub(crate) struct SettingsView {
     pub(crate) buddybar_shell_terminal_prefix: String,
     pub(crate) buddybar_scripts_enabled: bool,
     pub(crate) buddybar_script_prefix: String,
-    pub(crate) buddybar_scripts: Vec<(String, String)>,
+    pub(crate) buddybar_scripts: Vec<(String, String, i32)>,
     pub(crate) expansion_date_format: String,
     pub(crate) expansion_time_format: String,
     pub(crate) expansion_enabled: bool,
@@ -901,9 +901,10 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_buddybar_scripts(ModelRc::from(Rc::new(VecModel::from(
                 view.buddybar_scripts
                     .into_iter()
-                    .map(|(name, description)| SettingsScriptRow {
+                    .map(|(name, description, language)| BuddyScriptRow {
                         name: name.into(),
                         description: description.into(),
+                        language,
                     })
                     .collect::<Vec<_>>(),
             ))));

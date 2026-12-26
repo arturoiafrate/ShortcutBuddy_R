@@ -2086,16 +2086,11 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
                 scripts
                     .into_iter()
                     .map(|script| {
-                        let detail = if script.description.is_empty() {
-                            crate::lang::t(match script.language {
-                                ScriptLanguage::PowerShell => "Script PowerShell 7",
-                                ScriptLanguage::JavaScript => "Script JavaScript",
-                            })
-                            .to_owned()
-                        } else {
-                            script.description
+                        let language = match script.language {
+                            ScriptLanguage::PowerShell => 1,
+                            ScriptLanguage::JavaScript => 0,
                         };
-                        (script.name, detail)
+                        (script.name, script.description, language)
                     })
                     .collect()
             },
@@ -3259,6 +3254,7 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
                 refresh_buddybar_view();
             }
         }
+        61 => open_script_examples(),
         50 | 51 => {
             let (key, value) = if action == 50 {
                 (
@@ -3507,6 +3503,37 @@ fn open_settings_link(url: &str) {
     if app_open_uri(url).is_err() {
         with_runtime(|runtime| {
             runtime.settings_error = crate::lang::t("Impossibile aprire il collegamento.").into();
+        });
+    }
+}
+
+fn script_examples_path() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let candidate = dir.join("sample-script.md");
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let candidate = cwd.join("sample-script.md");
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    let fallback = std::env::temp_dir().join("ShortcutBuddy-sample-script.md");
+    let _ = std::fs::write(&fallback, include_str!("../../sample-script.md"));
+    fallback
+}
+
+fn open_script_examples() {
+    let path = script_examples_path();
+    if app_open_uri(&path.to_string_lossy()).is_err()
+        && Command::new("notepad.exe").arg(&path).spawn().is_err()
+    {
+        with_runtime(|runtime| {
+            runtime.settings_error = crate::lang::t("Impossibile aprire sample-script.md.").into();
         });
     }
 }

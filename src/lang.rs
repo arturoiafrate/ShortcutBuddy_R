@@ -664,6 +664,10 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "PowerShell 7 is not available. Install pwsh to run this script.",
     ),
     (
+        "Impossibile aprire sample-script.md.",
+        "Could not open sample-script.md.",
+    ),
+    (
         "Scegli una cartella esistente.",
         "Choose an existing folder.",
     ),

@@ -1034,6 +1034,7 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "buddybar-script-add-folder" => handle_buddybar_action(7, 0, text.into()),
         "buddybar-script-remove-folder" => handle_buddybar_action(8, index, "".into()),
         "settings-revoke-script-permissions" => handle_settings_action(60, index, "", ""),
+        "settings-open-script-examples" => handle_settings_action(61, 0, "", ""),
         "buddybar-close" => close_buddybar(),
         "buddybar-shell-unavailable" => with_runtime(|runtime| {
             if let Some(debug) = runtime.debug.as_mut() {

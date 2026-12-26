@@ -64,6 +64,15 @@ msgstr "PowerShell 7 is trusted code: it can access files and the system even ou
 msgid "PowerShell 7 è codice fidato: può accedere direttamente a file e sistema anche fuori dalle cartelle scelte. Queste cartelle limitano solo le API Buddybar."
 msgstr "PowerShell 7 is trusted code: it can directly access files and the system even outside selected folders. These folders limit only Buddybar APIs."
 
+msgid "Esempio PowerShell 7"
+msgstr "PowerShell 7 example"
+
+msgid "Esempi completi JavaScript e PowerShell 7 in sample-script.md, incluso nello ZIP portable."
+msgstr "Complete JavaScript and PowerShell 7 examples are in sample-script.md, included in the portable ZIP."
+
+msgid "Apri sample-script.md"
+msgstr "Open sample-script.md"
+
 msgid "Scegli uno snippet"
 msgstr "Choose a snippet"
 
