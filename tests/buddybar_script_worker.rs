@@ -290,6 +290,77 @@ fn snippet_picker_returns_large_escaped_content_through_bridge() {
 }
 
 #[test]
+fn dialogs_return_typed_answers_and_pause_timeout() {
+    let output = bridge::invoke_worker_with_binary(
+        Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),
+        r#"export async function main() {
+            await Promise.resolve();
+            const message = buddy.dialogs.message("Avviso");
+            const confirm = buddy.dialogs.confirm("Procedere?");
+            const text = buddy.dialogs.text("Nome", "Mario");
+            const secret = buddy.dialogs.password("PIN");
+            const choice = buddy.dialogs.choice("Colore", ["Rosso", "Blu"]);
+            console.log(JSON.stringify({ message, confirm, text, choice, secretOk: secret === "1234" }));
+            return 0;
+        }"#,
+        &[],
+        &AtomicBool::new(false),
+        true,
+        |operation, data| {
+            let request: serde_json::Value = serde_json::from_str(data.unwrap()).unwrap();
+            match operation {
+                "dialogs.message" => {
+                    assert_eq!(request["prompt"], "Avviso");
+                    thread::sleep(Duration::from_millis(5_300));
+                    Ok(None)
+                }
+                "dialogs.confirm" => {
+                    assert_eq!(request["prompt"], "Procedere?");
+                    Ok(Some("0".into()))
+                }
+                "dialogs.text" => {
+                    assert_eq!(request["prompt"], "Nome");
+                    assert_eq!(request["initial"], "Mario");
+                    Ok(Some("Anna".into()))
+                }
+                "dialogs.password" => {
+                    assert_eq!(request["prompt"], "PIN");
+                    Ok(Some("1234".into()))
+                }
+                "dialogs.choice" => {
+                    assert_eq!(request["prompt"], "Colore");
+                    assert_eq!(request["options"], serde_json::json!(["Rosso", "Blu"]));
+                    Ok(Some("Blu".into()))
+                }
+                other => panic!("unexpected operation {other}"),
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(output.exit_code, Some(0));
+    assert_eq!(
+        output.text,
+        "{\"message\":null,\"confirm\":false,\"text\":\"Anna\",\"choice\":\"Blu\",\"secretOk\":true}\n"
+    );
+    assert!(!output.text.contains("1234"));
+}
+
+#[test]
+fn choice_dialog_validates_options_before_host() {
+    let output = bridge::invoke_worker_with_binary(
+        Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),
+        "export function main() { buddy.dialogs.choice('Colore', ['Solo']); return 0; }",
+        &[],
+        &AtomicBool::new(false),
+        true,
+        |_, _| panic!("host should not be called"),
+    )
+    .unwrap();
+    assert_eq!(output.exit_code, Some(1));
+    assert!(output.text.contains("2 to 20 options"));
+}
+
+#[test]
 fn unapproved_script_cannot_pick_snippets() {
     let output = bridge::invoke_worker_with_binary(
         Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),

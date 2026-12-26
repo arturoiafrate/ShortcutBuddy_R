@@ -10,8 +10,10 @@
   Scripts can also authorize folders and manage text files and directories only
   inside those folders. `buddy.snippets.pick()` shows a searchable snippet
   picker, returns only the selected content, pauses the timeout while waiting
-  and stops execution on cancel. Dialog APIs and PowerShell execution remain in
-  progress.
+  and stops execution on cancel. Script dialogs provide message, text,
+  masked password, Yes/No confirmation and multi-choice prompts; passwords stay
+  in memory, waits pause the timeout and cancellation stops execution.
+  PowerShell execution remains in progress.
 
 - Add `:` text expansions to Buddybar with four built-in local date/time
   commands and encrypted, editable personal entries. Live filtering and Enter

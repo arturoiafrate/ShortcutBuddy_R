@@ -233,6 +233,12 @@ pub(crate) struct BuddybarShellView {
     pub(crate) snippet_pick_query: String,
     pub(crate) snippet_pick_rows: Vec<SnippetPickRowView>,
     pub(crate) snippet_pick_selected: i32,
+    pub(crate) dialog_open: bool,
+    pub(crate) dialog_kind: i32,
+    pub(crate) dialog_prompt: String,
+    pub(crate) dialog_input: String,
+    pub(crate) dialog_options: Vec<String>,
+    pub(crate) dialog_selected: i32,
 }
 
 pub(crate) struct CatalogProfileRowView {
@@ -734,7 +740,10 @@ pub(crate) fn set_buddybar(
             if (shell.request || was_shell) && !is_headless() {
                 let window = component.window();
                 let size = window.size().to_logical(window.scale_factor());
-                let height = if !shell.consent_name.is_empty() || shell.snippet_pick_open {
+                let height = if !shell.consent_name.is_empty()
+                    || shell.snippet_pick_open
+                    || shell.dialog_open
+                {
                     430.0
                 } else if shell.request {
                     if !shell.output.is_empty() {
@@ -782,6 +791,18 @@ pub(crate) fn set_buddybar(
                     })
                     .collect::<Vec<_>>(),
             ))));
+            component.set_dialog_kind(shell.dialog_kind);
+            component.set_dialog_prompt(shell.dialog_prompt.into());
+            component.set_dialog_input(shell.dialog_input.into());
+            component.set_dialog_options(ModelRc::from(Rc::new(VecModel::from(
+                shell
+                    .dialog_options
+                    .into_iter()
+                    .map(Into::into)
+                    .collect::<Vec<_>>(),
+            ))));
+            component.set_dialog_selected(shell.dialog_selected);
+            component.set_dialog_open(shell.dialog_open);
         }
     });
 }

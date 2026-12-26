@@ -118,8 +118,15 @@ removes the approved folders and prompts again on the next run.
 only the chosen snippet's content as a string. An optional string argument sets
 the initial search (200 characters maximum); typing filters by title, content
 and tags. Enter or a click selects; Esc or **Annulla esecuzione** stops the
-script immediately. Dialog APIs and PowerShell execution are not yet available
-in the real app.
+script immediately. Script dialogs use the same waiting and cancellation rules:
+`buddy.dialogs.message(text)` waits for **Continua** and returns `null`;
+`buddy.dialogs.confirm(text)` returns `true` for **Sì** or `false` for **No**,
+which lets the script continue; `buddy.dialogs.text(text, initial?)` returns the
+entered text; `buddy.dialogs.password(text)` masks the input and returns it
+without logging or storing it; `buddy.dialogs.choice(text, options)` returns the
+chosen option. Prompts allow up to 500 characters, choices 2–20 options, and
+text or password answers up to 4096 characters. PowerShell execution is not yet
+available in the real app.
 The script editor shows line numbers (up to 10,000 lines) and supports
 Tab/Shift+Tab indentation, automatic indentation after Enter and undo for the
 last 16 assisted edits. Syntax coloring and full assisted-edit redo are not
@@ -134,8 +141,9 @@ requested consent, refusal prevented execution, clipboard text read/write
 worked after approval, and changing its source requested consent again.
 The user approved the separate, smaller, rounded notification bubble on the
 Windows desktop. On 2026-12-26 the user also confirmed folder selection, file
-management and the searchable snippet picker on the Windows desktop; the debug
-driver simulates script execution and does not open the picker or touch files.
+management, the searchable snippet picker and all script dialogs on the Windows
+desktop; the debug driver simulates script execution and does not open script
+dialogs or the picker or touch files.
 Before finishing the feature, verify that Shell opens a visible terminal and
 leaves it open after execution.
 On a Windows system with WSL, also verify the default distribution, inline

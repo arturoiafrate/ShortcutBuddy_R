@@ -13,8 +13,38 @@ msgstr "Authorize script “{0}”?"
 msgid "Può leggere e scrivere testo negli appunti, senza conferma a ogni utilizzo. La scelta vale finché il codice non cambia."
 msgstr "It can read and write clipboard text without asking each time. This approval lasts until its code changes."
 
-msgid "I file sono accessibili solo nelle cartelle scelte qui. I dialoghi non sono ancora disponibili."
-msgstr "Files are accessible only in folders selected here. Dialogs are not available yet."
+msgid "I file sono accessibili solo nelle cartelle scelte qui."
+msgstr "Files are accessible only in folders selected here."
+
+msgid "Messaggio"
+msgstr "Message"
+
+msgid "Conferma"
+msgstr "Confirm"
+
+msgid "Input testo"
+msgstr "Text input"
+
+msgid "Input password"
+msgstr "Password input"
+
+msgid "Scegli un’opzione"
+msgstr "Choose an option"
+
+msgid "Risposta"
+msgstr "Answer"
+
+msgid "Password"
+msgstr "Password"
+
+msgid "No"
+msgstr "No"
+
+msgid "Sì"
+msgstr "Yes"
+
+msgid "Continua"
+msgstr "Continue"
 
 msgid "Scegli uno snippet"
 msgstr "Choose a snippet"

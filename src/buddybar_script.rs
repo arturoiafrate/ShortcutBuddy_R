@@ -400,6 +400,33 @@ fn execute(request: &Request, waiting_for_host: Arc<AtomicBool>) -> JsResult<u8>
                 1,
             )
             .build();
+        let dialogs = ObjectInitializer::new(&mut context)
+            .function(
+                NativeFunction::from_fn_ptr(dialog_message),
+                js_string!("message"),
+                1,
+            )
+            .function(
+                NativeFunction::from_fn_ptr(dialog_confirm),
+                js_string!("confirm"),
+                1,
+            )
+            .function(
+                NativeFunction::from_fn_ptr(dialog_text),
+                js_string!("text"),
+                2,
+            )
+            .function(
+                NativeFunction::from_fn_ptr(dialog_password),
+                js_string!("password"),
+                1,
+            )
+            .function(
+                NativeFunction::from_fn_ptr(dialog_choice),
+                js_string!("choice"),
+                2,
+            )
+            .build();
         let buddy = ObjectInitializer::new(&mut context)
             .property(
                 js_string!("clipboard"),
@@ -414,6 +441,11 @@ fn execute(request: &Request, waiting_for_host: Arc<AtomicBool>) -> JsResult<u8>
             .property(
                 js_string!("snippets"),
                 snippets,
+                boa_engine::property::Attribute::empty(),
+            )
+            .property(
+                js_string!("dialogs"),
+                dialogs,
                 boa_engine::property::Attribute::empty(),
             )
             .function(NativeFunction::from_fn_ptr(notify), js_string!("notify"), 1)
@@ -609,6 +641,101 @@ fn pick_snippet(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResul
         }
     };
     call_host("snippets.pick", query, context)
+}
+
+fn dialog_text_argument(
+    args: &[JsValue],
+    context: &mut Context,
+    message: &'static str,
+) -> JsResult<String> {
+    let value = args
+        .first()
+        .filter(|value| value.is_string())
+        .ok_or_else(|| JsNativeError::typ().with_message(message))?;
+    Ok(value.to_string(context)?.to_std_string_escaped())
+}
+
+fn dialog_message(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let prompt = dialog_text_argument(args, context, "Dialog text must be a string.")?;
+    call_host(
+        "dialogs.message",
+        Some(serde_json::json!({"prompt": prompt}).to_string()),
+        context,
+    )
+}
+
+fn dialog_confirm(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let prompt = dialog_text_argument(args, context, "Dialog text must be a string.")?;
+    let answer = call_host(
+        "dialogs.confirm",
+        Some(serde_json::json!({"prompt": prompt}).to_string()),
+        context,
+    )?;
+    let yes = answer
+        .as_string()
+        .is_some_and(|value| value.to_std_string_escaped() == "1");
+    Ok(JsValue::from(yes))
+}
+
+fn dialog_text(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let prompt = dialog_text_argument(args, context, "Dialog text must be a string.")?;
+    let initial = match args.get(1) {
+        None => String::new(),
+        Some(value) if value.is_null_or_undefined() => String::new(),
+        Some(value) if value.is_string() => value.to_string(context)?.to_std_string_escaped(),
+        Some(_) => {
+            return Err(JsNativeError::typ()
+                .with_message("Initial text must be a string.")
+                .into());
+        }
+    };
+    call_host(
+        "dialogs.text",
+        Some(serde_json::json!({"prompt": prompt, "initial": initial}).to_string()),
+        context,
+    )
+}
+
+fn dialog_password(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let prompt = dialog_text_argument(args, context, "Dialog text must be a string.")?;
+    call_host(
+        "dialogs.password",
+        Some(serde_json::json!({"prompt": prompt}).to_string()),
+        context,
+    )
+}
+
+fn dialog_choice(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let prompt = dialog_text_argument(args, context, "Dialog text must be a string.")?;
+    let object = args
+        .get(1)
+        .and_then(JsValue::as_object)
+        .filter(|object| object.is_array())
+        .ok_or_else(|| {
+            JsNativeError::typ().with_message("Choice options must be an array of strings.")
+        })?;
+    let array = JsArray::from_object(object.clone())?;
+    let length = array.length(context)?;
+    if !(2..=20).contains(&length) {
+        return Err(JsNativeError::range()
+            .with_message("Choice dialog needs 2 to 20 options.")
+            .into());
+    }
+    let mut options = Vec::with_capacity(length as usize);
+    for index in 0..length {
+        let item = array.get(index as usize, context)?;
+        if !item.is_string() {
+            return Err(JsNativeError::typ()
+                .with_message("Choice options must be strings.")
+                .into());
+        }
+        options.push(item.to_string(context)?.to_std_string_escaped());
+    }
+    call_host(
+        "dialogs.choice",
+        Some(serde_json::json!({"prompt": prompt, "options": options}).to_string()),
+        context,
+    )
 }
 
 fn file_call(operation: &str, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {

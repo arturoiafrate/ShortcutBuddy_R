@@ -6828,6 +6828,12 @@
         in property<[SnippetPickRow]> snippet-pick-rows;
         in property<int> snippet-pick-selected;
         in property<bool> snippet-pick-open;
+        in property<bool> dialog-open;
+        in property<int> dialog-kind;
+        in property<string> dialog-prompt;
+        in-out property<string> dialog-input;
+        in property<[string]> dialog-options;
+        in property<int> dialog-selected;
         callback action(int, int, string);
         public function focus_search() {
             search-input.focus();
@@ -6858,6 +6864,17 @@
         changed snippet-pick-open => {
             if (root.snippet-pick-open) {
                 snippet-pick-input.focus();
+            } else if (root.visible) {
+                root.focus_search();
+            }
+        }
+        changed dialog-open => {
+            if (root.dialog-open) {
+                if (root.dialog-kind == 2 || root.dialog-kind == 3) {
+                    dialog-input-field.focus();
+                } else {
+                    dialog-focus.focus();
+                }
             } else if (root.visible) {
                 root.focus_search();
             }
@@ -7185,7 +7202,7 @@
                         font-size: 12px;
                     }
                     Text {
-                        text: @tr("I file sono accessibili solo nelle cartelle scelte qui. I dialoghi non sono ancora disponibili.");
+                        text: @tr("I file sono accessibili solo nelle cartelle scelte qui.");
                         wrap: word-wrap;
                         color: #fcd9a0;
                         font-size: 11px;
@@ -7428,6 +7445,158 @@
                             clicked => { root.action(11, 0, ""); }
                         }
                     }
+                }
+            }
+        }
+        dialog-overlay := Rectangle {
+            visible: root.dialog-open;
+            width: 100%;
+            height: 100%;
+            background: #05070be8;
+            TouchArea { width: 100%; height: 100%; }
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: min(480px, parent.width - 24px);
+                height: 340px;
+                background: #1b2030;
+                border-width: 1px;
+                border-color: #9eafff66;
+                border-radius: 12px;
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 10px;
+                    Text {
+                        text: root.dialog-kind == 1 ? @tr("Messaggio")
+                            : root.dialog-kind == 4 ? @tr("Conferma")
+                            : root.dialog-kind == 2 ? @tr("Input testo")
+                            : root.dialog-kind == 3 ? @tr("Input password")
+                            : @tr("Scegli un’opzione");
+                        font-size: 15px;
+                        font-weight: 650;
+                        color: #f0f2f8;
+                    }
+                    dialog-prompt-scroll := ScrollView {
+                        height: root.dialog-kind == 5 ? 60px : 86px;
+                        width: 100%;
+                        Text {
+                            x: 2px;
+                            width: dialog-prompt-scroll.visible-width - 4px;
+                            text: root.dialog-prompt;
+                            wrap: word-wrap;
+                            color: #c2c8da;
+                            font-size: 12px;
+                        }
+                    }
+                    if root.dialog-kind == 2 || root.dialog-kind == 3: Text {
+                        text: root.dialog-kind == 3 ? @tr("Password") : @tr("Risposta");
+                        color: #dce2ff;
+                        font-size: 11px;
+                    }
+                    dialog-input-box := Rectangle {
+                        visible: root.dialog-kind == 2 || root.dialog-kind == 3;
+                        height: root.dialog-kind == 2 || root.dialog-kind == 3 ? 36px : 0px;
+                        background: #0b0e15;
+                        border-width: 1px;
+                        border-color: dialog-input-field.has-focus ? #8296ff88 : #292e3d;
+                        border-radius: 8px;
+                        dialog-input-field := TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: 100%;
+                            text <=> root.dialog-input;
+                            color: #f0f2f8;
+                            font-size: 13px;
+                            single-line: true;
+                            input-type: root.dialog-kind == 3 ? InputType.password : InputType.text;
+                            vertical-alignment: center;
+                            edited => { root.action(20, 0, self.text); }
+                            accepted => { root.action(22, 0, self.text); }
+                            key-pressed(event) => {
+                                if (event.text == Key.Escape) {
+                                    root.action(23, 0, "");
+                                    accept
+                                } else {
+                                    reject
+                                }
+                            }
+                        }
+                    }
+                    if root.dialog-kind == 5: ScrollView {
+                        vertical-stretch: 1;
+                        content-y: min(0px, self.height - (root.dialog-selected + 1) * 44px);
+                        VerticalLayout {
+                            width: 100%;
+                            spacing: 4px;
+                            for option[index] in root.dialog-options: Rectangle {
+                                width: 100%;
+                                height: 40px;
+                                background: index == root.dialog-selected ? @linear-gradient(90deg, #7188fa22 0%, #7188fa0b 100%) : #ffffff04;
+                                border-width: 1px;
+                                border-color: index == root.dialog-selected ? #94a6ff45 : #ffffff0b;
+                                border-radius: 8px;
+                                Text {
+                                    x: 10px;
+                                    width: parent.width - 20px;
+                                    height: 100%;
+                                    text: option;
+                                    color: #e6e9f2;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                TouchArea {
+                                    clicked => {
+                                        root.action(21, index, "");
+                                        dialog-focus.focus();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.dialog-kind != 5: Rectangle { vertical-stretch: 1; background: transparent; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        ManagerButton {
+                            width: 150px;
+                            label: @tr("Annulla esecuzione");
+                            quiet: true;
+                            clicked => { root.action(23, 0, ""); }
+                        }
+                        if root.dialog-kind == 4: ManagerButton {
+                            width: 80px;
+                            label: @tr("No");
+                            quiet: true;
+                            clicked => { root.action(25, 0, ""); }
+                        }
+                        ManagerButton {
+                            width: 95px;
+                            label: root.dialog-kind == 4 ? @tr("Sì") : @tr("Continua");
+                            primary: true;
+                            clicked => { root.action(22, root.dialog-selected, root.dialog-input); }
+                        }
+                    }
+                }
+            }
+        }
+        dialog-focus := FocusScope {
+            visible: root.dialog-open && root.dialog-kind != 2 && root.dialog-kind != 3;
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.action(23, 0, "");
+                    accept
+                } else if (event.text == Key.Return || event.text == Key.Space) {
+                    if (!event.repeat) { root.action(22, root.dialog-selected, ""); }
+                    accept
+                } else if (root.dialog-kind == 5 && event.text == Key.UpArrow) {
+                    if (!event.repeat) { root.action(24, -1, ""); }
+                    accept
+                } else if (root.dialog-kind == 5 && event.text == Key.DownArrow) {
+                    if (!event.repeat) { root.action(24, 1, ""); }
+                    accept
+                } else {
+                    reject
                 }
             }
         }

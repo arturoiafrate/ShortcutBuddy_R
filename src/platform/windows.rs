@@ -1,6 +1,6 @@
 use crate::{
     app::{self, Action, Key, MonitorState, Session, WindowId},
-    buddybar_script, script_files,
+    buddybar_script, script_dialogs, script_files,
     shortcuts::{self, Key as ShortcutKey, KeyEvent, NamedKey},
     ui::{
         self, BuddybarRowView, BuddybarShellView, CatalogEditorView, CatalogProfileRowView,
@@ -157,6 +157,7 @@ struct Runtime {
     buddybar_running_script_id: Option<i64>,
     buddybar_pending_script: Option<PendingScriptConsent>,
     buddybar_snippet_pick: Option<PendingSnippetPicker>,
+    buddybar_dialog: Option<PendingDialog>,
     buddybar_apps: Vec<InstalledApp>,
     buddybar_apps_loaded: bool,
     buddybar_apps_loading: bool,
@@ -299,6 +300,12 @@ struct PendingSnippetPicker {
     respond: mpsc::Sender<Result<Option<String>, String>>,
 }
 
+struct PendingDialog {
+    request: script_dialogs::DialogRequest,
+    selected: usize,
+    respond: mpsc::Sender<Result<Option<String>, String>>,
+}
+
 fn add_pending_script_folder(pending: &mut PendingScriptConsent, input: &str) -> bool {
     pending.folder_error.clear();
     match Path::new(input).canonicalize() {
@@ -323,6 +330,7 @@ fn add_pending_script_folder(pending: &mut PendingScriptConsent, input: &str) ->
 fn cancel_inline_shell(runtime: &mut Runtime) {
     runtime.buddybar_running_script_id = None;
     runtime.buddybar_snippet_pick = None;
+    runtime.buddybar_dialog = None;
     if let Some(InlineShell::Running(cancelled)) = runtime.buddybar_inline_shell.take() {
         cancelled.store(true, Ordering::Relaxed);
     }
@@ -697,6 +705,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             buddybar_running_script_id: None,
             buddybar_pending_script: None,
             buddybar_snippet_pick: None,
+            buddybar_dialog: None,
             buddybar_apps: Vec::new(),
             buddybar_apps_loaded: false,
             buddybar_apps_loading: false,
@@ -7364,6 +7373,17 @@ fn buddybar_shell_view(runtime: &Runtime, message: &str) -> BuddybarShellView {
             })
             .collect();
     }
+    if let Some(dialog) = &runtime.buddybar_dialog {
+        view.dialog_open = true;
+        view.dialog_kind = dialog.request.kind.code();
+        view.dialog_prompt = dialog.request.prompt.clone();
+        view.dialog_input = dialog.request.input.clone();
+        view.dialog_options = dialog.request.options.clone();
+        view.dialog_selected = dialog
+            .selected
+            .min(dialog.request.options.len().saturating_sub(1))
+            as i32;
+    }
     match &runtime.buddybar_inline_shell {
         Some(InlineShell::Running(_)) => {
             view.status = t("In esecuzione…").into();
@@ -7417,9 +7437,11 @@ fn picked_snippet_content(cache: &HistoryCache, query: &str, selected: usize) ->
         .map(|snippet| snippet.content.clone())
 }
 
-fn cancel_snippet_pick() {
+fn cancel_script_interaction() {
     let updated = with_runtime(|runtime| {
-        if runtime.buddybar_snippet_pick.take().is_none() {
+        let had_interaction = runtime.buddybar_snippet_pick.take().is_some()
+            | runtime.buddybar_dialog.take().is_some();
+        if !had_interaction {
             return false;
         }
         if let Some(InlineShell::Running(cancelled)) = runtime.buddybar_inline_shell.take() {
@@ -7478,6 +7500,102 @@ fn move_snippet_pick(delta: i32) {
     refresh_buddybar_view();
 }
 
+fn update_dialog_input(text: &str) {
+    with_runtime(|runtime| {
+        if let Some(dialog) = runtime.buddybar_dialog.as_mut() {
+            dialog.request.input = text.to_owned();
+        }
+    });
+}
+
+fn select_dialog_option(index: i32) {
+    let changed = with_runtime(|runtime| {
+        let Some(dialog) = runtime.buddybar_dialog.as_mut() else {
+            return false;
+        };
+        if dialog.request.kind != script_dialogs::DialogKind::Choice {
+            return false;
+        }
+        let Ok(index) = usize::try_from(index) else {
+            return false;
+        };
+        if index >= dialog.request.options.len() || index == dialog.selected {
+            return false;
+        }
+        dialog.selected = index;
+        true
+    });
+    if changed {
+        refresh_buddybar_view();
+    }
+}
+
+fn move_dialog_selection(delta: i32) {
+    let changed = with_runtime(|runtime| {
+        let Some(dialog) = runtime.buddybar_dialog.as_mut() else {
+            return false;
+        };
+        if dialog.request.kind != script_dialogs::DialogKind::Choice
+            || dialog.request.options.is_empty()
+        {
+            return false;
+        }
+        let last = dialog.request.options.len() - 1;
+        let selected = if delta < 0 {
+            dialog.selected.min(last).saturating_sub(1)
+        } else {
+            (dialog.selected + 1).min(last)
+        };
+        if selected == dialog.selected {
+            return false;
+        }
+        dialog.selected = selected;
+        true
+    });
+    if changed {
+        refresh_buddybar_view();
+    }
+}
+
+fn accept_dialog(index: i32, text: &str) {
+    let finished = with_runtime(|runtime| {
+        let dialog = runtime.buddybar_dialog.take()?;
+        let result = match dialog.request.kind {
+            script_dialogs::DialogKind::Message => Ok(None),
+            script_dialogs::DialogKind::Confirm => dialog.request.confirm_response(true),
+            script_dialogs::DialogKind::Text | script_dialogs::DialogKind::Password => {
+                dialog.request.text_response(text)
+            }
+            script_dialogs::DialogKind::Choice => usize::try_from(index)
+                .map_err(|_| "Invalid choice.".to_owned())
+                .and_then(|index| dialog.request.choice_response(index)),
+        };
+        Some((dialog.respond, result))
+    });
+    if let Some((respond, result)) = finished {
+        let _ = respond.send(result);
+        refresh_buddybar_view();
+    }
+}
+
+fn answer_confirm_dialog(yes: bool) {
+    let finished = with_runtime(|runtime| {
+        if runtime
+            .buddybar_dialog
+            .as_ref()
+            .is_none_or(|dialog| dialog.request.kind != script_dialogs::DialogKind::Confirm)
+        {
+            return None;
+        }
+        let dialog = runtime.buddybar_dialog.take()?;
+        Some((dialog.respond, dialog.request.confirm_response(yes)))
+    });
+    if let Some((respond, result)) = finished {
+        let _ = respond.send(result);
+        refresh_buddybar_view();
+    }
+}
+
 fn await_host_response(
     token: &AtomicBool,
     receiver: &mpsc::Receiver<Result<Option<String>, String>>,
@@ -7494,6 +7612,29 @@ fn await_host_response(
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
+}
+
+fn schedule_host_interaction(
+    ui_token: Arc<AtomicBool>,
+    sender: mpsc::Sender<Result<Option<String>, String>>,
+    setup: impl FnOnce(&mut Runtime, mpsc::Sender<Result<Option<String>, String>>) -> Result<(), String>
+    + Send
+    + 'static,
+) -> Result<(), String> {
+    let sender_error = sender.clone();
+    slint::invoke_from_event_loop(move || {
+        if ui_token.load(Ordering::Relaxed) {
+            let _ = sender_error.send(Err("Script cancelled.".into()));
+            return;
+        }
+        let result = with_runtime(|runtime| setup(runtime, sender));
+        if let Err(error) = result {
+            let _ = sender_error.send(Err(error));
+        } else {
+            refresh_buddybar_view();
+        }
+    })
+    .map_err(|_| "Buddybar is unavailable.".to_owned())
 }
 
 fn buddybar_shell_row(
@@ -7595,10 +7736,16 @@ fn handle_buddybar_action(action: i32, index: i32, text: slint::SharedString) {
             });
             refresh_buddybar_view();
         }
-        11 => cancel_snippet_pick(),
+        11 => cancel_script_interaction(),
         12 => accept_snippet_pick(index),
         13 => move_snippet_pick(-1),
         14 => move_snippet_pick(1),
+        20 => update_dialog_input(text.as_str()),
+        21 => select_dialog_option(index),
+        22 => accept_dialog(index, text.as_str()),
+        23 => cancel_script_interaction(),
+        24 => move_dialog_selection(index),
+        25 => answer_confirm_dialog(false),
         1 => {
             with_runtime(|runtime| {
                 runtime.buddybar_query = text.to_string();
@@ -8027,43 +8174,68 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
                                     .into())
                             };
                         }
-                        if operation == "snippets.pick" {
+                        if operation == "snippets.pick" || operation.starts_with("dialogs.") {
                             if !api_approved {
                                 return Err(
                                     "Authorize this script's Buddybar APIs before using them."
                                         .into(),
                                 );
                             }
-                            let query = validate_snippet_query(data)?;
                             let (sender, receiver) = mpsc::channel();
                             let ui_token = host_token.clone();
-                            let sender_error = sender.clone();
-                            slint::invoke_from_event_loop(move || {
-                                if ui_token.load(Ordering::Relaxed) {
-                                    let _ = sender_error.send(Err("Script cancelled.".into()));
-                                    return;
-                                }
-                                let result = with_runtime(move |runtime| {
-                                    if runtime.buddybar_snippet_pick.is_some() {
-                                        return Err("A snippet picker is already open.".to_owned());
-                                    }
-                                    if !runtime.buddybar_visible {
-                                        return Err("Buddybar is unavailable.".to_owned());
-                                    }
-                                    runtime.buddybar_snippet_pick = Some(PendingSnippetPicker {
-                                        query,
-                                        selected: 0,
-                                        respond: sender,
-                                    });
-                                    Ok(())
-                                });
-                                if let Err(error) = result {
-                                    let _ = sender_error.send(Err(error));
-                                } else {
-                                    refresh_buddybar_view();
-                                }
-                            })
-                            .map_err(|_| "Buddybar is unavailable.".to_owned())?;
+                            if operation == "snippets.pick" {
+                                let query = validate_snippet_query(data)?;
+                                schedule_host_interaction(
+                                    ui_token,
+                                    sender,
+                                    move |runtime, respond| {
+                                        if runtime.buddybar_snippet_pick.is_some()
+                                            || runtime.buddybar_dialog.is_some()
+                                        {
+                                            return Err(
+                                                "Another script interaction is already open."
+                                                    .to_owned(),
+                                            );
+                                        }
+                                        if !runtime.buddybar_visible {
+                                            return Err("Buddybar is unavailable.".to_owned());
+                                        }
+                                        runtime.buddybar_snippet_pick =
+                                            Some(PendingSnippetPicker {
+                                                query,
+                                                selected: 0,
+                                                respond,
+                                            });
+                                        Ok(())
+                                    },
+                                )?;
+                            } else {
+                                let request =
+                                    script_dialogs::DialogRequest::parse(operation, data)?;
+                                schedule_host_interaction(
+                                    ui_token,
+                                    sender,
+                                    move |runtime, respond| {
+                                        if runtime.buddybar_snippet_pick.is_some()
+                                            || runtime.buddybar_dialog.is_some()
+                                        {
+                                            return Err(
+                                                "Another script interaction is already open."
+                                                    .to_owned(),
+                                            );
+                                        }
+                                        if !runtime.buddybar_visible {
+                                            return Err("Buddybar is unavailable.".to_owned());
+                                        }
+                                        runtime.buddybar_dialog = Some(PendingDialog {
+                                            request,
+                                            selected: 0,
+                                            respond,
+                                        });
+                                        Ok(())
+                                    },
+                                )?;
+                            }
                             return await_host_response(&host_token, &receiver);
                         }
                         let operation = operation.to_owned();
@@ -8146,6 +8318,7 @@ fn finish_inline_shell(token: &Arc<AtomicBool>, result: Result<shell::Output, ()
             runtime.buddybar_inline_shell = Some(InlineShell::Finished(result));
             runtime.buddybar_running_script_id = None;
             runtime.buddybar_snippet_pick = None;
+            runtime.buddybar_dialog = None;
             true
         }
         _ => false,

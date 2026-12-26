@@ -19,6 +19,8 @@ mod lang;
 mod platform;
 #[cfg(any(windows, test))]
 mod quick_actions;
+#[cfg(any(windows, test))]
+mod script_dialogs;
 mod script_editor;
 #[cfg(windows)]
 mod script_files;
