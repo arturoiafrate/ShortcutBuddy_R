@@ -1169,6 +1169,20 @@
     #script-editor textarea { min-height: 145px; font: 12px/1.5 Consolas, monospace; }
     .snippet-dialog .script-editor-error { margin: 0; color: #fda4af; }
     #script-save { background: #778afa22; }
+    .script-help { color: var(--muted); font-size: 11px; }
+    .script-help code { color: #dce2ff; }
+    .script-warning { padding: 9px; border: 1px solid #f59e0b66; border-radius: 8px; color: #fcd9a0; background: #f59e0b13; }
+    .snippet-dialog .script-warning { color: #fcd9a0; }
+    .script-demo-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; }
+    .script-demo-controls select, .script-demo-controls button, .script-demo-dialog input, .script-demo-dialog select {
+      padding: 6px 9px; border: 1px solid var(--line); border-radius: 7px; color: var(--text); background: #1b2030; font: inherit;
+    }
+    .script-demo-dialog { width: min(440px, calc(100vw - 32px)); }
+    .script-demo-dialog label { display: grid; gap: 5px; margin: 12px 0; }
+    .script-demo-dialog input, .script-demo-dialog select { width: 100%; }
+    .script-demo-dialog input:focus-visible, .script-demo-dialog select:focus-visible { outline: 2px solid var(--accent); }
+    .script-demo-dialog .snippet-form-actions { flex-wrap: wrap; }
+    .script-demo-dialog [hidden] { display: none; }
     .setting-value {
       min-width: 70px;
       color: #dce2ff;
@@ -1770,6 +1784,25 @@
       .about-card.wide { grid-column: auto; }
       .settings-demo-toggle { top: 10px; right: 10px; }
     }
+    .script-demo-bubble {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      z-index: 9999;
+      box-sizing: border-box;
+      width: min(340px, calc(100vw - 32px));
+      min-height: 112px;
+      padding: 10px 16px;
+      color: #f0fff8;
+      background: #11141d;
+      border-left: 3px solid #9eafff;
+      border-radius: 9px;
+      box-shadow: 0 12px 32px #0008;
+      pointer-events: none;
+    }
+    .script-demo-bubble[hidden] { display: none; }
+    .script-demo-bubble strong { display: block; margin-bottom: 8px; color: #9eafff; }
+    .script-demo-bubble p { margin: 0; }
   </style>
 </head>
 <body>
@@ -2133,6 +2166,25 @@ ORDER BY created_at DESC;'>
                     <div id="command-exec-list"></div>
                     <p class="command-message" id="command-exec-empty" role="status" hidden></p>
                     <p class="command-message" id="command-exec-feedback" role="status" hidden></p>
+                    <div class="script-demo-controls" id="script-demo-controls" hidden>
+                      <label for="script-demo-step">Simula API</label>
+                      <select id="script-demo-step" aria-label="API da simulare">
+                        <option value="clipboard">Clipboard testuale</option>
+                        <option value="file">File nella cartella autorizzata</option>
+                        <option value="snippet">Scegli snippet</option>
+                        <option value="message">Messaggio</option>
+                        <option value="text">Input testo</option>
+                        <option value="password">Input password</option>
+                        <option value="confirm">Conferma</option>
+                        <option value="choice">Scelta</option>
+                        <option value="notification">Notifica</option>
+                        <option value="error">Errore</option>
+                        <option value="timeout">Timeout (senza dialogo)</option>
+                        <option value="missing">PowerShell 7 non disponibile</option>
+                      </select>
+                      <button type="button" id="script-demo-next">Prova</button>
+                      <button type="button" id="script-demo-stop">Annulla esecuzione</button>
+                    </div>
                   </div>
                   <div id="command-expansion-results" hidden aria-label="Espansioni disponibili">
                     <div class="command-label">ESPANSIONE TESTO · :</div>
@@ -2192,7 +2244,7 @@ ORDER BY created_at DESC;'>
               </section>
             </div>
           </div>
-          <p class="prototype-note">Digita <code>:</code> per vedere tutte le espansioni, <code>:fi</code> per filtrare <code>:firma</code>; frecce e Invio simulano l’inserimento nell’app di origine, Esc annulla. Gestisci i testi e il formato di data/ora in <b>Impostazioni → Buddybar → Azioni disponibili</b>. Qui non si modificano appunti né altre app. Puoi anche attivare Shell e Script per provare i loro prefissi.</p>
+          <p class="prototype-note">Digita <code>:</code> per vedere le espansioni. Attiva Script in <b>Impostazioni → Buddybar → Azioni disponibili</b>, poi digita <code>.exec sample</code>: primo consenso, cartelle dimostrative e API interattive si provano senza eseguire codice né leggere file o appunti reali. Crea anche uno script PowerShell per vedere l’avviso sui permessi. La guida <code>sample-script.md</code> è prevista per lo ZIP portable, non è ancora disponibile.</p>
         </section>
 
         <section class="page" id="settings">
@@ -2381,7 +2433,7 @@ ORDER BY created_at DESC;'>
                         <div class="setting-row">
                           <div class="setting-copy">
                             <button class="shell-disclosure" id="setting-scripts-details" type="button" aria-expanded="false" aria-controls="setting-scripts-options"><span aria-hidden="true">▸</span> Script</button>
-                            <p>Esegui script JavaScript salvati dalla Buddybar.</p>
+                            <p>Esegui script JavaScript o PowerShell 7 salvati dalla Buddybar.</p>
                           </div>
                           <div class="shell-toggle">
                             <span class="setting-value" id="setting-scripts-state">Disattivato</span>
@@ -2401,6 +2453,7 @@ ORDER BY created_at DESC;'>
                               <button type="button" id="script-new">+ Nuovo</button>
                             </div>
                             <div class="script-manager-list" id="script-manager-list" aria-live="polite"></div>
+                            <p class="script-help">Le API Buddybar danno accesso a clipboard testuale, selezione snippet, cartelle autorizzate, dialoghi e notifiche. Guida <code>sample-script.md</code> prevista nello ZIP portable; gli esempi non sono ancora implementati.</p>
                           </section>
                         </div>
                       </div>
@@ -2685,8 +2738,12 @@ ORDER BY created_at DESC;'>
               </dialog>
               <dialog class="snippet-dialog" id="script-editor-dialog" aria-labelledby="script-editor-title">
                 <h3 id="script-editor-title">Nuovo script</h3>
-                <p>Salva uno script JavaScript da richiamare nella Buddybar.</p>
+                <p>Salva uno script da richiamare nella Buddybar. Questo prototipo non esegue codice.</p>
                 <form class="snippet-form" id="script-editor" novalidate>
+                  <label class="form-field">
+                    <span class="field-label">Linguaggio</span>
+                    <select name="language"><option value="js">JavaScript</option><option value="ps">PowerShell 7</option></select>
+                  </label>
                   <label class="form-field">
                     <span class="field-label">Nome</span>
                     <input name="name" placeholder="es. mio-script" required autocomplete="off" spellcheck="false">
@@ -2697,16 +2754,54 @@ ORDER BY created_at DESC;'>
                     <input name="description" placeholder="Cosa fa lo script?" autocomplete="off">
                   </label>
                   <label class="form-field">
-                    <span class="field-label">Codice JavaScript</span>
+                    <span class="field-label" id="script-source-label">Codice JavaScript</span>
                     <textarea name="source" spellcheck="false" autocapitalize="off"></textarea>
-                    <span class="field-hint">Esporta <code>main(args)</code>. Gli argomenti arrivano come array di stringhe.</span>
+                    <span class="field-hint" id="script-source-hint">Esporta <code>main(args)</code>. Gli argomenti arrivano come array di stringhe.</span>
                   </label>
+                  <p class="script-help">API previste: clipboard testuale; scelta ricercabile di uno snippet; pieno controllo dei file nelle cartelle autorizzate; messaggi, input, conferme, scelte e notifiche.</p>
+                  <button type="button" id="script-examples-demo">Apri esempi delle API · sample-script.md (previsto)</button>
+                  <p class="script-help" id="script-examples-note" role="status" hidden>La guida con esempi JavaScript e PowerShell sarà disponibile nello ZIP portable quando le API saranno implementate. Nessun esempio viene eseguito nel mock.</p>
+                  <p class="script-warning" id="script-editor-warning" hidden>PowerShell 7 è codice fidato: può accedere ai file anche fuori dalle cartelle autorizzate usando direttamente PowerShell o .NET. L’autorizzazione alle cartelle limita solo le API Buddybar.</p>
+                  <p class="script-help" id="script-editor-consent">Il consenso viene chiesto al primo avvio e dopo ogni modifica del codice.</p>
                   <p class="script-editor-error" id="script-editor-error" role="alert" hidden></p>
                   <div class="snippet-form-actions">
                     <button type="button" id="script-cancel">Annulla</button>
                     <button type="button" id="script-save">Salva script</button>
                   </div>
                 </form>
+              </dialog>
+              <dialog class="snippet-dialog settings-dialog script-demo-dialog" id="script-consent-dialog" aria-labelledby="script-consent-title">
+                <h3 id="script-consent-title">Autorizzare lo script?</h3>
+                <p id="script-consent-summary"></p>
+                <p class="script-help">Capacità richieste (demo): leggere e scrivere testo negli appunti; selezionare e leggere uno snippet; gestire file in una o più cartelle autorizzate; aprire dialoghi e mostrare notifiche. Il consenso resta valido finché il codice non cambia.</p>
+                <p class="script-warning" id="script-consent-warning" hidden>PowerShell 7 può usare direttamente i permessi dell’utente anche fuori dalle cartelle scelte. Queste cartelle limitano solo le API Buddybar, non PowerShell.</p>
+                <label for="script-consent-folder">Cartella autorizzata (percorso fittizio; nessun file viene aperto)
+                  <input id="script-consent-folder" value="C:\Demo" spellcheck="false">
+                </label>
+                <div id="script-consent-folders" class="script-help" aria-live="polite"></div>
+                <button type="button" id="script-consent-add">Aggiungi cartella</button>
+                <p class="script-editor-error" id="script-consent-error" role="alert" hidden></p>
+                <div class="snippet-form-actions">
+                  <button type="button" id="script-consent-refuse">Rifiuta</button>
+                  <button type="button" id="script-consent-approve">Autorizza ed esegui</button>
+                </div>
+              </dialog>
+              <dialog class="snippet-dialog settings-dialog script-demo-dialog" id="script-interaction-dialog" aria-labelledby="script-interaction-title">
+                <h3 id="script-interaction-title"></h3>
+                <p id="script-interaction-description"></p>
+                <label id="script-interaction-field" for="script-interaction-input" hidden>
+                  <span id="script-interaction-label"></span>
+                  <input id="script-interaction-input" autocomplete="off">
+                </label>
+                <label id="script-interaction-choice-field" for="script-interaction-choice" hidden>
+                  <span id="script-interaction-choice-label">Scelta</span>
+                  <select id="script-interaction-choice"></select>
+                </label>
+                <div class="snippet-form-actions">
+                  <button type="button" id="script-interaction-cancel">Annulla esecuzione</button>
+                  <button type="button" id="script-interaction-no" hidden>No</button>
+                  <button type="button" id="script-interaction-ok">Continua</button>
+                </div>
               </dialog>
               <dialog class="snippet-dialog" id="expansion-editor-dialog" aria-labelledby="expansion-editor-title">
                 <h3 id="expansion-editor-title">Nuova espansione</h3>
@@ -2763,6 +2858,10 @@ ORDER BY created_at DESC;'>
     </main>
   </div>
 
+  <div class="script-demo-bubble" id="script-demo-bubble" role="status" aria-live="polite" hidden>
+    <strong>Notifica script</strong>
+    <p>Notifica temporanea dello script (demo).</p>
+  </div>
   <script>
     const navItems = [...document.querySelectorAll(".nav-item")];
     const pages = [...document.querySelectorAll(".page")];
@@ -4772,6 +4871,7 @@ ORDER BY created_at DESC;'>
     };
     const buddyScripts = [{
       name: "sample",
+      language: "js",
       description: "Esempio: argomenti, output e codice di uscita",
       source: `export async function main(args) {
   if (args.length === 0) {
@@ -4790,6 +4890,10 @@ ORDER BY created_at DESC;'>
     let commandExpansionSelection = 0;
     let editingBuddyScript = null;
     let scriptEditorOriginal = null;
+    let scriptEditorLanguage = "js";
+    let pendingDemoScript = null;
+    let activeDemoScript = null;
+    let demoFolders = [];
     let pendingBuddyScriptDelete = null;
     let commandExecSelection = 0;
     const settingsHotkeyActions = ["pause", "history", "capture", "command"];
@@ -4851,6 +4955,12 @@ ORDER BY created_at DESC;'>
     const scriptDiscardDialog = document.querySelector("#script-discard-dialog");
     const scriptEditor = document.querySelector("#script-editor");
     const scriptEditorError = document.querySelector("#script-editor-error");
+    const scriptConsentDialog = document.querySelector("#script-consent-dialog");
+    const scriptInteractionDialog = document.querySelector("#script-interaction-dialog");
+    // The dialogs are used from Buddybar while the Settings page is hidden.
+    document.body.append(scriptConsentDialog, scriptInteractionDialog);
+    const scriptDemoControls = document.querySelector("#script-demo-controls");
+    const scriptDemoFeedback = document.querySelector("#command-exec-feedback");
     const settingsShellToggle = document.querySelector("#setting-shell");
     const shellTerminalButtons = [...document.querySelectorAll("[data-shell-terminal]")];
     const scriptsToggle = document.querySelector("#setting-scripts");
@@ -4940,7 +5050,7 @@ ORDER BY created_at DESC;'>
     function renderBuddyScripts() {
       scriptManagerList.innerHTML = buddyScripts.map(script => `
         <div class="script-manager-item">
-          <span><strong>${settingsEscape(script.name)}</strong><small>${settingsEscape(script.description || "Nessuna descrizione")}</small></span>
+          <span><strong>${settingsEscape(script.name)} · ${script.language === "ps" ? "PowerShell 7" : "JavaScript"}</strong><small>${settingsEscape(script.description || "Nessuna descrizione")} · ${script.consent ? "Autorizzato" : "Consenso al prossimo avvio"}</small></span>
           <button type="button" data-script-edit="${settingsEscape(script.name)}">Modifica</button>
           <button type="button" data-script-delete="${settingsEscape(script.name)}" aria-label="Elimina ${settingsEscape(script.name)}">Elimina</button>
         </div>
@@ -5014,12 +5124,15 @@ ORDER BY created_at DESC;'>
       editingBuddyScript = script?.name ?? null;
       document.querySelector("#script-editor-title").textContent = script ? "Modifica script" : "Nuovo script";
       scriptEditor.reset();
+      scriptEditor.elements.language.value = script?.language ?? "js";
+      scriptEditorLanguage = scriptEditor.elements.language.value;
       scriptEditor.elements.name.value = script?.name ?? "";
       scriptEditor.elements.description.value = script?.description ?? "";
-      scriptEditor.elements.source.value = script?.source ?? `export async function main(args) {
-  console.log(args);
-  return 0;
-}`;
+      scriptEditor.elements.source.value = script?.source ?? 'export async function main(args) {\n  console.log(args);\n  return 0;\n}';
+      updateScriptLanguage(false);
+      document.querySelector("#script-editor-consent").textContent = script?.consent
+        ? "Autorizzato. Se modifichi il codice, il consenso verrà chiesto di nuovo."
+        : "Il consenso viene chiesto al primo avvio e dopo ogni modifica del codice.";
       scriptEditorOriginal = buddyScriptDraft();
       scriptEditorError.hidden = true;
       scriptEditorDialog.showModal();
@@ -5028,6 +5141,7 @@ ORDER BY created_at DESC;'>
 
     function buddyScriptDraft() {
       return JSON.stringify([
+        scriptEditor.elements.language.value,
         scriptEditor.elements.name.value,
         scriptEditor.elements.description.value,
         scriptEditor.elements.source.value
@@ -5044,21 +5158,26 @@ ORDER BY created_at DESC;'>
       const name = scriptEditor.elements.name.value.trim();
       const description = scriptEditor.elements.description.value.trim();
       const source = scriptEditor.elements.source.value;
+      const language = scriptEditor.elements.language.value;
       const duplicate = buddyScripts.some(script =>
         script.name.toLowerCase() === name.toLowerCase() && script.name !== editingBuddyScript);
       let error = "";
       if (!/^[A-Za-z0-9_-]+$/.test(name)) error = "Usa solo lettere, numeri, trattino o underscore.";
       else if (duplicate) error = "Esiste già uno script con questo nome.";
-      else if (!/export\s+(?:async\s+)?function\s+main\s*\(\s*args\s*\)/.test(source)) {
+      else if (language === "js" && !/export\s+(?:async\s+)?function\s+main\s*\(\s*args\s*\)/.test(source)) {
         error = "Il codice deve esportare una funzione main(args).";
-      }
+      } else if (language === "ps" && !source.trim()) error = "Inserisci il codice PowerShell.";
       if (error) {
         scriptEditorError.textContent = error;
         scriptEditorError.hidden = false;
         return;
       }
-      const script = { name, description, source };
       const index = buddyScripts.findIndex(item => item.name === editingBuddyScript);
+      const previous = buddyScripts[index];
+      const script = {
+        name, description, source, language,
+        consent: previous?.source === source && previous.language === language ? previous.consent : null
+      };
       if (index < 0) buddyScripts.push(script);
       else buddyScripts[index] = script;
       scriptEditorDialog.close();
@@ -5067,6 +5186,24 @@ ORDER BY created_at DESC;'>
         .find(button => button.dataset.scriptEdit === name)?.focus();
       renderBuddybarMode();
       showSettingsToast("Script salvato (demo)");
+    }
+
+    function updateScriptLanguage(changeTemplate = true) {
+      const language = scriptEditor.elements.language.value;
+      const powerShell = language === "ps";
+      document.querySelector("#script-source-label").textContent = powerShell ? "Codice PowerShell 7" : "Codice JavaScript";
+      document.querySelector("#script-source-hint").textContent = powerShell
+        ? "Gli argomenti arrivano come array di stringhe. PowerShell 7 deve essere installato."
+        : "Esporta main(args). Gli argomenti arrivano come array di stringhe.";
+      document.querySelector("#script-editor-warning").hidden = !powerShell;
+      const jsTemplate = 'export async function main(args) {\n  console.log(args);\n  return 0;\n}';
+      const psTemplate = 'param([string[]]$Arguments)\nWrite-Output "Script dimostrativo"';
+      if (changeTemplate && (!scriptEditor.elements.source.value.trim()
+        || scriptEditor.elements.source.value === (scriptEditorLanguage === "ps" ? psTemplate : jsTemplate))) {
+        scriptEditor.elements.source.value = powerShell
+          ? psTemplate : jsTemplate;
+      }
+      scriptEditorLanguage = language;
     }
 
     function requestBuddyScriptDelete(name) {
@@ -5351,7 +5488,9 @@ ORDER BY created_at DESC;'>
       commandShellFeedback.hidden = true;
       commandShellOutput.hidden = true;
       commandExecResults.hidden = expansion || !exec;
-      document.querySelector("#command-exec-feedback").hidden = true;
+      scriptDemoFeedback.hidden = true;
+      scriptDemoControls.hidden = true;
+      activeDemoScript = null;
       commandExpansionResults.hidden = !expansion;
       document.querySelector("#command-expansion-feedback").hidden = true;
       const matchingExpansions = expansion && settingsState.expansionEnabled
@@ -5377,8 +5516,8 @@ ORDER BY created_at DESC;'>
         commandExecSelection = Math.min(commandExecSelection, Math.max(0, matchingScripts.length - 1));
         commandExecList.innerHTML = matchingScripts.map((script, index) => `
           <button type="button" class="command-result command-exec-item${index === commandExecSelection ? " selected" : ""}" data-exec-name="${settingsEscape(script.name)}" aria-pressed="${index === commandExecSelection}">
-            <span class="command-app-icon shell" aria-hidden="true">JS</span>
-            <span class="command-result-copy"><strong><code>${settingsEscape(script.name)}</code></strong><small>${settingsEscape(script.description || "Script JavaScript")}${exec.args ? ` · argomenti: ${settingsEscape(exec.args)}` : ""}</small></span>
+            <span class="command-app-icon shell" aria-hidden="true">${script.language === "ps" ? "PS" : "JS"}</span>
+            <span class="command-result-copy"><strong><code>${settingsEscape(script.name)}</code></strong><small>${settingsEscape(script.description || (script.language === "ps" ? "Script PowerShell 7" : "Script JavaScript"))}${exec.args ? ` · argomenti: ${settingsEscape(exec.args)}` : ""}</small></span>
             ${index === commandExecSelection ? "<kbd>Invio</kbd>" : ""}
           </button>
         `).join("");
@@ -5445,9 +5584,91 @@ ORDER BY created_at DESC;'>
       if (button) runBuddyScript(button.dataset.execName, execRequest(commandSearch.value)?.args || "");
     });
     function runBuddyScript(name, args) {
-      const feedback = document.querySelector("#command-exec-feedback");
-      feedback.textContent = `Demo: eseguirebbe «${name}» nel terminale${args ? ` con argomenti: ${args}` : " senza argomenti"}. Il prototipo non esegue script.`;
-      feedback.hidden = false;
+      const script = buddyScripts.find(item => item.name === name);
+      if (!script) return;
+      pendingDemoScript = { script, args };
+      if (!script.consent) {
+        demoFolders = [];
+        document.querySelector("#script-consent-summary").textContent = `Primo avvio o codice modificato: «${name}» (${script.language === "ps" ? "PowerShell 7" : "JavaScript"}). Puoi rifiutare senza eseguire nulla.`;
+        document.querySelector("#script-consent-warning").hidden = script.language !== "ps";
+        document.querySelector("#script-consent-error").hidden = true;
+        document.querySelector("#script-consent-folder").value = "C:\\Demo";
+        renderDemoFolders();
+        scriptConsentDialog.showModal();
+        return;
+      }
+      startDemoScript();
+    }
+    function renderDemoFolders() {
+      document.querySelector("#script-consent-folders").textContent = demoFolders.length
+        ? `Cartelle (demo): ${demoFolders.join(" · ")}` : "Nessuna cartella aggiunta.";
+    }
+    function startDemoScript() {
+      activeDemoScript = pendingDemoScript;
+      pendingDemoScript = null;
+      scriptDemoControls.hidden = false;
+      const { script, args } = activeDemoScript;
+      scriptDemoFeedback.textContent = `Demo: «${script.name}» (${script.language === "ps" ? "PowerShell 7" : "JavaScript"})${args ? ` con argomenti: ${args}` : " senza argomenti"}. Nessun codice viene eseguito. Scegli un’API da simulare.`;
+      scriptDemoFeedback.hidden = false;
+    }
+    function stopDemoScript(message = "Esecuzione annullata (demo).") {
+      if (scriptInteractionDialog.open) scriptInteractionDialog.close();
+      activeDemoScript = null;
+      pendingDemoScript = null;
+      scriptDemoControls.hidden = true;
+      scriptDemoFeedback.textContent = message;
+      scriptDemoFeedback.hidden = false;
+    }
+    function demoInteraction(kind) {
+      if (!activeDemoScript) return;
+      if (kind === "notification") {
+        const bubble = document.querySelector("#script-demo-bubble");
+        bubble.hidden = false;
+        scriptDemoFeedback.textContent = "Notifica esterna in basso a destra, senza attivare un’altra finestra (demo).";
+        clearTimeout(demoInteraction.notificationTimer);
+        demoInteraction.notificationTimer = setTimeout(() => { bubble.hidden = true; }, 5000);
+        return;
+      }
+      if (["error", "timeout", "missing"].includes(kind)) {
+        stopDemoScript(kind === "missing"
+          ? "PowerShell 7 non disponibile: installa pwsh. Gli script JavaScript restano disponibili. (Demo)"
+          : kind === "timeout" ? "Timeout durante l’esecuzione, fuori dai dialoghi. (Demo)" : "Errore nello script; nessun dato è stato modificato. (Demo)");
+        return;
+      }
+      const descriptions = {
+        clipboard: ["Clipboard testuale", "Lettura e scrittura del testo negli appunti, senza conferma per ogni uso. Nessun appunto reale viene letto o scritto."],
+        file: ["File autorizzati", `Cartelle con pieno controllo tramite API Buddybar: ${(activeDemoScript.script.consent || []).join(", ")}. Nessun file reale viene aperto.`],
+        snippet: ["Scegli uno snippet", "Filtra e scegli uno snippet: lo script riceverebbe soltanto il contenuto selezionato."],
+        message: ["Messaggio", "Un messaggio informativo dello script; continua dopo la risposta."],
+        text: ["Input testo", "Lo script resta in attesa, senza consumare il timeout."],
+        password: ["Input password", "Il valore resta solo in memoria per questa esecuzione e non viene mostrato nell’output."],
+        confirm: ["Conferma", "Confermi questa operazione dimostrativa?"],
+        choice: ["Scegli un’opzione", "Seleziona un valore per riprendere lo script."]
+      };
+      const [title, description] = descriptions[kind];
+      document.querySelector("#script-interaction-title").textContent = title;
+      document.querySelector("#script-interaction-description").textContent = description;
+      const field = document.querySelector("#script-interaction-field");
+      const input = document.querySelector("#script-interaction-input");
+      const choiceField = document.querySelector("#script-interaction-choice-field");
+      field.hidden = !["text", "password", "snippet"].includes(kind);
+      choiceField.hidden = kind !== "choice" && kind !== "snippet";
+      input.type = kind === "password" ? "password" : "text";
+      input.value = "";
+      input.placeholder = kind === "snippet" ? "Cerca uno snippet…" : "";
+      document.querySelector("#script-interaction-label").textContent = kind === "snippet" ? "Cerca" : kind === "password" ? "Password" : "Risposta";
+      const choice = document.querySelector("#script-interaction-choice");
+      document.querySelector("#script-interaction-choice-label").textContent = kind === "snippet" ? "Snippet disponibili" : "Scelta";
+      choice.innerHTML = "";
+      (kind === "snippet"
+        ? [...document.querySelectorAll("#snippet-list .item-name")].map(node => node.textContent)
+        : ["Prima opzione", "Seconda opzione"])
+        .forEach(text => choice.add(new Option(text, text)));
+      document.querySelector("#script-interaction-ok").textContent = kind === "confirm" ? "Sì" : "Continua";
+      document.querySelector("#script-interaction-no").hidden = kind !== "confirm";
+      scriptInteractionDialog.dataset.kind = kind;
+      scriptInteractionDialog.showModal();
+      (field.hidden ? choiceField.hidden ? document.querySelector("#script-interaction-ok") : choice : input).focus();
     }
     commandShellAction.addEventListener("click", () => {
       if (commandShellAction.hidden) return;
@@ -5554,6 +5775,9 @@ ORDER BY created_at DESC;'>
       settingsTrySave(() => { settingsState.shellTerminal = button.dataset.shellTerminal; });
     }));
     document.querySelector("#script-new").addEventListener("click", () => openBuddyScriptEditor());
+    document.querySelector("#script-examples-demo").addEventListener("click", () =>
+      document.querySelector("#script-examples-note").hidden = false);
+    scriptEditor.elements.language.addEventListener("change", () => updateScriptLanguage());
     scriptManagerList.addEventListener("click", event => {
       const edit = event.target.closest("[data-script-edit]");
       const remove = event.target.closest("[data-script-delete]");
@@ -5581,6 +5805,71 @@ ORDER BY created_at DESC;'>
       document.querySelector("#script-delete-dialog").close();
     });
     document.querySelector("#script-delete-confirm").addEventListener("click", deleteBuddyScript);
+    document.querySelector("#script-consent-add").addEventListener("click", () => {
+      const folder = document.querySelector("#script-consent-folder").value.trim();
+      const error = document.querySelector("#script-consent-error");
+      if (!/^[A-Za-z]:\\[^<>:"|?*]+$/.test(folder)) {
+        error.textContent = "Inserisci un percorso dimostrativo assoluto, per esempio C:\\Demo.";
+        error.hidden = false;
+        return;
+      }
+      error.hidden = true;
+      if (!demoFolders.some(item => item.toLowerCase() === folder.toLowerCase())) demoFolders.push(folder);
+      renderDemoFolders();
+    });
+    document.querySelector("#script-consent-refuse").addEventListener("click", () => {
+      scriptConsentDialog.close();
+      stopDemoScript("Autorizzazione rifiutata. Lo script non è stato eseguito. (Demo)");
+    });
+    document.querySelector("#script-consent-approve").addEventListener("click", () => {
+      if (!demoFolders.length) document.querySelector("#script-consent-add").click();
+      if (!demoFolders.length) return;
+      pendingDemoScript.script.consent = [...demoFolders];
+      scriptConsentDialog.close();
+      renderBuddyScripts();
+      startDemoScript();
+    });
+    scriptConsentDialog.addEventListener("cancel", event => {
+      event.preventDefault();
+      document.querySelector("#script-consent-refuse").click();
+    });
+    document.querySelector("#script-demo-next").addEventListener("click", () =>
+      demoInteraction(document.querySelector("#script-demo-step").value));
+    document.querySelector("#script-demo-stop").addEventListener("click", () => stopDemoScript());
+    document.querySelector("#script-interaction-cancel").addEventListener("click", () =>
+      stopDemoScript("Dialogo annullato: esecuzione interrotta. (Demo)"));
+    document.querySelector("#script-interaction-no").addEventListener("click", () => {
+      scriptInteractionDialog.close();
+      scriptDemoFeedback.textContent = "Risposta: No (demo). Lo script può proseguire; il timeout era sospeso durante il dialogo.";
+    });
+    scriptInteractionDialog.addEventListener("cancel", event => {
+      event.preventDefault();
+      document.querySelector("#script-interaction-cancel").click();
+    });
+    document.querySelector("#script-interaction-input").addEventListener("input", event => {
+      if (scriptInteractionDialog.dataset.kind !== "snippet") return;
+      const choice = document.querySelector("#script-interaction-choice");
+      choice.replaceChildren(...[...document.querySelectorAll("#snippet-list .item-name")]
+        .map(node => node.textContent)
+        .filter(name => name.toLowerCase().includes(event.target.value.toLowerCase()))
+        .map(name => new Option(name, name)));
+    });
+    document.querySelector("#script-interaction-ok").addEventListener("click", () => {
+      const kind = scriptInteractionDialog.dataset.kind;
+      const selected = document.querySelector("#script-interaction-choice").selectedOptions[0];
+      if (kind === "snippet" && !selected) {
+        document.querySelector("#script-interaction-description").textContent = "Nessuno snippet corrisponde: scegli un altro nome o annulla.";
+        return;
+      }
+      const answer = kind === "password" ? "Password ricevuta solo in memoria (demo; valore non mostrato)."
+        : kind === "snippet" ? `Snippet «${selected.value}» selezionato (demo; contenuto non mostrato).`
+        : kind === "confirm" ? "Confermato (demo)."
+        : kind === "choice" ? `Scelta: ${selected.value} (demo).`
+        : kind === "text" ? "Risposta ricevuta (demo)." : "Dialogo completato (demo).";
+      document.querySelector("#script-interaction-input").value = "";
+      scriptInteractionDialog.close();
+      scriptDemoFeedback.textContent = `${answer} L’attesa del dialogo non consuma il timeout.`;
+    });
     for (const [id, key] of [["expansion-date-format", "expansionDateFormat"], ["expansion-time-format", "expansionTimeFormat"]]) {
       document.getElementById(id).addEventListener("change", event => {
         settingsTrySave(() => { settingsState[key] = event.target.value; });

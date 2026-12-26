@@ -94,6 +94,27 @@ examples. Press Enter to run the selected script. For example,
 worker with a five-second limit, so script code does not block Buddybar. The
 database seeds `sample` once; source is encrypted at rest, and deleting the
 sample does not recreate it on restart.
+New scripts request approval before their first run and again if their source
+changes. Existing JavaScript scripts continue to run after migration without
+new permissions; use **Revoca permessi** and approve again to grant them new
+Buddybar APIs. An approved script can call `buddy.clipboard.readText()` and
+`buddy.clipboard.writeText(text)`; these use the system text clipboard without
+per-call prompts. The five-second execution budget pauses while an API call
+waits for Buddybar. `buddy.notify("message")` shows a temporary, non-activating
+bubble in the lower-right corner of the foreground monitor for five seconds,
+without adding it to the script output or Windows notification history. During
+approval, paste the paths of one or more existing folders and select **Aggiungi**
+for each; they are optional. The displayed numbers identify folders in the
+script's file APIs: `buddy.files.readText(0, "notes.txt")`,
+`buddy.files.writeText(0, "notes.txt", "hello")`,
+`buddy.files.list(0, "subfolder")` (or `buddy.files.list(0)` for the root),
+`buddy.files.createDir(0, "subfolder")`, `buddy.files.removeFile(0, "notes.txt")`,
+`buddy.files.removeDir(0, "subfolder")`, and
+`buddy.files.rename(0, "old.txt", "new.txt")`. Paths are relative to the selected
+folder; attempts to escape it, including through links, are rejected. Text
+files and writes are limited to 256 KiB. **Revoca permessi** in script settings
+removes the approved folders and prompts again on the next run. Snippet
+selection, dialogs and PowerShell execution are not yet available in the real app.
 The script editor shows line numbers (up to 10,000 lines) and supports
 Tab/Shift+Tab indentation, automatic indentation after Enter and undo for the
 last 16 assisted edits. Syntax coloring and full assisted-edit redo are not
@@ -103,6 +124,12 @@ available in Slint's plain-text input.
 merge it into `main` yet. The simulated debug smoke suite covers search,
 selection, clipboard-only restore, snippet and text expansion delivery and
 cancellation after a focus change, and Shell and Script routing and settings.
+On 2026-12-25 the user confirmed on Windows that a new JavaScript script
+requested consent, refusal prevented execution, clipboard text read/write
+worked after approval, and changing its source requested consent again.
+The user approved the separate, smaller, rounded notification bubble on the
+Windows desktop. Folder selection and file management still need a desktop
+check; the debug driver simulates script execution and does not touch files.
 Before finishing the feature, verify that Shell opens a visible terminal and
 leaves it open after execution.
 On a Windows system with WSL, also verify the default distribution, inline
@@ -392,7 +419,8 @@ with `cmd`:
 | `action` (Shell settings) | `name` = `settings-toggle-buddybar-shell` or `settings-set-buddybar-shell-terminal` (`index` 0 PowerShell, 1 CMD, 2 WSL) | changes the Buddybar Shell preferences |
 | `action` (simulate Shell launch failure) | `name` = `buddybar-shell-unavailable`, `index` = 1 to fail or 0 to restore | simulates a missing shell executable for both routes |
 | `action` (Shell prefixes) | `name` = `settings-set-buddybar-shell-prefix`, `index` (0 inline, 1 terminal), `text` | saves the prefix if it is valid |
-| `action` (Script settings) | `name` = `settings-toggle-buddybar-scripts`, `settings-set-buddybar-script-prefix` (`text`), `settings-new-script`, or `settings-cancel-script` | toggles script routing, saves a non-colliding prefix, or opens/cancels a synthetic editor draft |
+| `action` (Script settings) | `name` = `settings-toggle-buddybar-scripts`, `settings-set-buddybar-script-prefix` (`text`), `settings-new-script`, `settings-edit-script` (`index`), `settings-save-script` (`text` name, `text2` source), or `settings-cancel-script` | toggles script routing, saves a non-colliding prefix, or edits a synthetic script draft |
+| `action` (Script consent) | `name` = `buddybar-script-add-folder` (`text` path), `buddybar-script-remove-folder` (`index`), `buddybar-script-approve` (optional `text` path), `buddybar-script-refuse`, or `settings-revoke-script-permissions` (`index`) | changes pending folder permissions or revokes consent; debug mode records execution without accessing files |
 | `action` (text expansion) | `name` = `settings-toggle-expansion`, `settings-set-expansion-date-format` (`index` 0 short, 1 ISO, 2 long), `settings-set-expansion-time-format` (`index` 0 24-hour, 1 12-hour), `settings-new-expansion`, `settings-edit-expansion` (`index`), `settings-save-expansion` (`text` name, `text2` content), `settings-cancel-expansion`, `settings-delete-expansion` (`index`), `settings-confirm-expansion-delete`, or `settings-cancel-expansion-delete` | enables/disables expansions and configures formats and CRUD in the synthetic settings flow; content is not returned in `/state` |
 | `focus` (Script editor) | `field` = `script-source` | focuses the editor so `key` exercises Tab, Shift+Tab, Enter and Undo without running a worker |
 | `wait` | `ms` | lets real timers (configured preview delay, 10 ms delivery) run |

@@ -1,6 +1,6 @@
 use crate::{
     app::{self, Action, Key, MonitorState, Session, WindowId},
-    buddybar_script,
+    buddybar_script, script_files,
     shortcuts::{self, Key as ShortcutKey, KeyEvent, NamedKey},
     ui::{
         self, BuddybarRowView, BuddybarShellView, CatalogEditorView, CatalogProfileRowView,
@@ -39,17 +39,22 @@ use std::{
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     time::{Duration, Instant},
 };
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, GlobalFree, HINSTANCE, HLOCAL, HWND, LPARAM, LRESULT, LocalFree,
-    POINT, RECT, SetLastError, WIN32_ERROR, WPARAM,
+    COLORREF, CloseHandle, ERROR_CLASS_ALREADY_EXISTS, GetLastError, GlobalFree, HINSTANCE, HLOCAL,
+    HWND, LPARAM, LRESULT, LocalFree, POINT, RECT, SetLastError, WIN32_ERROR, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
-    GetMonitorInfoW, GetObjectW, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
-    MonitorFromWindow, ReleaseDC,
+    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CLEARTYPE_QUALITY,
+    CLIP_DEFAULT_PRECIS, CreateFontW, CreateRoundRectRgn, CreateSolidBrush, DEFAULT_CHARSET,
+    DEFAULT_PITCH, DIB_RGB_COLORS, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_WORDBREAK,
+    DeleteObject, DrawTextW, EndPaint, FillRect, GetDC, GetDIBits, GetMonitorInfoW, GetObjectW,
+    HGDIOBJ, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    MonitorFromWindow, OUT_DEFAULT_PRECIS, PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode,
+    SetTextColor, SetWindowRgn, TRANSPARENT,
 };
 use windows::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
@@ -74,6 +79,7 @@ use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY,
     OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
     KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, SetFocus, ToUnicodeEx,
@@ -89,18 +95,19 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
     DestroyMenu, DestroyWindow, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, GA_ROOT,
-    GWL_EXSTYLE, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetIconInfo,
-    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HC_ACTION, HHOOK, HICON,
-    HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICONINFO, IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT,
-    LoadIconW, MF_STRING, MSLLHOOKSTRUCT, OBJID_WINDOW, PostMessageW, SPI_GETCLIENTAREAANIMATION,
-    SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW,
-    ShowWindow, SystemParametersInfoW, TPM_RETURNCMD, TrackPopupMenu, UnhookWindowsHookEx,
-    WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NULL,
+    GWL_EXSTYLE, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow,
+    GetIconInfo, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HC_ACTION, HHOOK,
+    HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICONINFO, IDI_APPLICATION, IsWindow,
+    KBDLLHOOKSTRUCT, LoadIconW, MA_NOACTIVATE, MF_STRING, MSLLHOOKSTRUCT, OBJID_WINDOW,
+    PostMessageW, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE,
+    SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW, TPM_RETURNCMD,
+    TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NULL, WM_PAINT,
     WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW,
-    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     WindowFromPoint,
 };
 
@@ -147,6 +154,8 @@ struct Runtime {
     buddybar_targets: Vec<BuddybarTarget>,
     buddybar_shell_launch_failed: bool,
     buddybar_inline_shell: Option<InlineShell>,
+    buddybar_running_script_id: Option<i64>,
+    buddybar_pending_script: Option<PendingScriptConsent>,
     buddybar_apps: Vec<InstalledApp>,
     buddybar_apps_loaded: bool,
     buddybar_apps_loading: bool,
@@ -274,7 +283,38 @@ enum InlineShell {
     Finished(Result<shell::Output, ()>),
 }
 
+struct PendingScriptConsent {
+    id: i64,
+    name: String,
+    source: String,
+    args: Vec<String>,
+    folders: Vec<String>,
+    folder_error: String,
+}
+
+fn add_pending_script_folder(pending: &mut PendingScriptConsent, input: &str) -> bool {
+    pending.folder_error.clear();
+    match Path::new(input).canonicalize() {
+        Ok(path) if path.is_dir() => {
+            let folder = script_files::normalize_path_text(&path.to_string_lossy());
+            if !pending
+                .folders
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&folder))
+            {
+                pending.folders.push(folder);
+            }
+            true
+        }
+        _ => {
+            pending.folder_error = crate::lang::t("Scegli una cartella esistente.").into();
+            false
+        }
+    }
+}
+
 fn cancel_inline_shell(runtime: &mut Runtime) {
+    runtime.buddybar_running_script_id = None;
     if let Some(InlineShell::Running(cancelled)) = runtime.buddybar_inline_shell.take() {
         cancelled.store(true, Ordering::Relaxed);
     }
@@ -471,6 +511,12 @@ struct Tray {
     icon: HICON,
 }
 
+struct ScriptNotification {
+    hwnd: HWND,
+    text: String,
+    dpi: u32,
+}
+
 thread_local! {
     static PREVIEW_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static BOOT_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
@@ -483,6 +529,8 @@ thread_local! {
     static WRITER_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
+    static SCRIPT_NOTIFICATION: RefCell<Option<ScriptNotification>> = const { RefCell::new(None) };
+    static SCRIPT_NOTIFICATION_TIMER: RefCell<slint::Timer> = RefCell::new(slint::Timer::default());
     static PICKER_HOOK: RefCell<Option<HHOOK>> = const { RefCell::new(None) };
     static PICKER_LEFT_DOWN: Cell<bool> = const { Cell::new(false) };
     static PICKER_RIGHT_DOWN: Cell<bool> = const { Cell::new(false) };
@@ -638,6 +686,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             buddybar_targets: Vec::new(),
             buddybar_shell_launch_failed: false,
             buddybar_inline_shell: None,
+            buddybar_running_script_id: None,
+            buddybar_pending_script: None,
             buddybar_apps: Vec::new(),
             buddybar_apps_loaded: false,
             buddybar_apps_loading: false,
@@ -3130,6 +3180,38 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
             }
         }),
         49 => with_runtime(|runtime| runtime.settings_script_delete_id = None),
+        60 => {
+            let refresh = with_runtime(|runtime| {
+                if let Ok(index) = usize::try_from(index)
+                    && let Ok(Some(script)) = runtime
+                        .history
+                        .buddybar_scripts()
+                        .map(|scripts| scripts.into_iter().nth(index))
+                {
+                    match runtime.history.revoke_script_apis(script.id) {
+                        Ok(true) => {
+                            if runtime.buddybar_running_script_id == Some(script.id) {
+                                cancel_inline_shell(runtime);
+                            }
+                            if runtime
+                                .buddybar_pending_script
+                                .as_ref()
+                                .is_some_and(|pending| pending.id == script.id)
+                            {
+                                runtime.buddybar_pending_script = None;
+                            }
+                            return runtime.buddybar_visible;
+                        }
+                        Ok(false) => {}
+                        Err(_) => runtime.settings_error = settings_save_error().into(),
+                    }
+                }
+                false
+            });
+            if refresh {
+                refresh_buddybar_view();
+            }
+        }
         50 | 51 => {
             let (key, value) = if action == 50 {
                 (
@@ -6034,6 +6116,7 @@ fn resume_monitor() {
 fn exit_application() {
     close_history();
     close_settings();
+    hide_script_notification();
     pause_monitor();
     with_runtime(|runtime| runtime.monitor.exit());
     remove_tray();
@@ -6591,6 +6674,282 @@ fn position_buddybar(hwnd: HWND, destination: Option<WindowId>) {
     }
 }
 
+fn notification_origin(work: RECT, width: i32, height: i32) -> POINT {
+    POINT {
+        x: work
+            .right
+            .saturating_sub(width)
+            .saturating_sub(16)
+            .max(work.left),
+        y: work
+            .bottom
+            .saturating_sub(height)
+            .saturating_sub(16)
+            .max(work.top),
+    }
+}
+
+const SCRIPT_NOTIFICATION_WIDTH: i32 = 340;
+const SCRIPT_NOTIFICATION_HEIGHT: i32 = 112;
+
+fn notification_pixels(value: i32, dpi: u32) -> i32 {
+    ((i64::from(value) * i64::from(dpi)) / 96).clamp(1, i64::from(i32::MAX)) as i32
+}
+
+unsafe extern "system" fn script_notification_window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_NCDESTROY => {
+            SCRIPT_NOTIFICATION.with(|slot| {
+                let same_window = slot
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|notification| notification.hwnd == hwnd);
+                if same_window {
+                    slot.borrow_mut().take();
+                }
+            });
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
+        WM_PAINT => {
+            let content = SCRIPT_NOTIFICATION.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .filter(|notification| notification.hwnd == hwnd)
+                    .map(|notification| (notification.text.clone(), notification.dpi))
+            });
+            let mut paint = PAINTSTRUCT::default();
+            let dc = unsafe { BeginPaint(hwnd, &mut paint) };
+            if dc.0.is_null() {
+                return LRESULT(0);
+            }
+            let mut area = RECT::default();
+            if unsafe { GetClientRect(hwnd, &mut area) }.is_ok() {
+                let background = unsafe { CreateSolidBrush(COLORREF(0x001d1411)) };
+                let accent = unsafe { CreateSolidBrush(COLORREF(0x00ffaf9e)) };
+                if !background.0.is_null() {
+                    unsafe {
+                        FillRect(dc, &area, background);
+                        let _ = DeleteObject(HGDIOBJ(background.0));
+                    }
+                }
+                if !accent.0.is_null() {
+                    let stripe = RECT {
+                        right: notification_pixels(3, content.as_ref().map_or(96, |(_, dpi)| *dpi)),
+                        ..area
+                    };
+                    unsafe {
+                        FillRect(dc, &stripe, accent);
+                        let _ = DeleteObject(HGDIOBJ(accent.0));
+                    }
+                }
+                if let Some((text, dpi)) = content {
+                    let font = unsafe {
+                        CreateFontW(
+                            -notification_pixels(16, dpi),
+                            0,
+                            0,
+                            0,
+                            400,
+                            0,
+                            0,
+                            0,
+                            DEFAULT_CHARSET,
+                            OUT_DEFAULT_PRECIS,
+                            CLIP_DEFAULT_PRECIS,
+                            CLEARTYPE_QUALITY,
+                            DEFAULT_PITCH.0 as u32,
+                            windows::core::w!("Segoe UI"),
+                        )
+                    };
+                    let previous_font = if font.0.is_null() {
+                        None
+                    } else {
+                        Some(unsafe { SelectObject(dc, HGDIOBJ(font.0)) })
+                    };
+                    unsafe {
+                        SetBkMode(dc, TRANSPARENT);
+                        SetTextColor(dc, COLORREF(0x00ffaf9e));
+                    }
+                    let left = notification_pixels(16, dpi);
+                    let mut title_area = RECT {
+                        left,
+                        top: notification_pixels(10, dpi),
+                        right: area.right - left,
+                        bottom: notification_pixels(36, dpi),
+                    };
+                    let mut title: Vec<u16> =
+                        crate::lang::t("Notifica script").encode_utf16().collect();
+                    unsafe {
+                        DrawTextW(dc, &mut title, &mut title_area, DT_NOPREFIX | DT_SINGLELINE);
+                        SetTextColor(dc, COLORREF(0x00f8fff0));
+                    }
+                    let mut message_area = RECT {
+                        left,
+                        top: notification_pixels(38, dpi),
+                        right: area.right - left,
+                        bottom: area.bottom - notification_pixels(10, dpi),
+                    };
+                    let mut body: Vec<u16> = text.encode_utf16().collect();
+                    unsafe {
+                        DrawTextW(
+                            dc,
+                            &mut body,
+                            &mut message_area,
+                            DT_NOPREFIX | DT_WORDBREAK | DT_END_ELLIPSIS,
+                        );
+                        if let Some(previous_font) = previous_font {
+                            SelectObject(dc, previous_font);
+                            let _ = DeleteObject(HGDIOBJ(font.0));
+                        }
+                    }
+                }
+            }
+            unsafe {
+                let _ = EndPaint(hwnd, &paint);
+            }
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+fn hide_script_notification() {
+    SCRIPT_NOTIFICATION.with(|slot| {
+        if let Some(notification) = slot.borrow_mut().as_mut() {
+            notification.text = String::new();
+            unsafe {
+                let _ = ShowWindow(notification.hwnd, SW_HIDE);
+            }
+        }
+    });
+}
+
+fn show_script_notification(text: &str) -> Result<(), ()> {
+    if ui::is_headless() {
+        return Ok(());
+    }
+    let result = (|| {
+        let foreground = unsafe { GetForegroundWindow() };
+        let monitor = unsafe { MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST) };
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if monitor.0.is_null() || !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+            return Err(());
+        }
+        let mut dpi_x = 96;
+        let mut dpi_y = 96;
+        let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
+        let dpi = dpi_x.max(96);
+        let width = notification_pixels(SCRIPT_NOTIFICATION_WIDTH, dpi).min(
+            (info.rcWork.right - info.rcWork.left)
+                .saturating_sub(32)
+                .max(1),
+        );
+        let height = notification_pixels(SCRIPT_NOTIFICATION_HEIGHT, dpi).min(
+            (info.rcWork.bottom - info.rcWork.top)
+                .saturating_sub(32)
+                .max(1),
+        );
+        let position = notification_origin(info.rcWork, width, height);
+        let hwnd = SCRIPT_NOTIFICATION.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if let Some(notification) = slot.as_mut()
+                && unsafe { IsWindow(Some(notification.hwnd)) }.as_bool()
+            {
+                notification.text = text.to_owned();
+                notification.dpi = dpi;
+                return Ok(notification.hwnd);
+            }
+            slot.take();
+            let instance = unsafe { GetModuleHandleW(None) }.map_err(|_| ())?;
+            let class_name = windows::core::w!("ShortcutBuddyScriptNotification");
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(script_notification_window_proc),
+                hInstance: HINSTANCE(instance.0),
+                lpszClassName: class_name,
+                ..Default::default()
+            };
+            if unsafe { windows::Win32::UI::WindowsAndMessaging::RegisterClassW(&class) } == 0
+                && unsafe { GetLastError() } != ERROR_CLASS_ALREADY_EXISTS
+            {
+                return Err(());
+            }
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                    class_name,
+                    windows::core::w!("ShortcutBuddy"),
+                    WS_POPUP,
+                    position.x,
+                    position.y,
+                    width,
+                    height,
+                    None,
+                    None,
+                    Some(HINSTANCE(instance.0)),
+                    None,
+                )
+            }
+            .map_err(|_| ())?;
+            *slot = Some(ScriptNotification {
+                hwnd,
+                text: text.to_owned(),
+                dpi,
+            });
+            Ok::<HWND, ()>(hwnd)
+        })?;
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                position.x,
+                position.y,
+                width,
+                height,
+                SWP_NOACTIVATE,
+            )
+            .map_err(|_| ())?;
+            let corner = notification_pixels(18, dpi).min(width).min(height);
+            let region = CreateRoundRectRgn(0, 0, width, height, corner, corner);
+            if region.0.is_null() {
+                return Err(());
+            }
+            if SetWindowRgn(hwnd, Some(region), true) == 0 {
+                let _ = DeleteObject(HGDIOBJ(region.0));
+                return Err(());
+            }
+            let _ = InvalidateRect(Some(hwnd), None, true);
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            if GetForegroundWindow() == hwnd {
+                if !foreground.0.is_null() {
+                    let _ = SetForegroundWindow(foreground);
+                }
+                return Err(());
+            }
+        }
+        SCRIPT_NOTIFICATION_TIMER.with(|timer| {
+            timer.borrow().start(
+                slint::TimerMode::SingleShot,
+                Duration::from_secs(5),
+                hide_script_notification,
+            );
+        });
+        Ok(())
+    })();
+    if result.is_err() {
+        hide_script_notification();
+    }
+    result
+}
+
 fn close_buddybar() {
     with_runtime(|runtime| {
         runtime.buddybar_visible = false;
@@ -6598,6 +6957,7 @@ fn close_buddybar() {
         runtime.buddybar_targets.clear();
         runtime.buddybar_selected = 0;
         runtime.buddybar_shell_launch_failed = false;
+        runtime.buddybar_pending_script = None;
         cancel_inline_shell(runtime);
         runtime.history_destination = None;
     });
@@ -6971,6 +7331,11 @@ fn buddybar_shell_view(runtime: &Runtime, message: &str) -> BuddybarShellView {
         .into(),
         ..Default::default()
     };
+    if let Some(pending) = &runtime.buddybar_pending_script {
+        view.consent_name = pending.name.clone();
+        view.consent_folders = pending.folders.clone();
+        view.consent_error = pending.folder_error.clone();
+    }
     match &runtime.buddybar_inline_shell {
         Some(InlineShell::Running(_)) => {
             view.status = t("In esecuzione…").into();
@@ -7038,6 +7403,64 @@ fn buddybar_shell_row(
 fn handle_buddybar_action(action: i32, index: i32, text: slint::SharedString) {
     match action {
         0 => close_buddybar(),
+        5 => {
+            let pending = with_runtime(|runtime| {
+                let mut pending = runtime.buddybar_pending_script.take()?;
+                if !text.is_empty() && !add_pending_script_folder(&mut pending, text.as_str()) {
+                    runtime.buddybar_pending_script = Some(pending);
+                    return None;
+                }
+                let current = runtime
+                    .history
+                    .buddybar_scripts()
+                    .ok()?
+                    .into_iter()
+                    .find(|script| script.id == pending.id)?;
+                if current.source != pending.source
+                    || current.language != crate::storage::ScriptLanguage::JavaScript
+                {
+                    return None;
+                }
+                if runtime
+                    .history
+                    .approve_script(pending.id, &pending.folders)
+                    .ok()?
+                {
+                    Some(pending)
+                } else {
+                    None
+                }
+            });
+            if let Some(pending) = pending {
+                start_buddybar_script(pending.id, pending.args);
+            } else {
+                refresh_buddybar_view();
+            }
+        }
+        6 => {
+            with_runtime(|runtime| runtime.buddybar_pending_script = None);
+            refresh_buddybar_view();
+        }
+        7 => {
+            with_runtime(|runtime| {
+                let Some(pending) = runtime.buddybar_pending_script.as_mut() else {
+                    return;
+                };
+                add_pending_script_folder(pending, text.as_str());
+            });
+            refresh_buddybar_view();
+        }
+        8 => {
+            with_runtime(|runtime| {
+                if let Some(pending) = runtime.buddybar_pending_script.as_mut()
+                    && index >= 0
+                    && (index as usize) < pending.folders.len()
+                {
+                    pending.folders.remove(index as usize);
+                }
+            });
+            refresh_buddybar_view();
+        }
         1 => {
             with_runtime(|runtime| {
                 runtime.buddybar_query = text.to_string();
@@ -7360,6 +7783,7 @@ fn start_inline_shell(command: String) {
         }
         let cancelled = Arc::new(AtomicBool::new(false));
         runtime.buddybar_inline_shell = Some(InlineShell::Running(cancelled.clone()));
+        runtime.buddybar_running_script_id = None;
         Some((runtime.settings.buddybar_shell_terminal, cancelled))
     }) else {
         return;
@@ -7389,7 +7813,7 @@ fn start_inline_shell(command: String) {
 }
 
 fn start_buddybar_script(id: i64, args: Vec<String>) {
-    let Some((_name, source, token)) = with_runtime(|runtime| {
+    let Some((_name, source, api_approved, folders, token)) = with_runtime(|runtime| {
         if !runtime.settings.buddybar_scripts_enabled
             || matches!(runtime.buddybar_inline_shell, Some(InlineShell::Running(_)))
         {
@@ -7401,10 +7825,32 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
             .ok()?
             .into_iter()
             .find(|script| script.id == id)?;
+        if script.language != crate::storage::ScriptLanguage::JavaScript {
+            return None;
+        }
+        if !script.approved {
+            runtime.buddybar_pending_script = Some(PendingScriptConsent {
+                id,
+                name: script.name,
+                source: script.source,
+                args: args.clone(),
+                folders: Vec::new(),
+                folder_error: String::new(),
+            });
+            return None;
+        }
         let token = Arc::new(AtomicBool::new(false));
         runtime.buddybar_inline_shell = Some(InlineShell::Running(token.clone()));
-        Some((script.name, script.source, token))
+        runtime.buddybar_running_script_id = Some(id);
+        Some((
+            script.name,
+            script.source,
+            script.api_approved,
+            script.folders,
+            token,
+        ))
     }) else {
+        refresh_buddybar_view();
         return;
     };
 
@@ -7424,8 +7870,83 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
     if std::thread::Builder::new()
         .name("buddybar-script".into())
         .spawn(move || {
+            let host_token = worker_token.clone();
             let result = Ok(
-                match buddybar_script::invoke_worker(&source, &args, &worker_token) {
+                match buddybar_script::invoke_worker(
+                    &source,
+                    &args,
+                    &worker_token,
+                    api_approved,
+                    move |operation, data| {
+                        if host_token.load(Ordering::Relaxed) {
+                            return Err("Script cancelled.".into());
+                        }
+                        if operation.starts_with("files.") {
+                            return if api_approved {
+                                script_files::handle(&folders, operation, data)
+                            } else {
+                                Err("Authorize this script's Buddybar APIs before using them."
+                                    .into())
+                            };
+                        }
+                        let operation = operation.to_owned();
+                        let data = data.map(str::to_owned);
+                        let (sender, receiver) = mpsc::channel();
+                        let ui_token = host_token.clone();
+                        slint::invoke_from_event_loop(move || {
+                            let result = if ui_token.load(Ordering::Relaxed) {
+                                Err("Script cancelled.".into())
+                            } else {
+                                match operation.as_str() {
+                                    "clipboard.readText" => match read_clipboard_text(None) {
+                                        Some(text) if text.len() <= 256 * 1024 => Ok(Some(text)),
+                                        Some(_) => Err("Clipboard text is too large.".into()),
+                                        None => Ok(None),
+                                    },
+                                    "clipboard.writeText" => data
+                                        .as_deref()
+                                        .filter(|text| text.len() <= 256 * 1024)
+                                        .ok_or_else(|| "Invalid clipboard text.".to_owned())
+                                        .and_then(|text| {
+                                            app_clipboard_write(text).map(|()| None).map_err(|()| {
+                                                "Could not write clipboard.".to_owned()
+                                            })
+                                        }),
+                                    "notify" => data
+                                        .as_deref()
+                                        .filter(|text| {
+                                            !text.trim().is_empty()
+                                                && text.chars().count() <= 250
+                                                && !text.chars().any(char::is_control)
+                                        })
+                                        .ok_or_else(|| "Invalid notification text.".to_owned())
+                                        .and_then(|text| {
+                                            show_script_notification(text).map(|()| None).map_err(
+                                                |_| {
+                                                    "Could not show script notification.".to_owned()
+                                                },
+                                            )
+                                        }),
+                                    _ => Err("Unknown Buddybar API.".into()),
+                                }
+                            };
+                            let _ = sender.send(result);
+                        })
+                        .map_err(|_| "Buddybar is unavailable.".to_owned())?;
+                        loop {
+                            if host_token.load(Ordering::Relaxed) {
+                                return Err("Script cancelled.".into());
+                            }
+                            match receiver.recv_timeout(Duration::from_millis(50)) {
+                                Ok(result) => return result,
+                                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                                    return Err("Buddybar is unavailable.".into());
+                                }
+                                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                            }
+                        }
+                    },
+                ) {
                     Ok(output) => shell::Output {
                         text: output.text,
                         exit_code: output.exit_code,
@@ -7457,6 +7978,7 @@ fn finish_inline_shell(token: &Arc<AtomicBool>, result: Result<shell::Output, ()
     let updated = with_runtime(|runtime| match &runtime.buddybar_inline_shell {
         Some(InlineShell::Running(current)) if Arc::ptr_eq(current, token) => {
             runtime.buddybar_inline_shell = Some(InlineShell::Finished(result));
+            runtime.buddybar_running_script_id = None;
             true
         }
         _ => false,
@@ -11090,6 +11612,29 @@ mod tests {
             (bounds.left, bounds.top, bounds.right, bounds.bottom),
             (-1613, 190, -308, 890)
         );
+    }
+
+    #[test]
+    fn notification_origin_handles_negative_and_small_work_areas() {
+        assert_eq!(notification_pixels(SCRIPT_NOTIFICATION_WIDTH, 144), 510);
+        assert_eq!(notification_pixels(SCRIPT_NOTIFICATION_HEIGHT, 144), 168);
+        let negative = RECT {
+            left: -1920,
+            top: 40,
+            right: 0,
+            bottom: 1040,
+        };
+        let position = notification_origin(negative, 410, 164);
+        assert_eq!((position.x, position.y), (-426, 860));
+
+        let small = RECT {
+            left: 100,
+            top: 200,
+            right: 400,
+            bottom: 300,
+        };
+        let position = notification_origin(small, 410, 164);
+        assert_eq!((position.x, position.y), (100, 200));
     }
 
     #[test]

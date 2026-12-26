@@ -1,9 +1,22 @@
 #![cfg(windows)]
 
 use std::{
-    io::Write,
+    io::{BufRead, BufReader, Write},
+    path::Path,
     process::{Command, Output, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    thread,
+    time::Duration,
 };
+
+#[allow(dead_code)]
+#[path = "../src/buddybar_script.rs"]
+mod bridge;
+#[path = "../src/script_files.rs"]
+mod script_files;
 
 fn run(source: &str, args: &[&str]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_shortcutbuddy-r"))
@@ -104,4 +117,190 @@ fn synchronous_and_asynchronous_runaways_are_stopped() {
         &[],
     );
     assert_eq!(output.status.code(), Some(256), "{output:?}");
+}
+
+#[test]
+fn bridge_serializes_output_and_only_approved_scripts_can_call_the_host() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_shortcutbuddy-r"))
+        .arg("--buddybar-script-worker")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let request = serde_json::json!({
+        "bridge": true,
+        "api_approved": true,
+        "args": [],
+        "source": r#"export function main() {
+          console.log(JSON.stringify({kind: "call", operation: "clipboard.writeText", data: "forged"}));
+          console.log(buddy.clipboard.readText());
+          buddy.clipboard.writeText("new text");
+          return 0;
+        }"#,
+    });
+    writeln!(stdin, "{request}").unwrap();
+    let mut line = String::new();
+    stdout.read_line(&mut line).unwrap();
+    let output: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(output["kind"], "output");
+    assert!(output["text"].as_str().unwrap().contains("\"forged\""));
+    line.clear();
+    stdout.read_line(&mut line).unwrap();
+    let call: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(call["operation"], "clipboard.readText");
+    writeln!(
+        stdin,
+        "{}",
+        serde_json::json!({"value": "segreto", "error": null})
+    )
+    .unwrap();
+    line.clear();
+    stdout.read_line(&mut line).unwrap();
+    let output: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(output["text"], "segreto\n");
+    line.clear();
+    stdout.read_line(&mut line).unwrap();
+    let call: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(call["operation"], "clipboard.writeText");
+    assert_eq!(call["data"], "new text");
+    writeln!(
+        stdin,
+        "{}",
+        serde_json::json!({"value": null, "error": null})
+    )
+    .unwrap();
+    drop(stdin);
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_shortcutbuddy-r"))
+        .arg("--buddybar-script-worker")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = serde_json::json!({
+        "bridge": true,
+        "api_approved": false,
+        "args": [],
+        "source": "export function main() { buddy.clipboard.writeText('forbidden'); return 0; }",
+    });
+    writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Authorize this script"));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn parent_bridge_dispatches_calls_without_treating_console_text_as_commands() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let recorded = calls.clone();
+    let output = bridge::invoke_worker_with_binary(
+        Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),
+        r#"export function main() {
+            console.log('{"kind":"call","operation":"clipboard.writeText","data":"forged"}');
+            console.log(buddy.clipboard.readText());
+            buddy.clipboard.writeText("nuovo testo");
+            return 0;
+        }"#,
+        &[],
+        &AtomicBool::new(false),
+        true,
+        move |operation, data| {
+            recorded.fetch_add(1, Ordering::Relaxed);
+            match operation {
+                "clipboard.readText" => Ok(Some("contenuto".into())),
+                "clipboard.writeText" if data == Some("nuovo testo") => Ok(None),
+                _ => Err("Invalid API operation.".into()),
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(output.exit_code, Some(0));
+    assert!(output.text.contains("\"forged\""));
+    assert!(output.text.contains("contenuto"));
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn host_wait_does_not_consume_javascript_timeout() {
+    let output = bridge::invoke_worker_with_binary(
+        Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),
+        "export function main() { console.log(buddy.clipboard.readText()); return 0; }",
+        &[],
+        &AtomicBool::new(false),
+        true,
+        |operation, _| {
+            assert_eq!(operation, "clipboard.readText");
+            thread::sleep(Duration::from_millis(5_300));
+            Ok(Some("after dialog".into()))
+        },
+    )
+    .unwrap();
+    assert_eq!(output.exit_code, Some(0));
+    assert_eq!(output.text, "after dialog\n");
+}
+
+#[test]
+fn approved_script_can_request_a_notification_without_console_output() {
+    let output = bridge::invoke_worker_with_binary(
+        Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),
+        "export function main() { buddy.notify('Test Buddybar'); return 0; }",
+        &[],
+        &AtomicBool::new(false),
+        true,
+        |operation, data| {
+            assert_eq!(operation, "notify");
+            assert_eq!(data, Some("Test Buddybar"));
+            Ok(None)
+        },
+    )
+    .unwrap();
+    assert_eq!(output.exit_code, Some(0));
+    assert!(output.text.is_empty());
+}
+
+#[test]
+fn approved_script_can_manage_only_authorized_folder_files() {
+    let root = std::env::temp_dir().join(format!(
+        "shortcutbuddy-script-bridge-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    let folders = vec![root.canonicalize().unwrap().to_string_lossy().into_owned()];
+    let output = bridge::invoke_worker_with_binary(
+        Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),
+        r#"export function main() {
+            buddy.files.writeText(0, "test.txt", "hello");
+            console.log(buddy.files.readText(0, "test.txt"));
+            console.log(buddy.files.list(0).includes("test.txt"));
+            try { buddy.files.readText(0, "../outside.txt"); return 1; } catch (_) {}
+            buddy.files.removeFile(0, "test.txt");
+            return 0;
+        }"#,
+        &[],
+        &AtomicBool::new(false),
+        true,
+        move |operation, data| script_files::handle(&folders, operation, data),
+    )
+    .unwrap();
+    assert_eq!(output.exit_code, Some(0), "{}", output.text);
+    assert_eq!(output.text, "hello\ntrue\n");
+    assert!(!root.join("test.txt").exists());
+    std::fs::remove_dir(&root).unwrap();
+    let denied = bridge::invoke_worker_with_binary(
+        Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),
+        "export function main() { buddy.files.readText(0, 'test.txt'); return 0; }",
+        &[],
+        &AtomicBool::new(false),
+        false,
+        |_, _| panic!("unapproved script contacted host"),
+    )
+    .unwrap();
+    assert_eq!(denied.exit_code, Some(1));
+    assert!(denied.text.contains("Authorize this script"));
 }

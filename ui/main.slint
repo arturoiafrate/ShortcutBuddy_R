@@ -5802,6 +5802,13 @@
                                                             }
                                                         }
                                                         ManagerButton {
+                                                            width: 110px;
+                                                            height: 26px;
+                                                            label: @tr("Revoca permessi");
+                                                            quiet: true;
+                                                            clicked => { root.action(60, index, "", ""); }
+                                                        }
+                                                        ManagerButton {
                                                             width: 72px;
                                                             height: 26px;
                                                             label: @tr("Modifica");
@@ -6807,6 +6814,11 @@
         in property<string> shell-output;
         in property<bool> shell-error;
         in property<string> message;
+        in property<bool> script-consent-open;
+        in property<string> script-consent-name;
+        in property<[string]> script-consent-folders;
+        in property<string> script-consent-error;
+        property<string> script-folder-draft;
         callback action(int, int, string);
         public function focus_search() {
             search-input.focus();
@@ -6823,6 +6835,14 @@
 
         changed visible => {
             if (root.visible) {
+                root.focus_search();
+            }
+        }
+        changed script-consent-open => {
+            if (root.script-consent-open) {
+                root.script-folder-draft = "";
+                script-consent-focus.focus();
+            } else if (root.visible) {
                 root.focus_search();
             }
         }
@@ -7118,6 +7138,150 @@
                 }
             }
         }
+        }
+        if root.script-consent-open: Rectangle {
+            width: 100%;
+            height: 100%;
+            background: #05070be8;
+            TouchArea { width: 100%; height: 100%; }
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: min(460px, parent.width - 24px);
+                height: 370px;
+                background: #1b2030;
+                border-width: 1px;
+                border-color: #9eafff66;
+                border-radius: 12px;
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 10px;
+                    Text {
+                        text: @tr("Autorizzare lo script «{0}»?", root.script-consent-name);
+                        font-size: 15px;
+                        font-weight: 650;
+                        color: #f0f2f8;
+                    }
+                    Text {
+                        text: @tr("Può leggere e scrivere testo negli appunti, senza conferma a ogni utilizzo. La scelta vale finché il codice non cambia.");
+                        wrap: word-wrap;
+                        color: #c2c8da;
+                        font-size: 12px;
+                    }
+                    Text {
+                        text: @tr("I file sono accessibili solo nelle cartelle scelte qui. Le API per snippet e dialoghi non sono ancora disponibili.");
+                        wrap: word-wrap;
+                        color: #fcd9a0;
+                        font-size: 11px;
+                    }
+                    Text {
+                        text: @tr("Cartelle autorizzate (facoltative) · incolla il percorso completo");
+                        color: #dce2ff;
+                        font-size: 11px;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 36px;
+                            background: #0b0e15;
+                            border-width: 1px;
+                            border-color: script-folder-field.has-focus ? #8296ff88 : #292e3d;
+                            border-radius: 8px;
+                            script-folder-field := TextInput {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: 100%;
+                                text <=> root.script-folder-draft;
+                                color: #f0f2f8;
+                                vertical-alignment: center;
+                                key-pressed(event) => {
+                                    if (event.text == Key.Return) {
+                                        root.action(7, 0, root.script-folder-draft);
+                                        root.script-folder-draft = "";
+                                        accept
+                                    } else {
+                                        reject
+                                    }
+                                }
+                            }
+                        }
+                        ManagerButton {
+                            width: 90px;
+                            label: @tr("Aggiungi");
+                            clicked => {
+                                root.action(7, 0, root.script-folder-draft);
+                                root.script-folder-draft = "";
+                            }
+                        }
+                    }
+                    if root.script-consent-error != "": Text {
+                        text: root.script-consent-error;
+                        color: #fda4af;
+                        font-size: 11px;
+                    }
+                    ScrollView {
+                        height: 82px;
+                        VerticalLayout {
+                            spacing: 3px;
+                            if root.script-consent-folders.length == 0: Text {
+                                text: @tr("Nessuna cartella selezionata.");
+                                color: #8c93a8;
+                                font-size: 11px;
+                            }
+                            for folder[index] in root.script-consent-folders: HorizontalLayout {
+                                height: 30px;
+                                spacing: 4px;
+                                Text {
+                                    text: index + ". " + folder;
+                                    horizontal-stretch: 1;
+                                    color: #f0f2f8;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                                ManagerButton {
+                                    width: 76px;
+                                    label: @tr("Rimuovi");
+                                    quiet: true;
+                                    clicked => { root.action(8, index, ""); }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle { vertical-stretch: 1; background: transparent; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        ManagerButton {
+                            width: 100px;
+                            label: @tr("Rifiuta");
+                            quiet: true;
+                            clicked => { root.action(6, 0, ""); }
+                        }
+                        ManagerButton {
+                            width: 115px;
+                            label: @tr("Autorizza");
+                            primary: true;
+                            clicked => { root.action(5, 0, root.script-folder-draft); }
+                        }
+                    }
+                }
+            }
+        }
+        script-consent-focus := FocusScope {
+            visible: root.script-consent-open;
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.action(6, 0, "");
+                    accept
+                } else if (event.text == Key.Return || event.text == Key.Space) {
+                    if (!event.repeat) { root.action(5, 0, root.script-folder-draft); }
+                    accept
+                } else {
+                    reject
+                }
+            }
         }
     }
 

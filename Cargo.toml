@@ -41,6 +41,7 @@ windows = { version = "0.101", features = [
     "Win32_Storage_FileSystem",
     "Win32_UI_Accessibility",
     "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
@@ -50,4 +51,5 @@ zip = { version = "9.10", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 boa_engine = { version = "0.22.0", default-features = false }
+cap-std = { version = "4.0.3", default-features = false }
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls"] }

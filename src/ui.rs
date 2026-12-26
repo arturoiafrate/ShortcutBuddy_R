@@ -221,6 +221,9 @@ pub(crate) struct BuddybarShellView {
     pub(crate) status: String,
     pub(crate) output: String,
     pub(crate) error: bool,
+    pub(crate) consent_name: String,
+    pub(crate) consent_folders: Vec<String>,
+    pub(crate) consent_error: String,
 }
 
 pub(crate) struct CatalogProfileRowView {
@@ -722,7 +725,9 @@ pub(crate) fn set_buddybar(
             if (shell.request || was_shell) && !is_headless() {
                 let window = component.window();
                 let size = window.size().to_logical(window.scale_factor());
-                let height = if shell.request {
+                let height = if !shell.consent_name.is_empty() {
+                    430.0
+                } else if shell.request {
                     if !shell.output.is_empty() {
                         370.0
                     } else if !shell.status.is_empty() {
@@ -744,6 +749,17 @@ pub(crate) fn set_buddybar(
             component.set_shell_status(shell.status.into());
             component.set_shell_output(shell.output.into());
             component.set_shell_error(shell.error);
+            let consent_open = !shell.consent_name.is_empty();
+            component.set_script_consent_name(shell.consent_name.into());
+            component.set_script_consent_folders(ModelRc::from(Rc::new(VecModel::from(
+                shell
+                    .consent_folders
+                    .into_iter()
+                    .map(Into::into)
+                    .collect::<Vec<_>>(),
+            ))));
+            component.set_script_consent_error(shell.consent_error.into());
+            component.set_script_consent_open(consent_open);
         }
     });
 }

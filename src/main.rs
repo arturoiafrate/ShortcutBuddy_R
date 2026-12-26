@@ -20,6 +20,8 @@ mod platform;
 #[cfg(any(windows, test))]
 mod quick_actions;
 mod script_editor;
+#[cfg(windows)]
+mod script_files;
 #[cfg(any(windows, test))]
 mod settings;
 mod shortcuts;

@@ -1029,6 +1029,11 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "open-buddybar" => open_buddybar(),
         "buddybar-query" => handle_buddybar_action(1, 0, text.into()),
         "buddybar-select" => handle_buddybar_action(2, index, "".into()),
+        "buddybar-script-approve" => handle_buddybar_action(5, 0, text.into()),
+        "buddybar-script-refuse" => handle_buddybar_action(6, 0, "".into()),
+        "buddybar-script-add-folder" => handle_buddybar_action(7, 0, text.into()),
+        "buddybar-script-remove-folder" => handle_buddybar_action(8, index, "".into()),
+        "settings-revoke-script-permissions" => handle_settings_action(60, index, "", ""),
         "buddybar-close" => close_buddybar(),
         "buddybar-shell-unavailable" => with_runtime(|runtime| {
             if let Some(debug) = runtime.debug.as_mut() {
@@ -1049,7 +1054,13 @@ fn run_action(request: &Value) -> Result<Value, String> {
         }
         "settings-toggle-buddybar-scripts" => handle_settings_action(43, 0, "", ""),
         "settings-new-script" => handle_settings_action(44, 0, "", ""),
+        "settings-edit-script" => handle_settings_action(45, index, "", ""),
         "settings-cancel-script" => handle_settings_action(46, 0, "", ""),
+        "settings-save-script" => {
+            return save_script(text, "", text2)
+                .map(|()| Value::Null)
+                .map_err(str::to_owned);
+        }
         "settings-set-buddybar-script-prefix" => {
             return save_script_prefix(text)
                 .map(|()| Value::Null)
@@ -1229,6 +1240,8 @@ fn snapshot() -> Value {
             "buddybar_shell_message": shell.message,
             "buddybar_scripts_enabled": runtime.settings.buddybar_scripts_enabled,
             "buddybar_script_prefix": runtime.settings.buddybar_script_prefix,
+            "buddybar_script_consent": runtime.buddybar_pending_script.as_ref().map(|pending| pending.name.as_str()),
+            "buddybar_script_folders": runtime.buddybar_pending_script.as_ref().map(|pending| &pending.folders),
             "expansion_date_format": runtime.settings.expansion_date_format,
             "expansion_time_format": runtime.settings.expansion_time_format,
             "expansion_enabled": runtime.settings.expansion_enabled,

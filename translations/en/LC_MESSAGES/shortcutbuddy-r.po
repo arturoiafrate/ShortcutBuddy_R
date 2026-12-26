@@ -7,6 +7,33 @@ msgstr ""
 msgid "ShortcutBuddy"
 msgstr "ShortcutBuddy"
 
+msgid "Autorizzare lo script «{0}»?"
+msgstr "Authorize script “{0}”?"
+
+msgid "Può leggere e scrivere testo negli appunti, senza conferma a ogni utilizzo. La scelta vale finché il codice non cambia."
+msgstr "It can read and write clipboard text without asking each time. This approval lasts until its code changes."
+
+msgid "I file sono accessibili solo nelle cartelle scelte qui. Le API per snippet e dialoghi non sono ancora disponibili."
+msgstr "Files are accessible only in folders selected here. Snippet and dialog APIs are not available yet."
+
+msgid "Cartelle autorizzate (facoltative) · incolla il percorso completo"
+msgstr "Authorized folders (optional) · paste the full path"
+
+msgid "Nessuna cartella selezionata."
+msgstr "No folders selected."
+
+msgid "Rimuovi"
+msgstr "Remove"
+
+msgid "Revoca permessi"
+msgstr "Revoke permissions"
+
+msgid "Rifiuta"
+msgstr "Decline"
+
+msgid "Autorizza"
+msgstr "Authorize"
+
 msgid "Dettagli Espansione testo"
 msgstr "Text expansion details"
 

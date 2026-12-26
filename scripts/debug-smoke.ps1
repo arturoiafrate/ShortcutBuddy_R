@@ -1640,6 +1640,49 @@ function Test-BuddybarMode {
         Assert-True ($s.runtime.buddybar_result_count -eq 1) 'custom script prefix matches case insensitively'
         Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
 
+        Invoke-Action $app 'settings-new-script' | Out-Null
+        Invoke-Action $app 'settings-save-script' @{ text = 'demo'; text2 = 'export function main() { return 0; }' } | Out-Null
+        $runsBeforeConsent = (Get-State $app).debug.script_runs.Count
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.run demo' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_script_consent -eq 'demo' -and $s.debug.script_runs.Count -eq $runsBeforeConsent) 'new script needs consent before execution'
+        $folder = Join-Path $app.DataDir 'script-authorized'
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        Invoke-Action $app 'buddybar-script-add-folder' @{ text = (Join-Path $app.DataDir 'missing') } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_script_folders.Count -eq 0) 'missing script folder is rejected'
+        Invoke-Action $app 'buddybar-script-add-folder' @{ text = $folder } | Out-Null
+        Invoke-Action $app 'buddybar-script-add-folder' @{ text = $folder } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_script_folders.Count -eq 1) 'script folder is authorized only once'
+        Invoke-Action $app 'buddybar-script-remove-folder' @{ index = 0 } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_script_folders.Count -eq 0) 'script folder can be removed before approval'
+        Invoke-Action $app 'buddybar-script-approve' @{ text = (Join-Path $app.DataDir 'missing') } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_script_consent -eq 'demo') 'invalid pending folder cannot be silently approved'
+        Invoke-Action $app 'buddybar-script-refuse' | Out-Null
+        Assert-True ((Get-State $app).debug.script_runs.Count -eq $runsBeforeConsent) 'refusing consent does not run script'
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'settings-edit-script' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'settings-save-script' @{ text = 'demo'; text2 = 'export function main() { return 1; }' } | Out-Null
+        Invoke-Action $app 'buddybar-script-approve' | Out-Null
+        Assert-True ((Get-State $app).debug.script_runs.Count -eq $runsBeforeConsent) 'consent for stale code cannot authorize a changed script'
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'buddybar-script-add-folder' @{ text = $folder } | Out-Null
+        Invoke-Action $app 'buddybar-script-approve' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_script_consent -eq $null -and $s.debug.script_runs.Count -eq ($runsBeforeConsent + 1)) 'approved script runs once'
+        Invoke-Action $app 'settings-revoke-script-permissions' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.run demo' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_script_consent -eq 'demo') 'revoking file permissions requires new consent'
+        Invoke-Action $app 'buddybar-script-approve' @{ text = $folder } | Out-Null
+        Invoke-Action $app 'settings-edit-script' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'settings-save-script' @{ text = 'demo'; text2 = 'export function main() { console.log("changed"); return 0; }' } | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.run demo' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_script_consent -eq 'demo') 'editing script code revokes consent'
+        Invoke-Action $app 'buddybar-script-refuse' | Out-Null
+
         Invoke-Action $app 'open-buddybar' | Out-Null
         Invoke-Action $app 'buddybar-query' @{ text = '> echo hello' } | Out-Null
         Invoke-Command $app 'key' @{ key = 'Enter' } | Out-Null

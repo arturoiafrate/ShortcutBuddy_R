@@ -8,17 +8,22 @@ use boa_engine::{
 use serde::{Deserialize, Serialize};
 use std::{
     cell::Cell,
-    io::{self, Read, Write},
+    io::{self, BufRead, Read, Write},
+    path::Path,
     process::{Command, Stdio},
     rc::Rc,
-    sync::atomic::{AtomicBool, Ordering},
     sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
 const REQUEST_LIMIT: u64 = 256 * 1024;
+const BRIDGE_LIMIT: u64 = 2 * 1024 * 1024;
 const OUTPUT_LIMIT: usize = 64 * 1024;
 const WORKER_TIMEOUT: Duration = Duration::from_secs(5);
 // Outside main(args)'s exit-code range, for the future console to recognize.
@@ -28,12 +33,41 @@ const WORKER_TIMEOUT_EXIT_CODE: u32 = 256;
 struct Request {
     source: String,
     args: Vec<String>,
+    #[serde(default)]
+    bridge: bool,
+    #[serde(default)]
+    api_approved: bool,
 }
 
 #[derive(Serialize)]
 struct WorkerRequest<'a> {
     source: &'a str,
     args: &'a [String],
+    bridge: bool,
+    api_approved: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum BridgeEvent {
+    Output {
+        text: String,
+    },
+    Call {
+        operation: String,
+        data: Option<String>,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+struct BridgeResponse {
+    value: Option<String>,
+    error: Option<String>,
+}
+
+struct BridgeState {
+    approved: bool,
+    waiting_for_host: Arc<AtomicBool>,
 }
 
 pub(crate) struct WorkerOutput {
@@ -103,25 +137,52 @@ pub(crate) fn invoke_worker(
     source: &str,
     args: &[String],
     cancelled: &AtomicBool,
+    api_approved: bool,
+    host: impl FnMut(&str, Option<&str>) -> Result<Option<String>, String> + Send + 'static,
 ) -> io::Result<WorkerOutput> {
-    let request = serde_json::to_vec(&WorkerRequest { source, args }).map_err(io::Error::other)?;
+    invoke_worker_with_binary(
+        &std::env::current_exe()?,
+        source,
+        args,
+        cancelled,
+        api_approved,
+        host,
+    )
+}
+
+pub(crate) fn invoke_worker_with_binary(
+    binary: &Path,
+    source: &str,
+    args: &[String],
+    cancelled: &AtomicBool,
+    api_approved: bool,
+    mut host: impl FnMut(&str, Option<&str>) -> Result<Option<String>, String> + Send + 'static,
+) -> io::Result<WorkerOutput> {
+    let mut request = serde_json::to_vec(&WorkerRequest {
+        source,
+        args,
+        bridge: true,
+        api_approved,
+    })
+    .map_err(io::Error::other)?;
     if request.len() as u64 > REQUEST_LIMIT {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "script request is too large",
         ));
     }
-    let mut child = Command::new(std::env::current_exe()?)
+    let mut child = Command::new(binary)
         .arg("--buddybar-script-worker")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    child
+    request.push(b'\n');
+    let mut stdin = child
         .stdin
         .take()
-        .ok_or_else(|| io::Error::other("script worker stdin unavailable"))?
-        .write_all(&request)?;
+        .ok_or_else(|| io::Error::other("script worker stdin unavailable"))?;
+    stdin.write_all(&request)?;
     let stdout = child
         .stdout
         .take()
@@ -130,10 +191,48 @@ pub(crate) fn invoke_worker(
         .stderr
         .take()
         .ok_or_else(|| io::Error::other("script worker stderr unavailable"))?;
-    let stdout = thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let result = io::BufReader::new(stdout).read_to_end(&mut bytes);
-        result.map(|_| bytes)
+    let stdout = thread::spawn(move || -> io::Result<Vec<u8>> {
+        let mut output = Vec::new();
+        let mut reader = io::BufReader::new(stdout);
+        loop {
+            let mut line = Vec::new();
+            if reader
+                .by_ref()
+                .take(BRIDGE_LIMIT + 1)
+                .read_until(b'\n', &mut line)?
+                == 0
+            {
+                break;
+            }
+            if line.len() as u64 > BRIDGE_LIMIT || !line.ends_with(b"\n") {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid script response",
+                ));
+            }
+            let event: BridgeEvent = serde_json::from_slice(&line).map_err(io::Error::other)?;
+            match event {
+                BridgeEvent::Output { text } => {
+                    let remaining = OUTPUT_LIMIT.saturating_sub(output.len());
+                    let end = text.floor_char_boundary(remaining);
+                    output.extend_from_slice(&text.as_bytes()[..end]);
+                }
+                BridgeEvent::Call { operation, data } => {
+                    let result = host(&operation, data.as_deref());
+                    let response = match result {
+                        Ok(value) => BridgeResponse { value, error: None },
+                        Err(error) => BridgeResponse {
+                            value: None,
+                            error: Some(error),
+                        },
+                    };
+                    serde_json::to_writer(&mut stdin, &response)?;
+                    stdin.write_all(b"\n")?;
+                    stdin.flush()?;
+                }
+            }
+        }
+        Ok(output)
     });
     let stderr = thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -176,17 +275,31 @@ pub(crate) fn run_worker() -> u8 {
     // The engine cannot interrupt every native builtin or continuously queued promise job.
     // The deadline applies to this worker process, never the desktop process.
     let (finished, deadline) = mpsc::channel::<()>();
+    let waiting_for_host = Arc::new(AtomicBool::new(false));
+    let waiting = waiting_for_host.clone();
     let watchdog = thread::spawn(move || {
-        if deadline.recv_timeout(WORKER_TIMEOUT) == Err(mpsc::RecvTimeoutError::Timeout) {
-            // Do not wait on stdout/stderr locks or pipes when terminating a stalled worker.
-            unsafe {
-                let _ = TerminateProcess(GetCurrentProcess(), WORKER_TIMEOUT_EXIT_CODE);
+        let mut active = Duration::ZERO;
+        let mut last = Instant::now();
+        while let Err(mpsc::RecvTimeoutError::Timeout) =
+            deadline.recv_timeout(Duration::from_millis(20))
+        {
+            let now = Instant::now();
+            if !waiting.load(Ordering::Relaxed) {
+                active += now.duration_since(last);
+            }
+            last = now;
+            if active >= WORKER_TIMEOUT {
+                // Do not wait on stdout/stderr locks or pipes when terminating a stalled worker.
+                unsafe {
+                    let _ = TerminateProcess(GetCurrentProcess(), WORKER_TIMEOUT_EXIT_CODE);
+                }
+                break;
             }
         }
     });
 
     let exit_code = match read_request(io::stdin().lock()).and_then(|request| {
-        execute(&request).map_err(|error| {
+        execute(&request, waiting_for_host).map_err(|error| {
             let mut message = error.to_string();
             message.truncate(message.floor_char_boundary(1024));
             message
@@ -207,9 +320,9 @@ pub(crate) fn run_worker() -> u8 {
 
 fn read_request(input: impl Read) -> Result<Request, String> {
     let mut bytes = Vec::new();
-    input
+    io::BufReader::new(input)
         .take(REQUEST_LIMIT + 1)
-        .read_to_end(&mut bytes)
+        .read_until(b'\n', &mut bytes)
         .map_err(|_| "Could not read the JavaScript request.".to_owned())?;
     if bytes.len() as u64 > REQUEST_LIMIT {
         return Err("The JavaScript request is too large.".into());
@@ -217,7 +330,7 @@ fn read_request(input: impl Read) -> Result<Request, String> {
     serde_json::from_slice(&bytes).map_err(|_| "Invalid JavaScript request.".into())
 }
 
-fn execute(request: &Request) -> JsResult<u8> {
+fn execute(request: &Request, waiting_for_host: Arc<AtomicBool>) -> JsResult<u8> {
     let mut context = Context::builder()
         .module_loader(Rc::new(IdleModuleLoader))
         .build()?;
@@ -225,6 +338,79 @@ fn execute(request: &Request) -> JsResult<u8> {
         .runtime_limits_mut()
         .set_loop_iteration_limit(100_000);
     context.insert_data(Cell::new(OUTPUT_LIMIT));
+    if request.bridge {
+        context.insert_data(BridgeState {
+            approved: request.api_approved,
+            waiting_for_host,
+        });
+        let clipboard = ObjectInitializer::new(&mut context)
+            .function(
+                NativeFunction::from_fn_ptr(read_clipboard),
+                js_string!("readText"),
+                0,
+            )
+            .function(
+                NativeFunction::from_fn_ptr(write_clipboard),
+                js_string!("writeText"),
+                1,
+            )
+            .build();
+        let files = ObjectInitializer::new(&mut context)
+            .function(
+                NativeFunction::from_fn_ptr(read_file),
+                js_string!("readText"),
+                2,
+            )
+            .function(
+                NativeFunction::from_fn_ptr(write_file),
+                js_string!("writeText"),
+                3,
+            )
+            .function(
+                NativeFunction::from_fn_ptr(list_files),
+                js_string!("list"),
+                2,
+            )
+            .function(
+                NativeFunction::from_fn_ptr(remove_file),
+                js_string!("removeFile"),
+                2,
+            )
+            .function(
+                NativeFunction::from_fn_ptr(create_dir),
+                js_string!("createDir"),
+                2,
+            )
+            .function(
+                NativeFunction::from_fn_ptr(remove_dir),
+                js_string!("removeDir"),
+                2,
+            )
+            .function(
+                NativeFunction::from_fn_ptr(rename_file),
+                js_string!("rename"),
+                3,
+            )
+            .build();
+        let buddy = ObjectInitializer::new(&mut context)
+            .property(
+                js_string!("clipboard"),
+                clipboard,
+                boa_engine::property::Attribute::empty(),
+            )
+            .property(
+                js_string!("files"),
+                files,
+                boa_engine::property::Attribute::empty(),
+            )
+            .function(NativeFunction::from_fn_ptr(notify), js_string!("notify"), 1)
+            .build();
+        context.register_global_property(
+            js_string!("buddy"),
+            buddy,
+            boa_engine::property::Attribute::empty(),
+        )?;
+    }
     let console = ObjectInitializer::new(&mut context)
         .function(
             NativeFunction::from_copy_closure(|_, args, context| {
@@ -289,15 +475,192 @@ fn write_console(
     context: &mut Context,
     mut output: impl Write,
 ) -> JsResult<JsValue> {
+    let bridge = context.get_data::<BridgeState>().is_some();
+    let mut bytes = Vec::new();
     for (index, arg) in args.iter().enumerate() {
         let text = arg.to_string(context)?.to_std_string_escaped();
         if index != 0 {
-            write_output(context, &mut output, " ")?;
+            write_output(context, &mut bytes, " ")?;
         }
-        write_output(context, &mut output, &text)?;
+        write_output(context, &mut bytes, &text)?;
     }
-    write_output(context, &mut output, "\n")?;
+    write_output(context, &mut bytes, "\n")?;
+    if bridge {
+        let text = String::from_utf8(bytes)
+            .map_err(|_| JsNativeError::error().with_message("Invalid console output."))?;
+        send_event(&BridgeEvent::Output { text }).map_err(|_| {
+            JsNativeError::error().with_message("Could not write JavaScript output.")
+        })?;
+    } else {
+        output.write_all(&bytes).map_err(|_| {
+            JsNativeError::error().with_message("Could not write JavaScript output.")
+        })?;
+    }
     Ok(JsValue::undefined())
+}
+
+fn send_event(event: &BridgeEvent) -> io::Result<()> {
+    let mut output = io::stdout().lock();
+    serde_json::to_writer(&mut output, event)?;
+    output.write_all(b"\n")?;
+    output.flush()
+}
+
+fn call_host(operation: &str, data: Option<String>, context: &mut Context) -> JsResult<JsValue> {
+    let Some(state) = context
+        .get_data::<BridgeState>()
+        .filter(|state| state.approved)
+    else {
+        return Err(JsNativeError::error()
+            .with_message("Authorize this script's Buddybar APIs before using them.")
+            .into());
+    };
+    let waiting = state.waiting_for_host.clone();
+    waiting.store(true, Ordering::Relaxed);
+    send_event(&BridgeEvent::Call {
+        operation: operation.into(),
+        data,
+    })
+    .map_err(|_| JsNativeError::error().with_message("Could not contact Buddybar."))?;
+    let mut line = Vec::new();
+    io::stdin()
+        .lock()
+        .take(BRIDGE_LIMIT + 1)
+        .read_until(b'\n', &mut line)
+        .map_err(|_| JsNativeError::error().with_message("Could not read Buddybar response."))?;
+    waiting.store(false, Ordering::Relaxed);
+    if line.len() as u64 > BRIDGE_LIMIT || !line.ends_with(b"\n") {
+        return Err(JsNativeError::error()
+            .with_message("Invalid Buddybar response.")
+            .into());
+    }
+    let response: BridgeResponse = serde_json::from_slice(&line)
+        .map_err(|_| JsNativeError::error().with_message("Invalid Buddybar response."))?;
+    if let Some(error) = response.error {
+        return Err(JsNativeError::error().with_message(error).into());
+    }
+    Ok(response.value.map_or(JsValue::null(), |value| {
+        JsValue::from(JsString::from(value.as_str()))
+    }))
+}
+
+fn read_clipboard(_: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    call_host("clipboard.readText", None, context)
+}
+
+fn write_clipboard(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let value = args
+        .first()
+        .ok_or_else(|| JsNativeError::typ().with_message("Clipboard text is required."))?;
+    let text = value.to_string(context)?.to_std_string_escaped();
+    if text.len() as u64 > REQUEST_LIMIT {
+        return Err(JsNativeError::range()
+            .with_message("Clipboard text is too large.")
+            .into());
+    }
+    call_host("clipboard.writeText", Some(text), context)
+}
+
+fn notify(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let value = args
+        .first()
+        .ok_or_else(|| JsNativeError::typ().with_message("Notification text is required."))?;
+    let text = value.to_string(context)?.to_std_string_escaped();
+    if text.trim().is_empty() || text.chars().count() > 250 {
+        return Err(JsNativeError::range()
+            .with_message("Notification text must be 1–250 characters.")
+            .into());
+    }
+    call_host("notify", Some(text), context)
+}
+
+fn file_call(operation: &str, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let folder = args
+        .first()
+        .and_then(JsValue::as_number)
+        .filter(|number| (0.0..=9_007_199_254_740_991.0).contains(number) && number.fract() == 0.0)
+        .ok_or_else(|| JsNativeError::typ().with_message("Folder index must be a number."))?
+        as usize;
+    let path = if operation == "files.list" && args.len() < 2 {
+        String::new()
+    } else {
+        args.get(1)
+            .ok_or_else(|| JsNativeError::typ().with_message("Relative file path is required."))?
+            .to_string(context)?
+            .to_std_string_escaped()
+    };
+    if path.len() > 4096 {
+        return Err(JsNativeError::range()
+            .with_message("File path is too long.")
+            .into());
+    }
+    let text = if operation == "files.writeText" {
+        let text = args
+            .get(2)
+            .ok_or_else(|| JsNativeError::typ().with_message("File text is required."))?
+            .to_string(context)?
+            .to_std_string_escaped();
+        if text.len() > 256 * 1024 {
+            return Err(JsNativeError::range()
+                .with_message("File text is too large.")
+                .into());
+        }
+        Some(text)
+    } else {
+        None
+    };
+    let destination = if operation == "files.rename" {
+        Some(
+            args.get(2)
+                .ok_or_else(|| JsNativeError::typ().with_message("Destination is required."))?
+                .to_string(context)?
+                .to_std_string_escaped(),
+        )
+    } else {
+        None
+    };
+    let data =
+        serde_json::json!({"folder": folder, "path": path, "text": text, "destination": destination})
+            .to_string();
+    let result = call_host(operation, Some(data), context)?;
+    if operation == "files.list" {
+        let text = result
+            .as_string()
+            .ok_or_else(|| JsNativeError::error().with_message("Invalid folder listing."))?
+            .to_std_string_escaped();
+        let names: Vec<String> = serde_json::from_str(&text)
+            .map_err(|_| JsNativeError::error().with_message("Invalid folder listing."))?;
+        return Ok(JsArray::from_iter(
+            names
+                .into_iter()
+                .map(|name| JsValue::from(JsString::from(name.as_str()))),
+            context,
+        )
+        .into());
+    }
+    Ok(result)
+}
+
+fn read_file(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    file_call("files.readText", args, context)
+}
+fn write_file(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    file_call("files.writeText", args, context)
+}
+fn list_files(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    file_call("files.list", args, context)
+}
+fn remove_file(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    file_call("files.removeFile", args, context)
+}
+fn create_dir(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    file_call("files.createDir", args, context)
+}
+fn remove_dir(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    file_call("files.removeDir", args, context)
+}
+fn rename_file(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    file_call("files.rename", args, context)
 }
 
 fn write_output(context: &Context, output: &mut impl Write, text: &str) -> JsResult<()> {

@@ -24,7 +24,8 @@ const ICONS_SCHEMA_VERSION: i64 = 10;
 const IMAGE_SCHEMA_VERSION: i64 = 11;
 const SCRIPTS_SCHEMA_VERSION: i64 = 12;
 const EXPANSIONS_SCHEMA_VERSION: i64 = 13;
-const SCHEMA_VERSION: i64 = EXPANSIONS_SCHEMA_VERSION;
+const SCRIPT_LANGUAGES_SCHEMA_VERSION: i64 = 14;
+const SCHEMA_VERSION: i64 = SCRIPT_LANGUAGES_SCHEMA_VERSION;
 const SCRUB_PENDING_KEY: &str = "encryption_scrub_pending";
 
 pub(crate) const fn encrypted_schema_version() -> i64 {
@@ -76,6 +77,25 @@ pub(crate) struct BuddybarScript {
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) source: String,
+    pub(crate) language: ScriptLanguage,
+    pub(crate) approved: bool,
+    pub(crate) api_approved: bool,
+    pub(crate) folders: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ScriptLanguage {
+    JavaScript,
+    PowerShell,
+}
+
+impl ScriptLanguage {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::JavaScript => "js",
+            Self::PowerShell => "ps",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -334,6 +354,16 @@ impl History {
                     name TEXT NOT NULL COLLATE NOCASE UNIQUE,
                     content_cipher BLOB NOT NULL
                 );",
+            )?;
+        }
+        if schema_version < SCRIPT_LANGUAGES_SCHEMA_VERSION {
+            connection.execute_batch(
+                "ALTER TABLE buddybar_scripts ADD COLUMN language TEXT NOT NULL DEFAULT 'js'
+                    CHECK (language IN ('js', 'ps'));
+                 ALTER TABLE buddybar_scripts ADD COLUMN approved INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE buddybar_scripts ADD COLUMN api_approved INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE buddybar_scripts ADD COLUMN folders TEXT NOT NULL DEFAULT '[]';
+                 UPDATE buddybar_scripts SET approved = 1;",
             )?;
         }
         connection.execute_batch(&format!(
@@ -1486,7 +1516,8 @@ impl History {
 
     pub(crate) fn buddybar_scripts(&self) -> rusqlite::Result<Vec<BuddybarScript>> {
         let mut statement = self.connection.prepare(
-            "SELECT id, name, description, source_cipher FROM buddybar_scripts ORDER BY name COLLATE NOCASE",
+            "SELECT id, name, description, source_cipher, language, approved, api_approved, folders
+             FROM buddybar_scripts ORDER BY name COLLATE NOCASE",
         )?;
         statement
             .query_map([], |row| {
@@ -1499,6 +1530,20 @@ impl History {
                         .cipher
                         .open(&source, crypto::SCRIPT_SOURCE)
                         .map_err(crypto_error)?,
+                    language: match row.get::<_, String>(4)?.as_str() {
+                        "js" => ScriptLanguage::JavaScript,
+                        "ps" => ScriptLanguage::PowerShell,
+                        _ => return Err(rusqlite::Error::InvalidQuery),
+                    },
+                    approved: row.get::<_, bool>(5)?,
+                    api_approved: row.get::<_, bool>(6)?,
+                    folders: serde_json::from_str(&row.get::<_, String>(7)?).map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            7,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                    })?,
                 })
             })?
             .collect()
@@ -1511,20 +1556,53 @@ impl History {
         description: &str,
         source: &str,
     ) -> rusqlite::Result<Option<i64>> {
+        self.save_typed_script(id, name, description, source, ScriptLanguage::JavaScript)
+    }
+
+    pub(crate) fn save_typed_script(
+        &self,
+        id: Option<i64>,
+        name: &str,
+        description: &str,
+        source: &str,
+        language: ScriptLanguage,
+    ) -> rusqlite::Result<Option<i64>> {
         let sealed = self
             .cipher
             .seal(source, crypto::SCRIPT_SOURCE)
             .map_err(crypto_error)?;
         if let Some(id) = id {
+            let previous: Option<(Vec<u8>, String)> = self
+                .connection
+                .query_row(
+                    "SELECT source_cipher, language FROM buddybar_scripts WHERE id = ?1",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let unchanged = if let Some((ciphertext, previous_language)) = previous {
+                previous_language == language.as_str()
+                    && self
+                        .cipher
+                        .open(&ciphertext, crypto::SCRIPT_SOURCE)
+                        .map_err(crypto_error)?
+                        == source
+            } else {
+                false
+            };
             let count = self.connection.execute(
-                "UPDATE buddybar_scripts SET name = ?1, description = ?2, source_cipher = ?3 WHERE id = ?4",
-                params![name, description, sealed, id],
+                "UPDATE buddybar_scripts SET name = ?1, description = ?2, source_cipher = ?3,
+                 language = ?4, approved = CASE WHEN ?5 THEN approved ELSE 0 END,
+                 api_approved = CASE WHEN ?5 THEN api_approved ELSE 0 END,
+                 folders = CASE WHEN ?5 THEN folders ELSE '[]' END WHERE id = ?6",
+                params![name, description, sealed, language.as_str(), unchanged, id],
             )?;
             Ok((count != 0).then_some(id))
         } else {
             self.connection.execute(
-                "INSERT INTO buddybar_scripts (name, description, source_cipher) VALUES (?1, ?2, ?3)",
-                params![name, description, sealed],
+                "INSERT INTO buddybar_scripts (name, description, source_cipher, language)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![name, description, sealed, language.as_str()],
             )?;
             Ok(Some(self.connection.last_insert_rowid()))
         }
@@ -1535,6 +1613,22 @@ impl History {
             .connection
             .execute("DELETE FROM buddybar_scripts WHERE id = ?1", [id])?
             != 0)
+    }
+
+    pub(crate) fn approve_script(&self, id: i64, folders: &[String]) -> rusqlite::Result<bool> {
+        let folders = serde_json::to_string(folders)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        Ok(self.connection.execute(
+            "UPDATE buddybar_scripts SET approved = 1, api_approved = 1, folders = ?1 WHERE id = ?2",
+            params![folders, id],
+        )? != 0)
+    }
+
+    pub(crate) fn revoke_script_apis(&self, id: i64) -> rusqlite::Result<bool> {
+        Ok(self.connection.execute(
+            "UPDATE buddybar_scripts SET api_approved = 0, approved = 0, folders = '[]' WHERE id = ?1",
+            [id],
+        )? != 0)
     }
 
     pub(crate) fn text_expansions(&self) -> rusqlite::Result<Vec<TextExpansion>> {
@@ -2291,6 +2385,9 @@ mod tests {
         let sample = history.buddybar_scripts().unwrap().remove(0);
         assert_eq!(sample.name, "sample");
         assert_eq!(sample.source, SAMPLE_SCRIPT);
+        assert_eq!(sample.language, ScriptLanguage::JavaScript);
+        assert!(sample.approved);
+        assert!(!sample.api_approved);
         let sealed: Vec<u8> = history
             .connection
             .query_row(
@@ -2338,6 +2435,137 @@ mod tests {
         assert_eq!(scripts[0].name, "renamed");
         assert_eq!(scripts[0].source, SAMPLE_SCRIPT);
         assert!(!history.delete_buddybar_script(sample.id).unwrap());
+    }
+
+    #[test]
+    fn script_consent_is_revoked_only_when_code_or_language_changes() {
+        let db = TempDb::new();
+        let history = open(&db.0);
+        let id = history
+            .save_typed_script(
+                None,
+                "demo",
+                "",
+                "Write-Output 'ok'",
+                ScriptLanguage::PowerShell,
+            )
+            .unwrap()
+            .unwrap();
+        let script = history
+            .buddybar_scripts()
+            .unwrap()
+            .into_iter()
+            .find(|script| script.id == id)
+            .unwrap();
+        assert!(!script.approved);
+        assert!(!script.api_approved);
+        history.approve_script(id, &["C:\\Demo".into()]).unwrap();
+        history
+            .save_typed_script(
+                Some(id),
+                "renamed",
+                "new",
+                "Write-Output 'ok'",
+                ScriptLanguage::PowerShell,
+            )
+            .unwrap();
+        let script = history
+            .buddybar_scripts()
+            .unwrap()
+            .into_iter()
+            .find(|script| script.id == id)
+            .unwrap();
+        assert!(script.approved);
+        assert!(script.api_approved);
+        assert_eq!(script.folders, ["C:\\Demo"]);
+        assert!(history.revoke_script_apis(id).unwrap());
+        let revoked = history
+            .buddybar_scripts()
+            .unwrap()
+            .into_iter()
+            .find(|script| script.id == id)
+            .unwrap();
+        assert!(!revoked.approved && !revoked.api_approved && revoked.folders.is_empty());
+        history.approve_script(id, &["C:\\Demo".into()]).unwrap();
+        history
+            .save_typed_script(
+                Some(id),
+                "renamed",
+                "new",
+                "Write-Output 'changed'",
+                ScriptLanguage::PowerShell,
+            )
+            .unwrap();
+        drop(history);
+        let history = open(&db.0);
+        let script = history
+            .buddybar_scripts()
+            .unwrap()
+            .into_iter()
+            .find(|script| script.id == id)
+            .unwrap();
+        assert!(!script.approved);
+        assert!(!script.api_approved);
+        assert!(script.folders.is_empty());
+        history.approve_script(id, &["C:\\Demo".into()]).unwrap();
+        history
+            .save_typed_script(
+                Some(id),
+                "renamed",
+                "new",
+                "Write-Output 'changed'",
+                ScriptLanguage::JavaScript,
+            )
+            .unwrap();
+        let script = history
+            .buddybar_scripts()
+            .unwrap()
+            .into_iter()
+            .find(|script| script.id == id)
+            .unwrap();
+        assert_eq!(script.language, ScriptLanguage::JavaScript);
+        assert!(!script.approved);
+        assert!(!script.api_approved);
+        assert!(script.folders.is_empty());
+    }
+
+    #[test]
+    fn existing_javascript_scripts_remain_approved_after_migration() {
+        let db = TempDb::new();
+        let history = open(&db.0);
+        history
+            .save_buddybar_script(None, "local", "kept", SAMPLE_SCRIPT)
+            .unwrap();
+        history
+            .connection
+            .execute_batch(
+                "ALTER TABLE buddybar_scripts DROP COLUMN folders;
+             ALTER TABLE buddybar_scripts DROP COLUMN api_approved;
+             ALTER TABLE buddybar_scripts DROP COLUMN approved;
+             ALTER TABLE buddybar_scripts DROP COLUMN language;
+             PRAGMA user_version = 13;",
+            )
+            .unwrap();
+        drop(history);
+        let history = open(&db.0);
+        let scripts = history.buddybar_scripts().unwrap();
+        assert_eq!(scripts.len(), 2);
+        assert!(
+            scripts
+                .iter()
+                .all(|script| script.language == ScriptLanguage::JavaScript
+                    && script.approved
+                    && !script.api_approved
+                    && script.folders.is_empty())
+        );
+        assert_eq!(
+            scripts
+                .iter()
+                .find(|script| script.name == "local")
+                .unwrap()
+                .description,
+            "kept"
+        );
     }
 
     #[test]
