@@ -14,7 +14,10 @@
   move the selected script, shows the missing suffix of the best matching script
   as a ghost hint, and Tab completes that script name (moving the caret to the
   end and starting the argument list). The Buddybar footer keeps its divider
-  above the key legend.
+  above the key legend. All main windows now share rounded corners, a subtle
+  border, and the same full-width footer bar style; Buddybar, Settings,
+  Catalog, Clipboard/Snippet manager, the shortcut overlay and the window
+  picker use consistent rounded window frames.
 
 - Require approval for new or changed Buddybar scripts. Existing JavaScript
   scripts retain execution access without automatically receiving new API

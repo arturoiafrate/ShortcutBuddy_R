@@ -370,33 +370,40 @@
         in property<[string]> keys;
         in property<[string]> labels;
 
-        height: 32px;
-        background: Theme.fill-subtle;
-        border-width: 1px;
-        border-color: Theme.divider;
-        HorizontalLayout {
-            padding-left: 20px;
-            padding-right: 20px;
-            spacing: 15px;
-            alignment: start;
-            for idx in root.keys.length: HorizontalLayout {
-                horizontal-stretch: 0;
-                spacing: 5px;
+        height: 42px;
+        background: Theme.footer;
+        VerticalLayout {
+            spacing: 0px;
+            Rectangle {
+                width: 100%;
+                height: 1px;
+                background: Theme.accent-border;
+            }
+            HorizontalLayout {
+                width: 100%;
+                height: 41px;
+                padding-left: 18px;
+                padding-right: 18px;
+                spacing: 20px;
                 alignment: start;
-                Text {
+                for idx in root.keys.length: HorizontalLayout {
                     horizontal-stretch: 0;
-                    text: root.keys[idx];
-                    color: Theme.text;
-                    font-size: 10px;
-                    font-weight: 550;
-                    vertical-alignment: center;
-                }
-                Text {
-                    horizontal-stretch: 0;
-                    text: root.labels[idx];
-                    color: Theme.text-faint;
-                    font-size: 10px;
-                    vertical-alignment: center;
+                    spacing: 5px;
+                    alignment: start;
+                    Text {
+                        horizontal-stretch: 0;
+                        text: root.keys[idx];
+                        color: Theme.text;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        horizontal-stretch: 0;
+                        text: root.labels[idx];
+                        color: Theme.text;
+                        font-size: 11px;
+                        vertical-alignment: center;
+                    }
                 }
             }
         }
@@ -809,7 +816,7 @@
             x: 0px;
             y: 0px;
             width: 100%;
-            height: root.height - 32px;
+            height: root.height - 42px;
             alignment: start;
             padding: 20px;
             spacing: 10px;
@@ -862,7 +869,7 @@
                 visible: root.entry-count > 0;
                 height: max(0px, min(
                     (root.favorite-count > 0 ? 4 : 5) * 102px,
-                    root.height - 142px
+                    root.height - 152px
                         - (root.favorite-count > 0 ? 120px : 0px)
                         - 49px * root.search-reveal
                 ));
@@ -897,10 +904,20 @@
         }
         WindowFooter {
             x: 0px;
-            y: root.height - 32px;
+            y: root.height - 42px;
             width: 100%;
             keys: ["← → ↑ ↓", @tr("Invio"), @tr("Spazio"), "Esc"];
             labels: [@tr("naviga"), @tr("seleziona"), @tr("cerca"), @tr("chiudi ricerca / annulla")];
+        }
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            border-width: 1px;
+            border-color: Theme.border-raised-strong;
+            border-radius: 20px;
         }
     }
 
@@ -1168,7 +1185,7 @@
         VerticalLayout {
             y: 0px;
             width: 100%;
-            height: root.height - 32px;
+            height: root.height - 42px;
             alignment: start;
             padding: 20px;
             spacing: 10px;
@@ -1314,7 +1331,7 @@
                         width: 100%;
                         height: max(
                             80px,
-                            root.height - 189px
+                            root.height - 199px
                                 - 39px * root.search-reveal
                                 - (!root.snippet-mode && root.pinned-entries.length > 0
                                     ? 29px + min(root.pinned-entries.length * 53px, 120px)
@@ -1449,7 +1466,7 @@
                 x: root.width - 264px * root.preview-progress;
                 y: 137px + 39px * root.search-reveal;
                 width: 250px;
-                height: root.height - 56px - 137px - 39px * root.search-reveal;
+                height: root.height - 66px - 137px - 39px * root.search-reveal;
                 opacity: root.preview-progress;
                 background: Theme.surface-raised-translucent;
                 border-width: 1px;
@@ -1681,7 +1698,7 @@
 
         WindowFooter {
             x: 0px;
-            y: root.height - 32px;
+            y: root.height - 42px;
             width: 100%;
             keys: root.snippet-mode
                 ? (root.delete-confirmation ? [@tr("Invio"), "Esc"] : ["↑ ↓", @tr("Invio"), "F2", "Ins", "Del", @tr("Ctrl+Invio"), "Ctrl+K", "Tab"])
@@ -1911,6 +1928,16 @@
             minimize => { root.minimized = true; }
             maximize => { root.maximized = !root.maximized; }
             close => { root.action(9, -1, "", "", ""); }
+        }
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            border-width: 1px;
+            border-color: Theme.border-raised-strong;
+            border-radius: 20px;
         }
     }
 
@@ -2374,7 +2401,7 @@
             x: 0px;
             y: 0px;
             width: 100%;
-            height: root.height - 32px;
+            height: root.height - 42px;
             spacing: 0px;
             alignment: start;
             Rectangle {
@@ -2403,7 +2430,7 @@
                 }
             }
             body := Rectangle {
-                height: root.height - 132px + (1 - root.status-visible) * 28px;
+                height: root.height - 142px + (1 - root.status-visible) * 28px;
                 width: 100%;
                 background: transparent;
                 clip: true;
@@ -2448,7 +2475,7 @@
                     }
                     ScrollView {
                         width: 100%;
-                        height: max(40px, root.height - 282px + (1 - root.status-visible) * 28px);
+                        height: max(40px, root.height - 292px + (1 - root.status-visible) * 28px);
                         content-width: self.visible-width;
                         content-height: max(self.visible-height, root.profiles.length * 48px);
                         VerticalLayout {
@@ -2596,7 +2623,7 @@
                         }
                         if root.has-shortcuts: ScrollView {
                             width: 100%;
-                            height: max(80px, root.height - 254px + (1 - root.status-visible) * 28px);
+                            height: max(80px, root.height - 264px + (1 - root.status-visible) * 28px);
                             content-width: self.visible-width;
                             content-height: root.shortcuts.length * 51px;
                             content-y: min(0px, self.height - (root.current-shortcut + 1) * 51px);
@@ -2614,7 +2641,7 @@
                             }
                         }
                         if !root.has-shortcuts: EmptyState {
-                            height: max(80px, root.height - 254px + (1 - root.status-visible) * 28px);
+                            height: max(80px, root.height - 264px + (1 - root.status-visible) * 28px);
                             title: root.empty-title;
                             hint: root.empty-hint;
                         }
@@ -2929,7 +2956,7 @@
 
         WindowFooter {
             x: 0px;
-            y: root.height - 32px;
+            y: root.height - 42px;
             width: 100%;
             keys: ["↑ ↓", "Tab", @tr("Invio"), "F2", "Ctrl+S", "Esc"];
             labels: [@tr("naviga"), @tr("cambia elenco"), @tr("modifica"), @tr("preferita"), @tr("salva"), @tr("annulla")];
@@ -3291,6 +3318,16 @@
             minimize => { root.minimized = true; }
             maximize => { root.maximized = !root.maximized; }
             close => { root.action(11, 0, "", ""); }
+        }
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            border-width: 1px;
+            border-color: Theme.border-raised-strong;
+            border-radius: 20px;
         }
     }
 
@@ -7136,6 +7173,16 @@
             maximize => { root.maximized = !root.maximized; }
             close => { if (root.request-close()) { root.action(12, 0, "", ""); } }
         }
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            border-width: 1px;
+            border-color: Theme.border-raised-strong;
+            border-radius: 20px;
+        }
     }
 
     export component BuddybarWindow inherits Window {
@@ -8011,6 +8058,7 @@
             background: Theme.row;
             border-width: 1px;
             border-color: Theme.accent-border;
+            border-radius: 20px;
             HorizontalLayout {
                 padding-left: 18px;
                 padding-right: 18px;

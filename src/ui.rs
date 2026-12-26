@@ -480,10 +480,20 @@ pub(crate) fn refresh_motion_preferences() {
     });
 }
 
+fn watch_rounded_window(window: &slint::Window) {
+    let handle = window.window_handle();
+    if let Ok(handle) = handle.window_handle()
+        && let raw_window_handle::RawWindowHandle::Win32(handle) = handle.as_raw()
+    {
+        crate::platform::windows::apply_rounded_window(handle.hwnd.get());
+    }
+}
+
 pub(crate) fn show_splash() -> Result<(), slint::PlatformError> {
     let component = SplashScreen::new()?;
     apply_theme!(component);
     component.window().show()?;
+    watch_rounded_window(component.window());
     SPLASH.with(|splash| *splash.borrow_mut() = Some(component));
     Ok(())
 }
@@ -888,7 +898,12 @@ pub(crate) fn show_buddybar() -> bool {
     BUDDYBAR.with(|buddybar| {
         buddybar.borrow().as_ref().is_some_and(|component| {
             apply_motion_preferences!(component);
-            component.window().show().is_ok()
+            let window = component.window();
+            let shown = window.show().is_ok();
+            if shown {
+                watch_rounded_window(window);
+            }
+            shown
         })
     })
 }
@@ -1045,7 +1060,11 @@ pub(crate) fn show_settings() -> bool {
             if window.is_minimized() {
                 window.set_minimized(false);
             }
-            window.show().is_ok()
+            let shown = window.show().is_ok();
+            if shown {
+                watch_rounded_window(window);
+            }
+            shown
         })
     })
 }
@@ -1107,7 +1126,12 @@ pub(crate) fn show_picker_prompt(destination: &str) -> bool {
         component.set_destination(destination.into());
         apply_motion_preferences!(component);
         apply_theme!(component);
-        component.window().show().is_ok()
+        let window = component.window();
+        let shown = window.show().is_ok();
+        if shown {
+            watch_rounded_window(window);
+        }
+        shown
     })
 }
 
@@ -1146,7 +1170,11 @@ pub(crate) fn show_catalog_editor() -> bool {
             if window.is_minimized() {
                 window.set_minimized(false);
             }
-            window.show().is_ok()
+            let shown = window.show().is_ok();
+            if shown {
+                watch_rounded_window(window);
+            }
+            shown
         })
     })
 }
@@ -1202,7 +1230,11 @@ pub(crate) fn show_history() -> bool {
             if window.is_minimized() {
                 window.set_minimized(false);
             }
-            window.show().is_ok()
+            let shown = window.show().is_ok();
+            if shown {
+                watch_rounded_window(window);
+            }
+            shown
         })
     })
 }

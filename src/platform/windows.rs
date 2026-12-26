@@ -80,7 +80,7 @@ use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, GetSaveFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY,
     OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, INPUT, INPUT_0, INPUT_KEYBOARD,
     KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, SetFocus, ToUnicodeEx,
@@ -89,9 +89,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_UP,
 };
 use windows::Win32::UI::Shell::{
-    ExtractIconExW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NOTIFYICONDATAW, SHFILEINFOW, SHGFI_ICON, SHGFI_SMALLICON, SHGetFileInfoW,
-    Shell_NotifyIconW, ShellExecuteW,
+    DefSubclassProc, ExtractIconExW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, RemoveWindowSubclass, SHFILEINFOW, SHGFI_ICON,
+    SHGFI_SMALLICON, SHGetFileInfoW, SetWindowSubclass, Shell_NotifyIconW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
@@ -107,7 +107,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE,
     WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NULL, WM_PAINT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETICON, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW,
     WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     WindowFromPoint,
 };
@@ -663,6 +663,73 @@ pub(crate) fn refresh_theme_if_possible() {
     refresh_open_backdrops();
 }
 
+const ROUNDED_WINDOW_SUBCLASS_ID: usize = 0x524F_554E;
+const ROUNDED_WINDOW_RADIUS: f32 = 20.0;
+
+fn set_rounded_window_region(hwnd: HWND, width: i32, height: i32) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let dpi = i64::from(unsafe { GetDpiForWindow(hwnd) }.max(96));
+    let diameter = (((ROUNDED_WINDOW_RADIUS * 2.0 * dpi as f32) / 96.0).round() as i32).max(1);
+    let region = unsafe { CreateRoundRectRgn(0, 0, width, height, diameter, diameter) };
+    if region.0.is_null() {
+        return;
+    }
+    if unsafe { SetWindowRgn(hwnd, Some(region), true) } == 0 {
+        let _ = unsafe { DeleteObject(HGDIOBJ(region.0)) };
+    }
+}
+
+unsafe extern "system" fn rounded_window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    uid: usize,
+    _refdata: usize,
+) -> LRESULT {
+    if uid == ROUNDED_WINDOW_SUBCLASS_ID {
+        match message {
+            WM_SIZE => {
+                let width = i32::from((lparam.0 & 0xffff) as u16);
+                let height = i32::from(((lparam.0 >> 16) & 0xffff) as u16);
+                set_rounded_window_region(hwnd, width, height);
+            }
+            WM_NCDESTROY => {
+                let _ = unsafe {
+                    RemoveWindowSubclass(
+                        hwnd,
+                        Some(rounded_window_proc),
+                        ROUNDED_WINDOW_SUBCLASS_ID,
+                    )
+                };
+            }
+            _ => {}
+        }
+    }
+    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
+pub(crate) fn apply_rounded_window(hwnd: isize) {
+    let hwnd = HWND(hwnd as *mut _);
+    if hwnd.0.is_null() {
+        return;
+    }
+    let _ = unsafe {
+        SetWindowSubclass(
+            hwnd,
+            Some(rounded_window_proc),
+            ROUNDED_WINDOW_SUBCLASS_ID,
+            0,
+        )
+    };
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok() {
+        set_rounded_window_region(hwnd, rect.right - rect.left, rect.bottom - rect.top);
+    }
+}
+
 pub(crate) fn animations_enabled() -> bool {
     let preference = RUNTIME
         .get()
@@ -776,6 +843,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         overlay
             .show_to_create_hwnd()
             .map_err(|error| format!("showing Slint window failed: {error:?}"))?;
+        if let Some(hwnd) = ui::hwnd() {
+            apply_rounded_window(hwnd);
+        }
         ui::show_splash()?;
     }
     RUNTIME.get_or_init(|| {

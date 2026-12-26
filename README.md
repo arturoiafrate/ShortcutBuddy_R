@@ -320,7 +320,8 @@ value and shows an inline error. The language choice (**Segui Windows** default,
 window on the spot. The theme choice is stored immediately and applied to every
 open window without a restart. Settings, Catalog, and the Clipboard/Snippet
 manager show minimize, maximize/restore and close buttons; double-clicking a
-custom title bar toggles maximize. Settings and Catalog behave like normal
+custom title bar toggles maximize. All main windows use rounded corners with a
+subtle border and the same full-width footer bar. Settings and Catalog behave like normal
 windows instead of staying always on top; the Clipboard/Snippet manager keeps
 its previous always-on-top behavior. Lowering retention or a limit asks for
 confirmation and reports how many unpinned entries will be removed; pinned
