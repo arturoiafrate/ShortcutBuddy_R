@@ -17,7 +17,9 @@
   above the key legend. All main windows now share rounded corners, a subtle
   border, and the same full-width footer bar style; Buddybar, Settings,
   Catalog, Clipboard/Snippet manager, the shortcut overlay and the window
-  picker use consistent rounded window frames.
+  picker use consistent rounded window frames. Personal text-expansion row
+  actions align with their text, the shortcut overlay no longer shows the
+  "LIVE" badge, and the search hint badge is vertically centred.
 
 - Require approval for new or changed Buddybar scripts. Existing JavaScript
   scripts retain execution access without automatically receiving new API
