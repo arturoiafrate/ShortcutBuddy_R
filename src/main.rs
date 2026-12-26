@@ -13,6 +13,8 @@ mod command;
 #[cfg(any(windows, test))]
 mod crypto;
 #[cfg(any(windows, test))]
+mod fs_search;
+#[cfg(any(windows, test))]
 mod history_cache;
 #[cfg(any(windows, test))]
 mod icons;

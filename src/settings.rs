@@ -26,6 +26,10 @@ pub(crate) const BUDDYBAR_WEB_SEARCH_ENABLED_KEY: &str = "buddybar_web_search_en
 pub(crate) const BUDDYBAR_WEB_SEARCH_ENGINE_KEY: &str = "buddybar_web_search_engine";
 pub(crate) const BUDDYBAR_WEB_SEARCH_PREFIX_KEY: &str = "buddybar_web_search_prefix";
 pub(crate) const BUDDYBAR_WEB_SEARCH_QUICK_PREFIX_KEY: &str = "buddybar_web_search_quick_prefix";
+pub(crate) const BUDDYBAR_FILE_SEARCH_ENABLED_KEY: &str = "buddybar_file_search_enabled";
+pub(crate) const BUDDYBAR_FILE_SEARCH_BACKEND_KEY: &str = "buddybar_file_search_backend";
+pub(crate) const BUDDYBAR_FILE_SEARCH_PREFIX_KEY: &str = "buddybar_file_search_prefix";
+pub(crate) const FILE_SEARCH_ROOTS_KEY: &str = "file_search_roots";
 pub(crate) const BUDDYBAR_AI_MODEL_KEY: &str = "buddybar_ai_model";
 pub(crate) const AI_PROVIDER_KEY: &str = "ai_provider";
 pub(crate) const AI_OPENCODE_MODEL_KEY: &str = "ai_opencode_model";
@@ -242,16 +246,18 @@ pub(crate) enum PrefixSlot {
     Ai,
     Search,
     SearchQuick,
+    FileSearch,
 }
 
 impl PrefixSlot {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::ShellInline,
         Self::ShellTerminal,
         Self::Script,
         Self::Ai,
         Self::Search,
         Self::SearchQuick,
+        Self::FileSearch,
     ];
 
     pub(crate) fn default_prefix(self) -> &'static str {
@@ -262,6 +268,7 @@ impl PrefixSlot {
             Self::Ai => ".ask",
             Self::Search => ".search",
             Self::SearchQuick => "?",
+            Self::FileSearch => ".find",
         }
     }
 
@@ -273,6 +280,7 @@ impl PrefixSlot {
             Self::Ai => BUDDYBAR_AI_PREFIX_KEY,
             Self::Search => BUDDYBAR_WEB_SEARCH_PREFIX_KEY,
             Self::SearchQuick => BUDDYBAR_WEB_SEARCH_QUICK_PREFIX_KEY,
+            Self::FileSearch => BUDDYBAR_FILE_SEARCH_PREFIX_KEY,
         }
     }
 }
@@ -285,17 +293,17 @@ fn valid_buddybar_prefix(prefix: &str) -> bool {
             .any(|c| c.is_whitespace() || c.is_control() || c == '\u{feff}')
 }
 
-fn load_buddybar_prefixes(values: &HashMap<String, String>) -> [String; 6] {
-    let defaults: [String; 6] =
+fn load_buddybar_prefixes(values: &HashMap<String, String>) -> [String; 7] {
+    let defaults: [String; 7] =
         std::array::from_fn(|index| PrefixSlot::ALL[index].default_prefix().to_owned());
-    let mut result: [String; 6] = std::array::from_fn(|index| {
+    let mut result: [String; 7] = std::array::from_fn(|index| {
         values
             .get(PrefixSlot::ALL[index].preference_key())
             .filter(|prefix| valid_buddybar_prefix(prefix))
             .cloned()
             .unwrap_or_else(|| defaults[index].clone())
     });
-    let mut conflicting = [false; 6];
+    let mut conflicting = [false; 7];
     for left in 0..result.len() {
         for right in (left + 1)..result.len() {
             if result[left].eq_ignore_ascii_case(&result[right]) {
@@ -574,6 +582,116 @@ impl ExcludedApps {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct FileSearchRoots(Vec<String>);
+
+impl Default for FileSearchRoots {
+    fn default() -> Self {
+        let Some(profile) = std::env::var_os("USERPROFILE") else {
+            return Self(Vec::new());
+        };
+        let profile = std::path::PathBuf::from(profile);
+        Self(
+            ["Desktop", "Documents", "Downloads"]
+                .iter()
+                .map(|folder| normalize_root(&profile.join(folder).to_string_lossy()))
+                .collect(),
+        )
+    }
+}
+
+fn normalize_root(input: &str) -> String {
+    let trimmed = input.trim().trim_end_matches(['\\', '/']);
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.len() == 2 && trimmed.ends_with(':') {
+        return format!("{trimmed}\\");
+    }
+    trimmed.to_owned()
+}
+
+fn is_nested(child: &str, parent: &str) -> bool {
+    let child = normalize_root(child).replace('/', "\\").to_lowercase();
+    let parent = normalize_root(parent).replace('/', "\\").to_lowercase();
+    let parent = parent.trim_end_matches('\\');
+    child
+        .strip_prefix(parent)
+        .is_some_and(|rest| rest.starts_with('\\'))
+}
+
+fn roots_overlap(left: &str, right: &str) -> bool {
+    let left = normalize_root(left).to_lowercase();
+    let right = normalize_root(right).to_lowercase();
+    left == right || is_nested(&left, &right) || is_nested(&right, &left)
+}
+
+impl FileSearchRoots {
+    pub(crate) fn from_json(value: Option<&str>) -> Self {
+        let Some(value) = value else {
+            return Self::default();
+        };
+        let Ok(entries) = serde_json::from_str::<Vec<String>>(value) else {
+            return Self::default();
+        };
+        let mut roots: Vec<String> = Vec::new();
+        for entry in entries {
+            let normalized = normalize_root(&entry);
+            if normalized.is_empty()
+                || roots
+                    .iter()
+                    .any(|existing| roots_overlap(existing, &normalized))
+            {
+                continue;
+            }
+            roots.push(normalized);
+        }
+        Self(roots)
+    }
+
+    pub(crate) fn to_json(&self) -> String {
+        serde_json::to_string(&self.0).unwrap_or_else(|_| "[]".to_owned())
+    }
+
+    pub(crate) fn paths(&self) -> &[String] {
+        &self.0
+    }
+
+    pub(crate) fn add(&mut self, input: &str) -> Result<(), RootError> {
+        let trimmed = input.trim();
+        if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+            return Err(RootError::Invalid);
+        }
+        if !std::path::Path::new(trimmed).is_dir() {
+            return Err(RootError::Missing);
+        }
+        let normalized = normalize_root(trimmed);
+        if self.0.iter().any(|existing| {
+            is_nested(&normalized, existing) || existing.eq_ignore_ascii_case(&normalized)
+        }) {
+            return Err(RootError::Duplicate);
+        }
+        self.0.retain(|existing| !is_nested(existing, &normalized));
+        self.0.push(normalized);
+        Ok(())
+    }
+
+    pub(crate) fn remove(&mut self, index: usize) -> bool {
+        if index >= self.0.len() {
+            return false;
+        }
+        self.0.remove(index);
+        true
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RootError {
+    Invalid,
+    Missing,
+    Duplicate,
+}
+
 pub(crate) fn valid_ai_model(model: &str) -> bool {
     !model.is_empty()
         && model.len() <= 100
@@ -611,6 +729,10 @@ pub(crate) struct Settings {
     pub(crate) buddybar_web_search_engine: crate::search::SearchEngine,
     pub(crate) buddybar_web_search_prefix: String,
     pub(crate) buddybar_web_search_quick_prefix: String,
+    pub(crate) buddybar_file_search_enabled: bool,
+    pub(crate) buddybar_file_search_backend: crate::fs_search::SearchBackend,
+    pub(crate) buddybar_file_search_prefix: String,
+    pub(crate) file_search_roots: FileSearchRoots,
     pub(crate) expansion_date_format: String,
     pub(crate) expansion_time_format: String,
     pub(crate) expansion_enabled: bool,
@@ -658,6 +780,10 @@ impl Default for Settings {
             buddybar_web_search_engine: crate::search::SearchEngine::default(),
             buddybar_web_search_prefix: PrefixSlot::Search.default_prefix().into(),
             buddybar_web_search_quick_prefix: PrefixSlot::SearchQuick.default_prefix().into(),
+            buddybar_file_search_enabled: true,
+            buddybar_file_search_backend: crate::fs_search::SearchBackend::default(),
+            buddybar_file_search_prefix: PrefixSlot::FileSearch.default_prefix().into(),
+            file_search_roots: FileSearchRoots::default(),
             expansion_date_format: "short".into(),
             expansion_time_format: "24".into(),
             expansion_enabled: true,
@@ -681,6 +807,7 @@ impl Settings {
             PrefixSlot::Ai => &self.buddybar_ai_prefix,
             PrefixSlot::Search => &self.buddybar_web_search_prefix,
             PrefixSlot::SearchQuick => &self.buddybar_web_search_quick_prefix,
+            PrefixSlot::FileSearch => &self.buddybar_file_search_prefix,
         }
     }
 
@@ -705,6 +832,7 @@ impl Settings {
             PrefixSlot::Ai => self.buddybar_ai_prefix = prefix.to_owned(),
             PrefixSlot::Search => self.buddybar_web_search_prefix = prefix.to_owned(),
             PrefixSlot::SearchQuick => self.buddybar_web_search_quick_prefix = prefix.to_owned(),
+            PrefixSlot::FileSearch => self.buddybar_file_search_prefix = prefix.to_owned(),
         }
         Ok(())
     }
@@ -746,6 +874,7 @@ impl Settings {
             ai_prefix,
             search_prefix,
             search_quick,
+            file_search_prefix,
         ] = load_buddybar_prefixes(values);
         let shell_prefixes = ShellPrefixes {
             inline: shell_inline,
@@ -835,6 +964,18 @@ impl Settings {
                 .unwrap_or_default(),
             buddybar_web_search_prefix: search_prefix,
             buddybar_web_search_quick_prefix: search_quick,
+            buddybar_file_search_enabled: stored_bool(
+                values.get(BUDDYBAR_FILE_SEARCH_ENABLED_KEY),
+                true,
+            ),
+            buddybar_file_search_backend: values
+                .get(BUDDYBAR_FILE_SEARCH_BACKEND_KEY)
+                .and_then(|value| crate::fs_search::SearchBackend::from_stored(value))
+                .unwrap_or_default(),
+            buddybar_file_search_prefix: file_search_prefix,
+            file_search_roots: FileSearchRoots::from_json(
+                values.get(FILE_SEARCH_ROOTS_KEY).map(String::as_str),
+            ),
             expansion_date_format: values
                 .get(EXPANSION_DATE_FORMAT_KEY)
                 .filter(|value| matches!(value.as_str(), "short" | "iso" | "long"))
@@ -1595,7 +1736,10 @@ mod tests {
     #[test]
     fn shared_prefix_matrix_rejects_every_duplicate_and_invalid_value() {
         let defaults = PrefixSlot::ALL.map(|slot| slot.default_prefix());
-        assert_eq!(defaults, [">", ".shell", ".exec", ".ask", ".search", "?"]);
+        assert_eq!(
+            defaults,
+            [">", ".shell", ".exec", ".ask", ".search", "?", ".find"]
+        );
         for slot in PrefixSlot::ALL {
             let mut same = Settings::default();
             assert_eq!(same.set_prefix(slot, slot.default_prefix()), Ok(()));
@@ -1886,5 +2030,82 @@ mod tests {
         let mut settings = Settings::default();
         settings.set_auto_update_check(true);
         assert!(settings.auto_update_check());
+    }
+
+    #[test]
+    fn file_search_settings_defaults_and_round_trip() {
+        use crate::fs_search::SearchBackend;
+        let defaults = Settings::default();
+        assert!(defaults.buddybar_file_search_enabled);
+        assert_eq!(defaults.buddybar_file_search_backend, SearchBackend::Live);
+        assert_eq!(defaults.buddybar_file_search_prefix, ".find");
+        assert_eq!(defaults.file_search_roots.paths().len(), 3);
+
+        let values = preferences(&[
+            (BUDDYBAR_FILE_SEARCH_ENABLED_KEY, "false"),
+            (BUDDYBAR_FILE_SEARCH_BACKEND_KEY, "everything"),
+            (BUDDYBAR_FILE_SEARCH_PREFIX_KEY, ".cerca"),
+            (
+                FILE_SEARCH_ROOTS_KEY,
+                r#"["D:\\work","D:\\work\\sub","other"]"#,
+            ),
+        ]);
+        let loaded = Settings::load(&values);
+        assert!(!loaded.buddybar_file_search_enabled);
+        assert_eq!(
+            loaded.buddybar_file_search_backend,
+            SearchBackend::Everything
+        );
+        assert_eq!(loaded.buddybar_file_search_prefix, ".cerca");
+        assert_eq!(
+            loaded.file_search_roots.paths(),
+            ["D:\\work".to_owned(), "other".to_owned()]
+        );
+
+        let invalid = Settings::load(&preferences(&[
+            (BUDDYBAR_FILE_SEARCH_BACKEND_KEY, "unknown"),
+            (BUDDYBAR_FILE_SEARCH_PREFIX_KEY, ".ask"),
+            (FILE_SEARCH_ROOTS_KEY, "not json"),
+        ]));
+        assert_eq!(invalid.buddybar_file_search_backend, SearchBackend::Live);
+        assert_eq!(invalid.buddybar_file_search_prefix, ".find");
+        assert_eq!(invalid.file_search_roots.paths().len(), 3);
+    }
+
+    #[test]
+    fn file_search_roots_add_collapse_and_remove_paths() {
+        let base = std::env::temp_dir().join(format!("shortcutbuddy-roots-{}", std::process::id()));
+        let parent = base.join("parent");
+        let child = parent.join("child");
+        let sibling = base.join("sibling");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&child).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+
+        let stored = serde_json::json!([child.to_string_lossy(), sibling.to_string_lossy()]);
+        let mut roots = FileSearchRoots::from_json(Some(&stored.to_string()));
+        assert_eq!(roots.paths().len(), 2);
+        assert_eq!(roots.add(&parent.to_string_lossy()), Ok(()));
+        assert_eq!(
+            roots.paths(),
+            [
+                sibling.to_string_lossy().into_owned(),
+                parent.to_string_lossy().into_owned()
+            ]
+        );
+        assert_eq!(
+            roots.add(&child.to_string_lossy()),
+            Err(RootError::Duplicate)
+        );
+        assert_eq!(
+            roots.add(&base.join("missing").to_string_lossy()),
+            Err(RootError::Missing)
+        );
+        assert_eq!(roots.add("   "), Err(RootError::Invalid));
+        assert!(roots.remove(1));
+        assert!(!roots.remove(5));
+        assert_eq!(roots.paths(), [sibling.to_string_lossy().into_owned()]);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
