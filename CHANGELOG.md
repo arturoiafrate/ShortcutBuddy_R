@@ -6,9 +6,9 @@
   checks), fixing TLS failures with the native provider.
 
 - Add the optional AI module to Buddybar: enable it in Settings → Buddybar →
-  Available actions, choose the provider from a dropdown (OpenAI or OpenCode
-  Go), save an encrypted API key per provider, choose the model and optionally
-  change the `.ask` prefix. `.ask <question>` closes Buddybar, shows a
+  Available actions, choose the provider from a dropdown (OpenAI, OpenCode Go
+  or Claude), save an encrypted API key per provider, choose the model and
+  optionally change the `.ask` prefix. `.ask <question>` closes Buddybar, shows a
   notification while the model is asked, and opens the answer in the viewer
   when it arrives; errors open the same viewer and a new question cancels the
   previous request. Questions and answers are not saved or logged.

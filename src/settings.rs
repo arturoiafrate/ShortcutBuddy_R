@@ -25,8 +25,10 @@ pub(crate) const BUDDYBAR_AI_PREFIX_KEY: &str = "buddybar_ai_prefix";
 pub(crate) const BUDDYBAR_AI_MODEL_KEY: &str = "buddybar_ai_model";
 pub(crate) const AI_PROVIDER_KEY: &str = "ai_provider";
 pub(crate) const AI_OPENCODE_MODEL_KEY: &str = "ai_opencode_model";
+pub(crate) const AI_CLAUDE_MODEL_KEY: &str = "ai_claude_model";
 pub(crate) const AI_OPENAI_API_KEY_KEY: &str = "ai_openai_api_key";
 pub(crate) const AI_OPENCODE_API_KEY_KEY: &str = "ai_opencode_api_key";
+pub(crate) const AI_CLAUDE_API_KEY_KEY: &str = "ai_claude_api_key";
 pub(crate) const AI_OPENCODE_SESSION_KEY: &str = "ai_opencode_session";
 pub(crate) const EXPANSION_DATE_FORMAT_KEY: &str = "expansion_date_format";
 pub(crate) const EXPANSION_TIME_FORMAT_KEY: &str = "expansion_time_format";
@@ -562,6 +564,7 @@ pub(crate) struct Settings {
     pub(crate) buddybar_ai_provider: crate::ai::AiProvider,
     pub(crate) buddybar_ai_model: String,
     pub(crate) ai_opencode_model: String,
+    pub(crate) ai_claude_model: String,
     pub(crate) expansion_date_format: String,
     pub(crate) expansion_time_format: String,
     pub(crate) expansion_enabled: bool,
@@ -603,6 +606,7 @@ impl Default for Settings {
             buddybar_ai_provider: crate::ai::AiProvider::default(),
             buddybar_ai_model: crate::ai::AiProvider::OpenAi.default_model().into(),
             ai_opencode_model: crate::ai::AiProvider::OpenCodeGo.default_model().into(),
+            ai_claude_model: crate::ai::AiProvider::Claude.default_model().into(),
             expansion_date_format: "short".into(),
             expansion_time_format: "24".into(),
             expansion_enabled: true,
@@ -785,6 +789,11 @@ impl Settings {
                 .filter(|model| valid_ai_model(model))
                 .cloned()
                 .unwrap_or_else(|| crate::ai::AiProvider::OpenCodeGo.default_model().into()),
+            ai_claude_model: values
+                .get(AI_CLAUDE_MODEL_KEY)
+                .filter(|model| valid_ai_model(model))
+                .cloned()
+                .unwrap_or_else(|| crate::ai::AiProvider::Claude.default_model().into()),
             expansion_date_format: values
                 .get(EXPANSION_DATE_FORMAT_KEY)
                 .filter(|value| matches!(value.as_str(), "short" | "iso" | "long"))
@@ -1457,6 +1466,7 @@ mod tests {
         assert_eq!(settings.buddybar_ai_provider, AiProvider::OpenAi);
         assert_eq!(settings.buddybar_ai_model, "gpt-4o-mini");
         assert_eq!(settings.ai_opencode_model, "deepseek-v4.1-flash");
+        assert_eq!(settings.ai_claude_model, "claude-sonnet-5-6");
         assert_eq!(
             settings.set_ai_prefix(".EXEC"),
             Err(ShellPrefixError::Duplicate)
@@ -1485,12 +1495,14 @@ mod tests {
             (AI_PROVIDER_KEY, "opencode_go"),
             (BUDDYBAR_AI_MODEL_KEY, "gpt-test"),
             (AI_OPENCODE_MODEL_KEY, "kimi-k3"),
+            (AI_CLAUDE_MODEL_KEY, "claude-haiku-5-5"),
         ]));
         assert!(loaded.buddybar_ai_enabled);
         assert_eq!(loaded.buddybar_ai_prefix, ".chiedi");
         assert_eq!(loaded.buddybar_ai_provider, AiProvider::OpenCodeGo);
         assert_eq!(loaded.buddybar_ai_model, "gpt-test");
         assert_eq!(loaded.ai_opencode_model, "kimi-k3");
+        assert_eq!(loaded.ai_claude_model, "claude-haiku-5-5");
 
         let collision = Settings::load(&preferences(&[(BUDDYBAR_AI_PREFIX_KEY, ".SHELL")]));
         assert_eq!(collision.buddybar_ai_prefix, ".ask");
@@ -1516,10 +1528,12 @@ mod tests {
         let invalid_model = Settings::load(&preferences(&[
             (BUDDYBAR_AI_MODEL_KEY, "due parole"),
             (AI_OPENCODE_MODEL_KEY, "due parole"),
+            (AI_CLAUDE_MODEL_KEY, "due parole"),
             (AI_PROVIDER_KEY, "unknown"),
         ]));
         assert_eq!(invalid_model.buddybar_ai_model, "gpt-4o-mini");
         assert_eq!(invalid_model.ai_opencode_model, "deepseek-v4.1-flash");
+        assert_eq!(invalid_model.ai_claude_model, "claude-sonnet-5-6");
         assert_eq!(invalid_model.buddybar_ai_provider, AiProvider::OpenAi);
     }
 

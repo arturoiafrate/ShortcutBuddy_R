@@ -21,6 +21,7 @@ pub(crate) const SCRIPT_SOURCE: &[u8] = b"shortcutbuddy.v1.buddybar_scripts.sour
 pub(crate) const EXPANSION_CONTENT: &[u8] = b"shortcutbuddy.v1.text_expansions.content";
 pub(crate) const AI_API_KEY: &[u8] = b"shortcutbuddy.v1.ai.api_key";
 pub(crate) const AI_OPENCODE_API_KEY: &[u8] = b"shortcutbuddy.v1.ai.opencode_api_key";
+pub(crate) const AI_CLAUDE_API_KEY: &[u8] = b"shortcutbuddy.v1.ai.claude_api_key";
 
 #[derive(Debug)]
 pub(crate) enum CryptoError {

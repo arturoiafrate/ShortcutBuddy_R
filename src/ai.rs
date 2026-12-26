@@ -3,6 +3,9 @@ use serde_json::{Value, json};
 pub(crate) const MAX_QUESTION_CHARS: usize = 8_000;
 const OPENAI_ENDPOINT: &str = "https://api.openai.com/v1/chat/completions";
 const OPENCODE_GO_ENDPOINT: &str = "https://opencode.ai/inference/go/openai/v1/chat/completions";
+const CLAUDE_ENDPOINT: &str = "https://api.anthropic.com/v1/messages";
+const CLAUDE_API_VERSION: &str = "2026-10-21";
+const CLAUDE_MAX_TOKENS: u32 = 8_192;
 #[cfg(windows)]
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
 #[cfg(windows)]
@@ -15,15 +18,17 @@ pub(crate) enum AiProvider {
     #[default]
     OpenAi,
     OpenCodeGo,
+    Claude,
 }
 
 impl AiProvider {
-    pub(crate) const ALL: [Self; 2] = [Self::OpenAi, Self::OpenCodeGo];
+    pub(crate) const ALL: [Self; 3] = [Self::OpenAi, Self::OpenCodeGo, Self::Claude];
 
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::OpenAi => "openai",
             Self::OpenCodeGo => "opencode_go",
+            Self::Claude => "claude",
         }
     }
 
@@ -50,6 +55,7 @@ impl AiProvider {
         match self {
             Self::OpenAi => "OpenAI",
             Self::OpenCodeGo => "OpenCode Go",
+            Self::Claude => "Claude",
         }
     }
 
@@ -57,6 +63,7 @@ impl AiProvider {
         match self {
             Self::OpenAi => "gpt-4o-mini",
             Self::OpenCodeGo => "deepseek-v4.1-flash",
+            Self::Claude => "claude-sonnet-5-6",
         }
     }
 
@@ -97,6 +104,7 @@ fn endpoint(provider: AiProvider) -> &'static str {
     match provider {
         AiProvider::OpenAi => OPENAI_ENDPOINT,
         AiProvider::OpenCodeGo => OPENCODE_GO_ENDPOINT,
+        AiProvider::Claude => CLAUDE_ENDPOINT,
     }
 }
 
@@ -105,6 +113,15 @@ fn provider_headers(
     api_key: &str,
     session: Option<&str>,
 ) -> Vec<(&'static str, String)> {
+    if provider == AiProvider::Claude {
+        return vec![
+            ("x-api-key", api_key.to_owned()),
+            ("anthropic-version", CLAUDE_API_VERSION.to_owned()),
+            ("Content-Type", "application/json".to_owned()),
+            ("Accept", "application/json".to_owned()),
+            ("User-Agent", "ShortcutBuddy".to_owned()),
+        ];
+    }
     let mut headers = vec![
         ("Authorization", format!("Bearer {api_key}")),
         ("Content-Type", "application/json".to_owned()),
@@ -120,6 +137,17 @@ fn provider_headers(
 }
 
 pub(crate) fn request_body(provider: AiProvider, model: &str, question: &str) -> String {
+    if provider == AiProvider::Claude {
+        return json!({
+            "model": model,
+            "max_tokens": CLAUDE_MAX_TOKENS,
+            "system": SYSTEM_PROMPT,
+            "messages": [
+                { "role": "user", "content": question },
+            ],
+        })
+        .to_string();
+    }
     let mut body = json!({
         "model": model,
         "messages": [
@@ -161,13 +189,7 @@ fn strip_code_fence(content: &str) -> &str {
     rest.strip_suffix("```").unwrap_or(rest).trim()
 }
 
-pub(crate) fn parse_response_body(body: &str, fallback_title: &str) -> Result<AiAnswer, AiError> {
-    let value: Value = serde_json::from_str(body).map_err(|_| AiError::InvalidResponse)?;
-    let content = value["choices"][0]["message"]["content"]
-        .as_str()
-        .map(str::trim)
-        .filter(|content| !content.is_empty())
-        .ok_or(AiError::InvalidResponse)?;
+fn parse_answer_content(content: &str, fallback_title: &str) -> AiAnswer {
     if let Ok(parsed) = serde_json::from_str::<Value>(strip_code_fence(content)) {
         let title = parsed["title"]
             .as_str()
@@ -175,16 +197,46 @@ pub(crate) fn parse_response_body(body: &str, fallback_title: &str) -> Result<Ai
             .filter(|title| !title.is_empty());
         let answer = parsed["answer"].as_str().map(str::trim).unwrap_or("");
         if !answer.is_empty() {
-            return Ok(AiAnswer {
+            return AiAnswer {
                 title: title.unwrap_or(fallback_title).to_owned(),
                 answer: answer.to_owned(),
-            });
+            };
         }
     }
-    Ok(AiAnswer {
+    AiAnswer {
         title: fallback_title.to_owned(),
         answer: content.to_owned(),
-    })
+    }
+}
+
+pub(crate) fn parse_response_body(body: &str, fallback_title: &str) -> Result<AiAnswer, AiError> {
+    let value: Value = serde_json::from_str(body).map_err(|_| AiError::InvalidResponse)?;
+    let content = value["choices"][0]["message"]["content"]
+        .as_str()
+        .map(str::trim)
+        .filter(|content| !content.is_empty())
+        .ok_or(AiError::InvalidResponse)?;
+    Ok(parse_answer_content(content, fallback_title))
+}
+
+pub(crate) fn parse_claude_response_body(
+    body: &str,
+    fallback_title: &str,
+) -> Result<AiAnswer, AiError> {
+    let value: Value = serde_json::from_str(body).map_err(|_| AiError::InvalidResponse)?;
+    let content = value["content"]
+        .as_array()
+        .and_then(|blocks| {
+            blocks.iter().find_map(|block| {
+                (block["type"].as_str() == Some("text"))
+                    .then(|| block["text"].as_str())
+                    .flatten()
+            })
+        })
+        .map(str::trim)
+        .filter(|content| !content.is_empty())
+        .ok_or(AiError::InvalidResponse)?;
+    Ok(parse_answer_content(content, fallback_title))
 }
 
 pub(crate) fn parse_error_detail(body: &str) -> Option<String> {
@@ -274,7 +326,11 @@ pub(crate) fn ask(
             detail: parse_error_detail(&body),
         });
     }
-    parse_response_body(&body, fallback_title())
+    if provider == AiProvider::Claude {
+        parse_claude_response_body(&body, fallback_title())
+    } else {
+        parse_response_body(&body, fallback_title())
+    }
 }
 
 #[cfg(test)]
@@ -292,7 +348,7 @@ mod tests {
         assert_eq!(AiProvider::default(), AiProvider::OpenAi);
         assert_eq!(AiProvider::from_stored("unknown"), None);
         assert_eq!(AiProvider::from_index(-1), None);
-        assert_eq!(AiProvider::from_index(2), None);
+        assert_eq!(AiProvider::from_index(3), None);
     }
 
     #[test]
@@ -317,6 +373,20 @@ mod tests {
                 .iter()
                 .any(|(name, _)| *name == "x-opencode-session")
         );
+        assert_eq!(endpoint(AiProvider::Claude), CLAUDE_ENDPOINT);
+        let claude = provider_headers(AiProvider::Claude, "key", None);
+        assert!(
+            claude
+                .iter()
+                .any(|(name, value)| *name == "x-api-key" && value == "key")
+        );
+        assert!(
+            claude
+                .iter()
+                .any(|(name, value)| *name == "anthropic-version" && value == CLAUDE_API_VERSION)
+        );
+        assert!(!claude.iter().any(|(name, _)| *name == "Authorization"));
+        assert!(!claude.iter().any(|(name, _)| *name == "x-opencode-session"));
     }
 
     #[test]
@@ -354,6 +424,59 @@ mod tests {
         assert_eq!(body["model"], "deepseek-v4.1-flash");
         assert_eq!(body["messages"][1]["content"], "Domanda");
         assert!(body.get("response_format").is_none());
+    }
+
+    #[test]
+    fn claude_request_uses_messages_api_with_top_level_system_and_max_tokens() {
+        let body: Value = serde_json::from_str(&request_body(
+            AiProvider::Claude,
+            "claude-sonnet-5-6",
+            "Domanda",
+        ))
+        .unwrap();
+        assert_eq!(body["model"], "claude-sonnet-5-6");
+        assert_eq!(body["max_tokens"], CLAUDE_MAX_TOKENS);
+        assert!(body["system"].as_str().is_some());
+        assert_eq!(body["messages"][0]["role"], "user");
+        assert_eq!(body["messages"][0]["content"], "Domanda");
+        assert!(body.get("response_format").is_none());
+    }
+
+    #[test]
+    fn claude_response_reads_the_first_text_block_and_falls_back_on_bad_json() {
+        let body = json!({
+            "content": [
+                { "type": "thinking", "thinking": "..." },
+                { "type": "text", "text": "{\"title\":\"Titolo\",\"answer\":\"Testo\"}" }
+            ]
+        })
+        .to_string();
+        assert_eq!(
+            parse_claude_response_body(&body, "Fallback"),
+            Ok(AiAnswer {
+                title: "Titolo".into(),
+                answer: "Testo".into(),
+            })
+        );
+        let raw = json!({
+            "content": [{ "type": "text", "text": "Testo grezzo" }]
+        })
+        .to_string();
+        assert_eq!(
+            parse_claude_response_body(&raw, "Fallback"),
+            Ok(AiAnswer {
+                title: "Fallback".into(),
+                answer: "Testo grezzo".into(),
+            })
+        );
+        assert_eq!(
+            parse_claude_response_body(r#"{"content":[{"type":"thinking"}]}"#, "Fallback"),
+            Err(AiError::InvalidResponse)
+        );
+        assert_eq!(
+            parse_claude_response_body("not json", "Fallback"),
+            Err(AiError::InvalidResponse)
+        );
     }
 
     #[test]

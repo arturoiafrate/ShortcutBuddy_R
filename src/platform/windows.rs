@@ -2035,6 +2035,7 @@ fn active_ai_model(settings: &settings::Settings) -> &str {
     match settings.buddybar_ai_provider {
         crate::ai::AiProvider::OpenAi => &settings.buddybar_ai_model,
         crate::ai::AiProvider::OpenCodeGo => &settings.ai_opencode_model,
+        crate::ai::AiProvider::Claude => &settings.ai_claude_model,
     }
 }
 
@@ -3714,6 +3715,10 @@ fn save_ai_model(model: &str) -> Result<(), &'static str> {
             crate::ai::AiProvider::OpenCodeGo => {
                 candidate.ai_opencode_model = model.to_owned();
                 settings::AI_OPENCODE_MODEL_KEY
+            }
+            crate::ai::AiProvider::Claude => {
+                candidate.ai_claude_model = model.to_owned();
+                settings::AI_CLAUDE_MODEL_KEY
             }
         };
         if save_settings_candidate(runtime, candidate, preference, model) {

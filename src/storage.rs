@@ -58,6 +58,10 @@ fn ai_key_location(provider: crate::ai::AiProvider) -> (&'static str, &'static [
             crate::settings::AI_OPENCODE_API_KEY_KEY,
             crypto::AI_OPENCODE_API_KEY,
         ),
+        crate::ai::AiProvider::Claude => (
+            crate::settings::AI_CLAUDE_API_KEY_KEY,
+            crypto::AI_CLAUDE_API_KEY,
+        ),
     }
 }
 
@@ -2527,6 +2531,31 @@ mod tests {
                 .unwrap();
             assert_eq!(history.ai_api_key(AiProvider::OpenCodeGo).unwrap(), None);
         }
+    }
+
+    #[test]
+    fn claude_api_key_is_encrypted_and_independent() {
+        use crate::ai::AiProvider;
+        let secret = "sk-ant-test-claude-secret";
+        let db = TempDb::new();
+        let history = open(&db.0);
+        history
+            .set_ai_api_key(AiProvider::Claude, Some(secret))
+            .unwrap();
+        assert_eq!(
+            history.ai_api_key(AiProvider::Claude).unwrap().as_deref(),
+            Some(secret)
+        );
+        assert_eq!(history.ai_api_key(AiProvider::OpenAi).unwrap(), None);
+        let stored = history
+            .preferences()
+            .unwrap()
+            .remove(crate::settings::AI_CLAUDE_API_KEY_KEY)
+            .unwrap();
+        assert!(!stored.contains(secret));
+        assert!(!stored.is_empty());
+        history.set_ai_api_key(AiProvider::Claude, None).unwrap();
+        assert_eq!(history.ai_api_key(AiProvider::Claude).unwrap(), None);
     }
 
     #[test]

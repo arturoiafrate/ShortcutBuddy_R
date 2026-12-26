@@ -1944,6 +1944,25 @@ function Test-AiMode {
         $s = Get-State $app
         Assert-True ($s.runtime.buddybar_ai_model -eq 'kimi-k3' -and $s.runtime.ai_api_key_set) 'switching back restores the OpenCode Go model and key'
 
+        Invoke-Action $app 'settings-set-ai-provider' @{ index = 2 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_ai_provider -eq 'claude' -and $s.runtime.buddybar_ai_model -eq 'claude-sonnet-5-6' -and !$s.runtime.ai_api_key_set) 'Claude has its own default model and no saved key'
+        Invoke-Action $app 'settings-set-ai-key' @{ text = 'sk-ant-test-claude' } | Out-Null
+        Invoke-Action $app 'settings-set-ai-model' @{ text = 'claude-haiku-5-5' } | Out-Null
+        Assert-True ((Get-State $app).runtime.ai_api_key_set) 'Claude saves its own key'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ask domanda per Claude' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.ai_request_details[5].provider -eq 'claude' -and $s.debug.ai_request_details[5].model -eq 'claude-haiku-5-5') 'the Claude request records the selected provider and model'
+        Invoke-Command $app 'ai-respond' @{ index = 5; title = 'Claude'; answer = 'Risposta Claude' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_body -eq 'Risposta Claude') 'Claude responses use the same viewer'
+        Invoke-Command $app 'notification-viewer-close' | Out-Null
+        Invoke-Action $app 'settings-set-ai-provider' @{ index = 1 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_ai_provider -eq 'opencode_go' -and $s.runtime.buddybar_ai_model -eq 'kimi-k3' -and $s.runtime.ai_api_key_set) 'switching back to OpenCode Go keeps its model and key'
+
         $collision = Invoke-Command $app 'action' @{ name = 'settings-set-ai-prefix'; text = '.exec' }
         Assert-True (!$collision.ok) 'AI prefix cannot collide with the script prefix'
         $shellCollision = Invoke-Command $app 'action' @{ name = 'settings-set-buddybar-shell-prefix'; index = 0; text = '.ask' }
@@ -1965,6 +1984,8 @@ function Test-AiMode {
         Assert-True ($s.runtime.ai_api_key_set) 'the encrypted OpenCode Go key survives restart'
         Invoke-Action $app 'settings-remove-ai-key' | Out-Null
         Assert-True (!(Get-State $app).runtime.ai_api_key_set) 'removing the active provider key clears it'
+        Invoke-Action $app 'settings-set-ai-provider' @{ index = 2 } | Out-Null
+        Assert-True ((Get-State $app).runtime.ai_api_key_set) 'removing the OpenCode Go key keeps the Claude key'
         Invoke-Action $app 'settings-set-ai-provider' @{ index = 0 } | Out-Null
         Assert-True ((Get-State $app).runtime.ai_api_key_set) 'removing the OpenCode Go key keeps the OpenAI key'
         Invoke-Action $app 'settings-set-ai-provider' @{ index = 1 } | Out-Null
