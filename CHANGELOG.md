@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 - 2026-12-27
 
 - Add the optional Kill processes module to Buddybar under File search in
   Settings → Buddybar → Available actions (disabled by default, `.kill` prefix
