@@ -49,6 +49,12 @@ msgstr "Continue"
 msgid "Salva uno script JavaScript o PowerShell 7 da richiamare nella Buddybar."
 msgstr "Save a JavaScript or PowerShell 7 script to invoke from Buddybar."
 
+msgid "Alias (facoltativo)"
+msgstr "Alias (optional)"
+
+msgid "Prefisso per richiamare lo script, per esempio .bw. Deve essere unico."
+msgstr "Prefix to invoke the script, for example .bw. It must be unique."
+
 msgid "Linguaggio"
 msgstr "Language"
 

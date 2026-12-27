@@ -25,7 +25,8 @@ const IMAGE_SCHEMA_VERSION: i64 = 11;
 const SCRIPTS_SCHEMA_VERSION: i64 = 12;
 const EXPANSIONS_SCHEMA_VERSION: i64 = 13;
 const SCRIPT_LANGUAGES_SCHEMA_VERSION: i64 = 14;
-const SCHEMA_VERSION: i64 = SCRIPT_LANGUAGES_SCHEMA_VERSION;
+const SCRIPT_ALIAS_SCHEMA_VERSION: i64 = 15;
+const SCHEMA_VERSION: i64 = SCRIPT_ALIAS_SCHEMA_VERSION;
 const SCRUB_PENDING_KEY: &str = "encryption_scrub_pending";
 
 pub(crate) const fn encrypted_schema_version() -> i64 {
@@ -132,6 +133,7 @@ pub(crate) struct BuddybarScript {
     pub(crate) approved: bool,
     pub(crate) api_approved: bool,
     pub(crate) folders: Vec<String>,
+    pub(crate) alias: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -415,6 +417,13 @@ impl History {
                  ALTER TABLE buddybar_scripts ADD COLUMN api_approved INTEGER NOT NULL DEFAULT 0;
                  ALTER TABLE buddybar_scripts ADD COLUMN folders TEXT NOT NULL DEFAULT '[]';
                  UPDATE buddybar_scripts SET approved = 1;",
+            )?;
+        }
+        if schema_version < SCRIPT_ALIAS_SCHEMA_VERSION {
+            connection.execute_batch(
+                "ALTER TABLE buddybar_scripts ADD COLUMN alias TEXT COLLATE NOCASE;
+                 CREATE UNIQUE INDEX buddybar_scripts_alias ON buddybar_scripts(alias)
+                     WHERE alias IS NOT NULL;",
             )?;
         }
         connection.execute_batch(&format!(
@@ -1637,7 +1646,8 @@ impl History {
 
     pub(crate) fn buddybar_scripts(&self) -> rusqlite::Result<Vec<BuddybarScript>> {
         let mut statement = self.connection.prepare(
-            "SELECT id, name, description, source_cipher, language, approved, api_approved, folders
+            "SELECT id, name, description, source_cipher, language, approved, api_approved, folders,
+                    alias
              FROM buddybar_scripts ORDER BY name COLLATE NOCASE",
         )?;
         statement
@@ -1665,8 +1675,20 @@ impl History {
                             Box::new(error),
                         )
                     })?,
+                    alias: row.get(8)?,
                 })
             })?
+            .collect()
+    }
+
+    pub(crate) fn buddybar_script_aliases(&self) -> rusqlite::Result<Vec<(i64, String)>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, alias FROM buddybar_scripts
+             WHERE alias IS NOT NULL AND alias <> ''
+             ORDER BY name COLLATE NOCASE",
+        )?;
+        statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect()
     }
 
@@ -1678,7 +1700,14 @@ impl History {
         description: &str,
         source: &str,
     ) -> rusqlite::Result<Option<i64>> {
-        self.save_typed_script(id, name, description, source, ScriptLanguage::JavaScript)
+        self.save_typed_script(
+            id,
+            name,
+            description,
+            source,
+            ScriptLanguage::JavaScript,
+            None,
+        )
     }
 
     pub(crate) fn save_typed_script(
@@ -1688,6 +1717,7 @@ impl History {
         description: &str,
         source: &str,
         language: ScriptLanguage,
+        alias: Option<&str>,
     ) -> rusqlite::Result<Option<i64>> {
         let sealed = self
             .cipher
@@ -1716,15 +1746,23 @@ impl History {
                 "UPDATE buddybar_scripts SET name = ?1, description = ?2, source_cipher = ?3,
                  language = ?4, approved = CASE WHEN ?5 THEN approved ELSE 0 END,
                  api_approved = CASE WHEN ?5 THEN api_approved ELSE 0 END,
-                 folders = CASE WHEN ?5 THEN folders ELSE '[]' END WHERE id = ?6",
-                params![name, description, sealed, language.as_str(), unchanged, id],
+                 folders = CASE WHEN ?5 THEN folders ELSE '[]' END, alias = ?7 WHERE id = ?6",
+                params![
+                    name,
+                    description,
+                    sealed,
+                    language.as_str(),
+                    unchanged,
+                    id,
+                    alias
+                ],
             )?;
             Ok((count != 0).then_some(id))
         } else {
             self.connection.execute(
-                "INSERT INTO buddybar_scripts (name, description, source_cipher, language)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![name, description, sealed, language.as_str()],
+                "INSERT INTO buddybar_scripts (name, description, source_cipher, language, alias)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![name, description, sealed, language.as_str(), alias],
             )?;
             Ok(Some(self.connection.last_insert_rowid()))
         }
@@ -2723,6 +2761,7 @@ mod tests {
                 "",
                 "Write-Output 'ok'",
                 ScriptLanguage::PowerShell,
+                None,
             )
             .unwrap()
             .unwrap();
@@ -2742,6 +2781,7 @@ mod tests {
                 "new",
                 "Write-Output 'ok'",
                 ScriptLanguage::PowerShell,
+                None,
             )
             .unwrap();
         let script = history
@@ -2769,6 +2809,7 @@ mod tests {
                 "new",
                 "Write-Output 'changed'",
                 ScriptLanguage::PowerShell,
+                None,
             )
             .unwrap();
         drop(history);
@@ -2790,6 +2831,7 @@ mod tests {
                 "new",
                 "Write-Output 'changed'",
                 ScriptLanguage::JavaScript,
+                None,
             )
             .unwrap();
         let script = history
@@ -2805,6 +2847,108 @@ mod tests {
     }
 
     #[test]
+    fn script_aliases_are_unique_survive_alias_edits_and_clear_on_delete() {
+        let db = TempDb::new();
+        let history = open(&db.0);
+        let id = history
+            .save_typed_script(
+                None,
+                "bw",
+                "Vault",
+                "Write-Output 'ok'",
+                ScriptLanguage::PowerShell,
+                Some(".bw"),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            history.buddybar_script_aliases().unwrap(),
+            vec![(id, ".bw".to_owned())]
+        );
+        history.approve_script(id, &[]).unwrap();
+        history
+            .save_typed_script(
+                Some(id),
+                "bw",
+                "Vault updated",
+                "Write-Output 'ok'",
+                ScriptLanguage::PowerShell,
+                Some(".BW"),
+            )
+            .unwrap();
+        let script = history
+            .buddybar_scripts()
+            .unwrap()
+            .into_iter()
+            .find(|script| script.id == id)
+            .unwrap();
+        assert_eq!(script.alias.as_deref(), Some(".BW"));
+        assert!(script.approved);
+        assert!(
+            history
+                .save_typed_script(
+                    None,
+                    "other",
+                    "",
+                    "export function main() { return 0; }",
+                    ScriptLanguage::JavaScript,
+                    Some(".bw"),
+                )
+                .is_err()
+        );
+        let other = history
+            .save_typed_script(
+                None,
+                "other",
+                "",
+                "export function main() { return 0; }",
+                ScriptLanguage::JavaScript,
+                None,
+            )
+            .unwrap()
+            .unwrap();
+        assert_ne!(other, id);
+        assert!(history.delete_buddybar_script(id).unwrap());
+        assert!(history.buddybar_script_aliases().unwrap().is_empty());
+    }
+
+    #[test]
+    fn schema_v14_migration_adds_script_aliases_without_touching_scripts() {
+        let db = TempDb::new();
+        let history = open(&db.0);
+        let id = history
+            .save_typed_script(
+                None,
+                "bw",
+                "Vault",
+                "Write-Output 'ok'",
+                ScriptLanguage::PowerShell,
+                Some(".bw"),
+            )
+            .unwrap()
+            .unwrap();
+        history
+            .connection
+            .execute_batch(
+                "DROP INDEX buddybar_scripts_alias;
+                 ALTER TABLE buddybar_scripts DROP COLUMN alias;
+                 PRAGMA user_version = 14;",
+            )
+            .unwrap();
+        drop(history);
+        let history = open(&db.0);
+        let script = history
+            .buddybar_scripts()
+            .unwrap()
+            .into_iter()
+            .find(|script| script.id == id)
+            .unwrap();
+        assert_eq!(script.name, "bw");
+        assert_eq!(script.alias, None);
+        assert!(history.buddybar_script_aliases().unwrap().is_empty());
+    }
+
+    #[test]
     fn existing_javascript_scripts_remain_approved_after_migration() {
         let db = TempDb::new();
         let history = open(&db.0);
@@ -2814,7 +2958,9 @@ mod tests {
         history
             .connection
             .execute_batch(
-                "ALTER TABLE buddybar_scripts DROP COLUMN folders;
+                "DROP INDEX buddybar_scripts_alias;
+             ALTER TABLE buddybar_scripts DROP COLUMN alias;
+             ALTER TABLE buddybar_scripts DROP COLUMN folders;
              ALTER TABLE buddybar_scripts DROP COLUMN api_approved;
              ALTER TABLE buddybar_scripts DROP COLUMN approved;
              ALTER TABLE buddybar_scripts DROP COLUMN language;

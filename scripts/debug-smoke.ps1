@@ -1697,6 +1697,60 @@ function Test-BuddybarMode {
         Invoke-Action $app 'settings-open-script-examples' | Out-Null
         Assert-True (((Get-State $app).debug.opened -join '|') -like '*sample-script.md*') 'script guide opens sample-script.md'
 
+        Invoke-Action $app 'buddybar-close' | Out-Null
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'settings-edit-script' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'settings-save-script' @{ text = 'demo'; text2 = 'export function main() { console.log("changed"); return 0; }'; text3 = '.bw' } | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.bw arg1 "due parole"' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1) 'script alias produces one script row'
+        $aliasRuns = $s.debug.script_runs.Count
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_script_consent -eq 'demo') 'alias still requires consent for changed script'
+        Invoke-Action $app 'buddybar-script-approve' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.script_runs.Count -eq ($aliasRuns + 1) -and $s.debug.script_runs[-1][0] -eq 'demo' -and ($s.debug.script_runs[-1][1] -join '|') -eq 'arg1|due parole') 'alias passes quoted arguments to the script'
+        Invoke-Action $app 'buddybar-query' @{ text = '.BW' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) 'alias matches case insensitively'
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.debug.script_runs.Count -eq ($aliasRuns + 2) -and $s.debug.script_runs[-1][0] -eq 'demo' -and $s.debug.script_runs[-1][1].Count -eq 0) 'bare alias runs the script without arguments'
+        Invoke-Action $app 'buddybar-query' @{ text = '.bwmore' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        Assert-True ((Get-State $app).debug.script_runs.Count -eq ($aliasRuns + 2)) 'alias does not match longer prefixes'
+        Invoke-Action $app 'buddybar-query' @{ text = '.bw "unfinished' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 0 -and $s.debug.script_runs.Count -eq ($aliasRuns + 2)) 'incomplete alias arguments do not execute'
+        foreach ($case in @(
+            @{ name = 'foo'; alias = '.run'; message = 'alias cannot reuse a built-in prefix' },
+            @{ name = 'bar'; alias = '.bw'; message = 'alias cannot be duplicated' },
+            @{ name = 'baz'; alias = 'due parole'; message = 'alias cannot contain spaces' },
+            @{ name = 'qux'; alias = ':bw'; message = 'alias cannot reuse the text expansion marker' }
+        )) {
+            $attempt = Invoke-Command $app 'action' @{ name = 'settings-save-script'; text = $case.name; text2 = 'export function main() { return 0; }'; text3 = $case.alias }
+            Assert-True (!$attempt.ok) $case.message
+        }
+        $attempt = Invoke-Command $app 'action' @{ name = 'settings-set-buddybar-script-prefix'; text = '.bw' }
+        Assert-True (!$attempt.ok -and (Get-State $app).runtime.buddybar_script_prefix -eq '.run') 'built-in script prefix cannot collide with an alias'
+        Invoke-Action $app 'settings-toggle-buddybar-scripts' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.bw arg' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 0) 'disabled Script blocks aliases'
+        Invoke-Action $app 'settings-toggle-buddybar-scripts' | Out-Null
+        Invoke-Action $app 'settings-edit-script' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'settings-save-script' @{ text = 'demo'; text2 = 'export function main() { console.log("again"); return 0; }'; text3 = '.bw' } | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.bw arg' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_script_consent -eq 'demo') 'editing script code revokes consent for the alias too'
+        Invoke-Action $app 'buddybar-script-refuse' | Out-Null
+        Invoke-Action $app 'settings-delete-script' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'settings-confirm-script-delete' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.bw arg' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 0 -and $s.debug.script_runs.Count -eq ($aliasRuns + 2)) 'deleting a script removes its alias'
+        Invoke-Action $app 'buddybar-close' | Out-Null
+
         Invoke-Action $app 'open-buddybar' | Out-Null
         Invoke-Action $app 'buddybar-query' @{ text = '> echo hello' } | Out-Null
         Invoke-Command $app 'key' @{ key = 'Enter' } | Out-Null

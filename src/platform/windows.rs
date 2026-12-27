@@ -200,7 +200,7 @@ struct Runtime {
     settings_transfer_status: String,
     settings_transfer_status_error: bool,
     settings_script_edit_id: Option<i64>,
-    settings_script_draft: Option<(String, String, String, ScriptLanguage)>,
+    settings_script_draft: Option<(String, String, String, ScriptLanguage, String)>,
     settings_script_delete_id: Option<i64>,
     settings_expansion_edit_id: Option<i64>,
     settings_expansion_draft: Option<(String, String)>,
@@ -872,13 +872,13 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             "file.prefix" => save_file_search_prefix(&text).err().unwrap_or("").into(),
             _ => "".into(),
         },
-        |name, description, source, language| {
+        |name, description, source, language, alias| {
             let language = if language == 1 {
                 ScriptLanguage::PowerShell
             } else {
                 ScriptLanguage::JavaScript
             };
-            save_script(&name, &description, &source, language)
+            save_script(&name, &description, &source, language, &alias)
                 .err()
                 .unwrap_or("")
                 .into()
@@ -2368,7 +2368,12 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
                             ScriptLanguage::PowerShell => 1,
                             ScriptLanguage::JavaScript => 0,
                         };
-                        (script.name, script.description, language)
+                        (
+                            script.name,
+                            script.description,
+                            language,
+                            script.alias.unwrap_or_default(),
+                        )
                     })
                     .collect()
             },
@@ -2425,6 +2430,11 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
                 ScriptLanguage::PowerShell => 1,
             },
         ),
+        script_editor_alias: runtime
+            .settings_script_draft
+            .as_ref()
+            .map_or("", |draft| draft.4.as_str())
+            .into(),
         script_delete_open: runtime.settings_script_delete_id.is_some(),
         shortcut_exclusions: runtime.settings.shortcut_exclusions().names().to_vec(),
         clipboard_exclusions: runtime.settings.clipboard_exclusions().names().to_vec(),
@@ -3520,6 +3530,7 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
                 String::new(),
                 "export async function main(args) {\n  console.log(args);\n  return 0;\n}".into(),
                 ScriptLanguage::JavaScript,
+                String::new(),
             ));
         }),
         45 => with_runtime(|runtime| {
@@ -3535,6 +3546,7 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
                     script.description,
                     script.source,
                     script.language,
+                    script.alias.unwrap_or_default(),
                 ));
             }
         }),
@@ -3730,6 +3742,16 @@ fn save_prefix_slot(
         if runtime.settings.prefix(slot) == prefix {
             return Ok(false);
         }
+        let aliases = runtime
+            .history
+            .buddybar_script_aliases()
+            .map_err(|_| settings_save_error())?;
+        if aliases
+            .iter()
+            .any(|(_, alias)| alias.eq_ignore_ascii_case(prefix))
+        {
+            return Err(crate::lang::t("Questo prefisso è già in uso."));
+        }
         let mut candidate = runtime.settings.clone();
         candidate.set_prefix(slot, prefix).map_err(|error| {
             crate::lang::t(match error {
@@ -3916,8 +3938,11 @@ fn save_script(
     description: &str,
     source: &str,
     language: ScriptLanguage,
+    alias: &str,
 ) -> Result<(), &'static str> {
     let name = name.trim();
+    let alias = alias.trim();
+    let alias = (!alias.is_empty()).then_some(alias);
     if name.is_empty()
         || !name.is_ascii()
         || !name
@@ -3927,6 +3952,16 @@ fn save_script(
         return Err(crate::lang::t(
             "Usa solo lettere, numeri, trattino o underscore.",
         ));
+    }
+    if let Some(alias) = alias {
+        if alias.starts_with(':') {
+            return Err(crate::lang::t(
+                "Il prefisso : è riservato alle espansioni di testo.",
+            ));
+        }
+        if !settings::valid_buddybar_prefix(alias) {
+            return Err(crate::lang::t("Inserisci un alias senza spazi."));
+        }
     }
     if source.trim().is_empty() || source.len() > 256 * 1024 || description.len() > 1024 {
         return Err(crate::lang::t("Script o descrizione non validi."));
@@ -3943,9 +3978,25 @@ fn save_script(
     }
     let result = with_runtime(|runtime| {
         let id = runtime.settings_script_edit_id;
+        if let Some(alias) = alias {
+            let conflicts_builtin = settings::PrefixSlot::ALL
+                .iter()
+                .any(|slot| runtime.settings.prefix(*slot).eq_ignore_ascii_case(alias));
+            let aliases = runtime
+                .history
+                .buddybar_script_aliases()
+                .map_err(|_| settings_save_error())?;
+            let conflicts_alias = aliases.iter().any(|(existing_id, existing)| {
+                Some(*existing_id) != id && existing.eq_ignore_ascii_case(alias)
+            });
+            if conflicts_builtin || conflicts_alias {
+                return Err(crate::lang::t("Questo alias è già in uso."));
+            }
+        }
         runtime
             .history
-            .save_typed_script(id, name, description.trim(), source, language)
+            .save_typed_script(id, name, description.trim(), source, language, alias)
+            .map_err(|_| settings_save_error())
     });
     match result {
         Ok(Some(_)) => {
@@ -3956,7 +4007,8 @@ fn save_script(
             refresh_settings_view();
             Ok(())
         }
-        _ => Err(settings_save_error()),
+        Ok(None) => Err(settings_save_error()),
+        Err(message) => Err(message),
     }
 }
 
@@ -7930,6 +7982,32 @@ fn close_buddybar() {
     ui::hide_buddybar();
 }
 
+fn buddybar_script_row(
+    script: &crate::storage::BuddybarScript,
+    target: i32,
+    section_start: bool,
+) -> BuddybarRowView {
+    let detail = if script.description.is_empty() {
+        crate::lang::t(match script.language {
+            ScriptLanguage::PowerShell => "Script PowerShell 7",
+            ScriptLanguage::JavaScript => "Script JavaScript",
+        })
+        .to_owned()
+    } else {
+        script.description.clone()
+    };
+    BuddybarRowView {
+        title: script.name.clone(),
+        detail,
+        target,
+        kind: 4,
+        section: crate::lang::t("SCRIPT").into(),
+        section_start,
+        icon: None,
+        glyph: "›_".into(),
+    }
+}
+
 fn refresh_buddybar_view() {
     let (query, selected, compact, rows, shell_view) = with_runtime(|runtime| {
         let query = runtime.buddybar_query.clone();
@@ -8059,26 +8137,9 @@ fn refresh_buddybar_view() {
                             .starts_with(&name_query.to_lowercase())
                     }) {
                         let args = tokens.iter().skip(1).cloned().collect::<Vec<_>>();
-                        let detail = if script.description.is_empty() {
-                            crate::lang::t(match script.language {
-                                ScriptLanguage::PowerShell => "Script PowerShell 7",
-                                ScriptLanguage::JavaScript => "Script JavaScript",
-                            })
-                            .to_owned()
-                        } else {
-                            script.description
-                        };
+                        let target = targets.len() as i32;
                         targets.push(BuddybarTarget::Script(script.id, args));
-                        rows.push(BuddybarRowView {
-                            title: script.name,
-                            detail,
-                            target: (targets.len() - 1) as i32,
-                            kind: 4,
-                            section: crate::lang::t("SCRIPT").into(),
-                            section_start: rows.is_empty(),
-                            icon: None,
-                            glyph: "›_".into(),
-                        });
+                        rows.push(buddybar_script_row(&script, target, rows.is_empty()));
                     }
                     runtime.buddybar_targets = targets;
                     runtime.buddybar_selected =
@@ -8588,6 +8649,59 @@ fn refresh_buddybar_view() {
             view.inline = true;
             view.listing = listing;
             return (query, selected, compact, rows, view);
+        }
+        let alias_match = runtime
+            .history
+            .buddybar_script_aliases()
+            .ok()
+            .and_then(|aliases| {
+                aliases.into_iter().find_map(|(id, alias)| {
+                    buddybar_script::parse_command(&query, &alias).map(|tokens| (id, tokens))
+                })
+            });
+        if let Some((id, tokens)) = alias_match {
+            let message = if !runtime.settings.buddybar_scripts_enabled {
+                crate::lang::t("Attiva Script in Impostazioni  Buddybar  Azioni disponibili.")
+            } else if tokens.is_err() {
+                crate::lang::t("Virgolette o escape non completati.")
+            } else {
+                ""
+            };
+            if !message.is_empty() {
+                runtime.buddybar_targets.clear();
+                runtime.buddybar_selected = 0;
+                let mut view = buddybar_shell_view(runtime, message);
+                view.request = true;
+                view.inline = true;
+                view.listing = true;
+                return (query, 0, compact, rows, view);
+            }
+            let args = tokens.expect("validated alias tokens");
+            match runtime.history.buddybar_scripts() {
+                Ok(scripts) => {
+                    if let Some(script) = scripts.into_iter().find(|script| script.id == id) {
+                        targets.push(BuddybarTarget::Script(id, args));
+                        rows.push(buddybar_script_row(&script, 0, true));
+                        runtime.buddybar_targets = targets;
+                        runtime.buddybar_selected = 0;
+                        let mut view = buddybar_shell_view(runtime, "");
+                        view.request = true;
+                        view.inline = true;
+                        view.listing = true;
+                        return (query, 0, compact, rows, view);
+                    }
+                }
+                Err(_) => {
+                    let mut view = buddybar_shell_view(
+                        runtime,
+                        crate::lang::t("Impossibile leggere gli script salvati."),
+                    );
+                    view.request = true;
+                    view.inline = true;
+                    view.listing = true;
+                    return (query, 0, compact, rows, view);
+                }
+            }
         }
         let search = query.trim().to_lowercase();
         if runtime.settings.buddybar_shell_enabled

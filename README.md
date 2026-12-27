@@ -133,6 +133,14 @@ examples. Press Enter to run the selected script. For example,
 worker with a fifteen-second limit, so script code does not block Buddybar. The
 database seeds `sample` once; source is encrypted at rest, and deleting the
 sample does not recreate it on restart.
+Each saved script also has an optional unique **Alias** (for example `.bw` for a
+Bitwarden script). An alias is another keyword for the same script: `.bw get
+password "github"` passes `["get", "password", "github"]`, and a bare `.bw`
+shows the script row; Enter runs it only while Script is enabled, like `.exec`.
+Aliases are case-insensitive, cannot reuse a built-in prefix or another alias,
+and are removed with the script. Editing only the alias keeps existing consent;
+changing code or language still asks again. Changing a built-in prefix to an
+existing alias is rejected.
 New scripts request approval before their first run and again if their source
 changes. Existing JavaScript scripts continue to run after migration without
 new permissions; use **Revoca permessi** and approve again to grant them new
@@ -530,7 +538,7 @@ with `cmd`:
 | `action` (Shell settings) | `name` = `settings-toggle-buddybar-shell` or `settings-set-buddybar-shell-terminal` (`index` 0 PowerShell, 1 CMD, 2 WSL) | changes the Buddybar Shell preferences |
 | `action` (simulate Shell launch failure) | `name` = `buddybar-shell-unavailable`, `index` = 1 to fail or 0 to restore | simulates a missing shell executable for both routes |
 | `action` (Shell prefixes) | `name` = `settings-set-buddybar-shell-prefix`, `index` (0 inline, 1 terminal), `text` | saves the prefix if it is valid |
-| `action` (Script settings) | `name` = `settings-toggle-buddybar-scripts`, `settings-set-buddybar-script-prefix` (`text`), `settings-new-script`, `settings-edit-script` (`index`), `settings-save-script` (`text` name, `text2` source), or `settings-cancel-script` | toggles script routing, saves a non-colliding prefix, or edits a synthetic script draft |
+| `action` (Script settings) | `name` = `settings-toggle-buddybar-scripts`, `settings-set-buddybar-script-prefix` (`text`), `settings-new-script`, `settings-edit-script` (`index`), `settings-save-script` (`text` name, `text2` source, `text3` alias), `settings-cancel-script`, `settings-delete-script` (`index`), `settings-confirm-script-delete`, or `settings-cancel-script-delete` | toggles script routing, saves a non-colliding prefix, or edits, saves and deletes a synthetic script draft including its optional alias |
 | `action` (Script consent) | `name` = `buddybar-script-add-folder` (`text` path), `buddybar-script-remove-folder` (`index`), `buddybar-script-approve` (optional `text` path), `buddybar-script-refuse`, or `settings-revoke-script-permissions` (`index`) | changes pending folder permissions or revokes consent; debug mode records execution without accessing files |
 | `action` (text expansion) | `name` = `settings-toggle-expansion`, `settings-set-expansion-date-format` (`index` 0 short, 1 ISO, 2 long), `settings-set-expansion-time-format` (`index` 0 24-hour, 1 12-hour), `settings-new-expansion`, `settings-edit-expansion` (`index`), `settings-save-expansion` (`text` name, `text2` content), `settings-cancel-expansion`, `settings-delete-expansion` (`index`), `settings-confirm-expansion-delete`, or `settings-cancel-expansion-delete` | enables/disables expansions and configures formats and CRUD in the synthetic settings flow; content is not returned in `/state` |
 | `focus` (Script editor) | `field` = `script-source` | focuses the editor so `key` exercises Tab, Shift+Tab, Enter and Undo without running a worker |

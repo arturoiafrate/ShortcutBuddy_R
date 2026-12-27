@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Add an optional unique alias to saved Buddybar scripts. Type `.bw args` to
+  run a script whose alias is `.bw` with the same argument parsing, consent,
+  worker limit and output handling as `.exec`. Aliases are case-insensitive,
+  reject collisions with built-in prefixes and other aliases (including
+  collisions introduced by editing a built-in prefix), are removed with the
+  script and do not revoke consent when only the alias changes. The script
+  editor and list show the alias; existing databases migrate without changing
+  saved scripts. Prefix validation and documentation are updated.
+
 - Add the optional File search module to Buddybar in Settings → Buddybar →
   Available actions. It is enabled by default with the `.find` prefix and
   searches the configured folders (Desktop, Documents and Downloads by default;

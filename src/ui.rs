@@ -163,7 +163,7 @@ pub(crate) struct SettingsView {
     pub(crate) buddybar_shell_terminal_prefix: String,
     pub(crate) buddybar_scripts_enabled: bool,
     pub(crate) buddybar_script_prefix: String,
-    pub(crate) buddybar_scripts: Vec<(String, String, i32)>,
+    pub(crate) buddybar_scripts: Vec<(String, String, i32, String)>,
     pub(crate) buddybar_ai_enabled: bool,
     pub(crate) buddybar_ai_prefix: String,
     pub(crate) buddybar_ai_providers: Vec<String>,
@@ -194,6 +194,7 @@ pub(crate) struct SettingsView {
     pub(crate) script_editor_description: String,
     pub(crate) script_editor_source: String,
     pub(crate) script_editor_language: i32,
+    pub(crate) script_editor_alias: String,
     pub(crate) script_delete_open: bool,
     pub(crate) shortcut_exclusions: Vec<String>,
     pub(crate) clipboard_exclusions: Vec<String>,
@@ -725,6 +726,7 @@ pub(crate) fn init_settings(
         slint::SharedString,
         slint::SharedString,
         i32,
+        slint::SharedString,
     ) -> slint::SharedString
     + 'static,
     on_save_expansion: impl FnMut(slint::SharedString, slint::SharedString) -> slint::SharedString
@@ -1042,10 +1044,11 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_buddybar_scripts(ModelRc::from(Rc::new(VecModel::from(
                 view.buddybar_scripts
                     .into_iter()
-                    .map(|(name, description, language)| BuddyScriptRow {
+                    .map(|(name, description, language, alias)| BuddyScriptRow {
                         name: name.into(),
                         description: description.into(),
                         language,
+                        alias: alias.into(),
                     })
                     .collect::<Vec<_>>(),
             ))));
@@ -1069,6 +1072,7 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_script_editor_description(view.script_editor_description.into());
             component.set_script_editor_source(view.script_editor_source.into());
             component.set_script_editor_language(view.script_editor_language);
+            component.set_script_editor_alias(view.script_editor_alias.into());
             component.set_script_editor_open(view.script_editor_open);
             component.set_script_delete_open(view.script_delete_open);
             component.set_shortcut_exclusions(string_model(&view.shortcut_exclusions));
@@ -2071,6 +2075,7 @@ pub(crate) fn debug_snapshot_settings() -> serde_json::Value {
             "error_text": component.get_error_text().to_string(),
             "script_editor_open": component.get_script_editor_open(),
             "script_source_draft": component.invoke_script_source().to_string(),
+            "script_alias_draft": component.invoke_script_alias().to_string(),
             "hold_delay": component.get_hold_delay(),
             "hold_delay_text": component.get_hold_delay_text().to_string(),
             "overlay_scale": component.get_overlay_scale(),

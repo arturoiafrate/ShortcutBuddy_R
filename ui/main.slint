@@ -171,6 +171,7 @@
         name: string,
         description: string,
         language: int,
+        alias: string,
     }
     export struct ScriptEdit {
         text: string,
@@ -4106,18 +4107,20 @@
         in property<string> script-editor-description;
         in property<string> script-editor-source;
         in property<int> script-editor-language;
+        in property<string> script-editor-alias;
         in property<bool> script-delete-open;
         property<bool> scripts-open;
         property<string> script-name-draft: root.script-editor-name;
         property<string> script-description-draft: root.script-editor-description;
         property<string> script-source-draft: root.script-editor-source;
         property<int> script-language-draft: root.script-editor-language;
+        property<string> script-alias-draft: root.script-editor-alias;
         property<string> script-error;
         property<bool> script-discard-open;
         property<bool> script-help-open;
         callback save-script-prefix(string) -> string;
         callback text-action(string, string) -> string;
-        callback save-script(string, string, string, int) -> string;
+        callback save-script(string, string, string, int, string) -> string;
         pure callback script-line-numbers(string) -> string;
         callback script-indent(string, int, int, bool, bool) -> ScriptEdit;
         callback script-undo(string) -> ScriptEdit;
@@ -4207,6 +4210,7 @@
                 root.script-description-draft = root.script-editor-description;
                 root.script-source-draft = root.script-editor-source;
                 root.script-language-draft = root.script-editor-language;
+                root.script-alias-draft = root.script-editor-alias;
                 root.script-error = "";
                 root.script-discard-open = false;
             } else {
@@ -4249,7 +4253,8 @@
             if (root.script-name-draft != root.script-editor-name
                 || root.script-description-draft != root.script-editor-description
                 || root.script-source-draft != root.script-editor-source
-                || root.script-language-draft != root.script-editor-language) {
+                || root.script-language-draft != root.script-editor-language
+                || root.script-alias-draft != root.script-editor-alias) {
                 root.script-discard-open = true;
             } else {
                 root.action(46, 0, "", "");
@@ -4294,6 +4299,9 @@
         }
         public function script-source() -> string {
             return root.script-source-draft;
+        }
+        public function script-alias() -> string {
+            return root.script-alias-draft;
         }
 
         function toggle-shell-prefixes() {
@@ -6640,6 +6648,26 @@
                                                                 overflow: elide;
                                                             }
                                                         }
+                                                        if script.alias != "": VerticalLayout {
+                                                            alignment: center;
+                                                            Rectangle {
+                                                                height: 22px;
+                                                                width: alias-badge-text.preferred-width + 14px;
+                                                                background: Theme.accent-soft;
+                                                                border-width: 1px;
+                                                                border-color: Theme.border;
+                                                                border-radius: 6px;
+                                                                alias-badge-text := Text {
+                                                                    x: 7px;
+                                                                    height: 100%;
+                                                                    text: script.alias;
+                                                                    color: Theme.accent-text;
+                                                                    font-family: "Consolas";
+                                                                    font-size: 10px;
+                                                                    vertical-alignment: center;
+                                                                }
+                                                            }
+                                                        }
                                                         VerticalLayout {
                                                             alignment: center;
                                                             ManagerButton {
@@ -7305,7 +7333,7 @@
                 x: (root.width - self.width) / 2;
                 y: (root.height - self.height) / 2;
                 width: min(520px, root.width - 28px);
-                height: min(530px, root.height - 28px);
+                height: min(575px, root.height - 28px);
                 background: Theme.surface;
                 border-width: 1px;
                 border-color: Theme.border-raised;
@@ -7376,6 +7404,27 @@
                             color: Theme.text-strong;
                             vertical-alignment: center;
                         }
+                    }
+                    Text { text: @tr("Alias (facoltativo)"); color: Theme.text-label; font-size: 11px; }
+                    Rectangle {
+                        height: 36px;
+                        background: Theme.field;
+                        border-width: 1px;
+                        border-color: script-alias-field.has-focus ? Theme.accent-focus : Theme.border;
+                        border-radius: 8px;
+                        script-alias-field := TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: 100%;
+                            text <=> root.script-alias-draft;
+                            color: Theme.text-strong;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: @tr("Prefisso per richiamare lo script, per esempio .bw. Deve essere unico.");
+                        color: Theme.text-muted;
+                        font-size: 10px;
                     }
                     Text { text: root.script-language-draft == 1 ? @tr("Codice PowerShell 7 · PowerShell 7 deve essere installato") : @tr("Codice JavaScript · esporta main(args)"); color: Theme.text-label; font-size: 11px; }
                     Rectangle {
@@ -7479,7 +7528,7 @@
                             width: 110px;
                             label: @tr("Salva script");
                             clicked => {
-                                root.script-error = root.save-script(root.script-name-draft, root.script-description-draft, root.script-source-draft, root.script-language-draft);
+                                root.script-error = root.save-script(root.script-name-draft, root.script-description-draft, root.script-source-draft, root.script-language-draft, root.script-alias-draft);
                             }
                         }
                     }

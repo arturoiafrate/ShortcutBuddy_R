@@ -285,7 +285,7 @@ impl PrefixSlot {
     }
 }
 
-fn valid_buddybar_prefix(prefix: &str) -> bool {
+pub(crate) fn valid_buddybar_prefix(prefix: &str) -> bool {
     !prefix.is_empty()
         && !prefix.starts_with(':')
         && !prefix

@@ -680,6 +680,14 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "Unclosed quote or escape sequence.",
     ),
     (
+        "Inserisci un alias senza spazi.",
+        "Enter an alias without spaces.",
+    ),
+    (
+        "Questo alias è già in uso.",
+        "This alias is already in use.",
+    ),
+    (
         "Impossibile avviare lo script.",
         "Could not start the script.",
     ),

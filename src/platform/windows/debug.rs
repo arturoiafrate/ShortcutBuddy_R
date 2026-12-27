@@ -1089,6 +1089,7 @@ fn run_action(request: &Value) -> Result<Value, String> {
     let index = request["index"].as_i64().unwrap_or(-1) as i32;
     let text = request["text"].as_str().unwrap_or("");
     let text2 = request["text2"].as_str().unwrap_or("");
+    let text3 = request["text3"].as_str().unwrap_or("");
     match name {
         "open-history" => open_history(),
         "open-buddybar" => open_buddybar(),
@@ -1158,10 +1159,19 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "settings-new-script" => handle_settings_action(44, 0, "", ""),
         "settings-edit-script" => handle_settings_action(45, index, "", ""),
         "settings-cancel-script" => handle_settings_action(46, 0, "", ""),
+        "settings-delete-script" => handle_settings_action(47, index, "", ""),
+        "settings-confirm-script-delete" => handle_settings_action(48, 0, "", ""),
+        "settings-cancel-script-delete" => handle_settings_action(49, 0, "", ""),
         "settings-save-script" => {
-            return save_script(text, "", text2, crate::storage::ScriptLanguage::JavaScript)
-                .map(|()| Value::Null)
-                .map_err(str::to_owned);
+            return save_script(
+                text,
+                "",
+                text2,
+                crate::storage::ScriptLanguage::JavaScript,
+                text3,
+            )
+            .map(|()| Value::Null)
+            .map_err(str::to_owned);
         }
         "settings-set-buddybar-script-prefix" => {
             return save_script_prefix(text)
