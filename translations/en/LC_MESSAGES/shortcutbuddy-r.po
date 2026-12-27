@@ -58,8 +58,8 @@ msgstr "Alias"
 msgid "Alias script"
 msgstr "Script alias"
 
-msgid "Imposta un alias per \"%1\". Vuoto per rimuoverlo."
-msgstr "Set an alias for \"%1\". Leave empty to remove it."
+msgid "Imposta un alias per \"{0}\". Vuoto per rimuoverlo."
+msgstr "Set an alias for \"{0}\". Leave empty to remove it."
 
 msgid "Per esempio .bw. Deve essere unico e diverso dai prefissi interni."
 msgstr "For example .bw. It must be unique and different from built-in prefixes."
