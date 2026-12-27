@@ -117,7 +117,17 @@ selects a running Voidtools Everything through its IPC window message protocol
 (no SDK DLL needed) and limits each configured folder to a `path:` query; if
 Everything is missing or not running, Buddybar shows an error and nothing is
 launched. Prefixes
-are unique across Shell, Script, AI, Web search and File search.
+are unique across Shell, Script, AI, Web search, File search and Kill processes.
+
+**Kill processes:** In Settings → Buddybar → Available actions, enable **Kill
+processes** (off by default, `.kill` prefix editable) under File search. Type
+`.kill ` (the space is required) to list the running processes with their PID.
+Continue typing to filter by process name; ghost autocomplete and Tab complete
+the name. Press Enter on a row to terminate that exact process. Protected
+Windows processes, ShortcutBuddy itself and processes that require higher
+privileges are refused with a clear message; the process identity is checked
+again before termination. After a successful kill the result stays visible and
+the list updates.
 
 **Home Assistant:** In Settings → Buddybar → Available actions, enable **Home
 Assistant** (off by default, `.ha` prefix editable), set one or both base URLs
@@ -511,7 +521,7 @@ Debug builds keep the console for diagnostics. To create a Windows executable
 without a console window, run `cargo build --release --locked` and launch
 `target\release\shortcutbuddy-r.exe`.
 
-Pushing the `v1.0.0` version tag starts the Windows release workflow. It builds
+Pushing the `v1.1.0` version tag starts the Windows release workflow. It builds
 and publishes a portable Windows x64 ZIP on GitHub Releases. The ZIP contains
 the release executable, this README and `sample-script.md` with JavaScript and
 PowerShell examples. It does not install the app or remove
@@ -578,6 +588,7 @@ with `cmd`:
 | `action` (Shell settings) | `name` = `settings-toggle-buddybar-shell` or `settings-set-buddybar-shell-terminal` (`index` 0 PowerShell, 1 CMD, 2 WSL) | changes the Buddybar Shell preferences |
 | `action` (simulate Shell launch failure) | `name` = `buddybar-shell-unavailable`, `index` = 1 to fail or 0 to restore | simulates a missing shell executable for both routes |
 | `action` (Shell prefixes) | `name` = `settings-set-buddybar-shell-prefix`, `index` (0 inline, 1 terminal), `text` | saves the prefix if it is valid |
+| `action` (Kill processes settings) | `name` = `settings-toggle-buddybar-kill`, `settings-set-kill-prefix` (`text`) | toggles the simulated Kill processes action or changes its prefix; `.kill ` lists the simulated processes and Enter records the killed PID in `runtime.buddybar_killed_processes` without touching real processes |
 | `action` (Home Assistant settings) | `name` = `settings-toggle-buddybar-ha`, `settings-set-ha-prefix` (`text`), `settings-set-ha-url-internal` (`text`), `settings-set-ha-url-external` (`text`), `settings-set-ha-token` (`text`), `settings-remove-ha-token`, `settings-toggle-buddybar-ha-keep-open`, `settings-test-ha-connection`, or `buddybar-ha-network-fail` (`index` 1 to fail, 0 to restore) | changes the simulated Home Assistant preferences, saves the encrypted token, toggles keep-open, simulates a connection test and entity states, or forces network failures; simulated `.ha` actions are recorded in `debug.ha_actions` |
 | `action` (Script settings) | `name` = `settings-toggle-buddybar-scripts`, `settings-set-buddybar-script-prefix` (`text`), `settings-new-script`, `settings-edit-script` (`index`), `settings-save-script` (`text` name, `text2` source, `text3` alias), `settings-cancel-script`, `settings-delete-script` (`index`), `settings-confirm-script-delete`, `settings-cancel-script-delete`, `settings-edit-script-alias` (`index`), `settings-save-script-alias` (`text` alias), or `settings-cancel-script-alias` | toggles script routing, saves a non-colliding prefix, or edits, saves and deletes a synthetic script draft including its optional alias |
 | `action` (Script consent) | `name` = `buddybar-script-add-folder` (`text` path), `buddybar-script-remove-folder` (`index`), `buddybar-script-approve` (optional `text` path), `buddybar-script-refuse`, or `settings-revoke-script-permissions` (`index`) | changes pending folder permissions or revokes consent; debug mode records execution without accessing files |

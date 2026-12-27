@@ -2335,6 +2335,79 @@ function Test-FileSearchMode {
     }
 }
 
+function Test-KillMode {
+    Write-Host "== Kill processes (simulated) =="
+    $dataDir = New-DebugDataDir 'kill'
+    $app = Start-DebugApp $dataDir
+    try {
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_kill_enabled -and $s.runtime.buddybar_kill_prefix -eq '.kill') 'kill starts disabled with the .kill prefix'
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.kill' } | Out-Null
+        Wait-Ms 250
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'bare .kill does not list processes'
+        Invoke-Action $app 'buddybar-query' @{ text = '.kill ' } | Out-Null
+        Wait-Ms 250
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'disabled kill lists no processes'
+
+        Invoke-Action $app 'settings-toggle-buddybar-kill' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.kill ' } | Out-Null
+        Wait-Ms 300
+        $s = Get-State $app
+        Assert-True (@($s.runtime.buddybar_kill_processes).Count -eq 6 -and $s.runtime.buddybar_result_count -eq 6) 'after the space kill lists every simulated process'
+
+        Invoke-Action $app 'buddybar-query' @{ text = '.kill not' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_completion -eq 'epad.exe' -and $s.runtime.buddybar_result_count -eq 1) 'typing a process name filters and offers the ghost suffix'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_query -eq '.kill notepad.exe ' -and $s.runtime.buddybar_result_count -eq 1) 'Tab completes the process name with a trailing space'
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True (@($s.runtime.buddybar_killed_processes).Count -eq 1 -and $s.runtime.buddybar_killed_processes[0].pid -eq 4100) 'Enter terminates the selected process'
+        Assert-True ($s.runtime.buddybar_kill_feedback -match 'notepad\.exe' -and $s.runtime.buddybar_visible) 'the success feedback stays visible and Buddybar remains open'
+
+        Invoke-Action $app 'buddybar-query' @{ text = '.kill chr' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 2 -and $s.runtime.buddybar_completion -eq 'ome.exe') 'duplicate process names stay listed separately'
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1 -and @($s.runtime.buddybar_killed_processes).Count -eq 2) 'killing one duplicate leaves the other process alive'
+
+        Invoke-Action $app 'buddybar-query' @{ text = '.kill System' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_kill_error -match 'protetto' -and $s.runtime.buddybar_result_count -eq 1) 'protected system processes are refused'
+        Invoke-Action $app 'buddybar-query' @{ text = '.kill locked' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_kill_error -match 'Permesso negato' -and $s.runtime.buddybar_result_count -eq 1) 'access denied is reported without crashing'
+
+        $attempt = Invoke-Command $app 'action' @{ name = 'settings-set-kill-prefix'; text = '.ask' }
+        Assert-True (!$attempt.ok) 'the shared prefix matrix rejects a colliding kill prefix'
+        Invoke-Action $app 'settings-set-kill-prefix' @{ text = '.term' } | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.kill explorer' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'the old kill prefix no longer routes'
+        Invoke-Action $app 'buddybar-query' @{ text = '.TERM explorer' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1 -and $s.runtime.buddybar_kill_prefix -eq '.term') 'the custom kill prefix routes case insensitively'
+
+        Invoke-Action $app 'settings-toggle-buddybar-kill' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.term explorer' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'disabling kill hides its results'
+
+        Invoke-Command $app 'quit' | Out-Null
+        Assert-True ($app.Process.WaitForExit(5000)) 'kill app exits before restart'
+        $app = Start-DebugApp $dataDir
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_kill_enabled -and $s.runtime.buddybar_kill_prefix -eq '.term') 'kill settings survive restart'
+    } finally {
+        Stop-DebugApp $app
+        try { Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue } catch {}
+    }
+}
+
 function Test-HaMode {
     Write-Host "== Home Assistant (simulated) =="
     $dataDir = New-DebugDataDir 'ha'
@@ -2654,6 +2727,7 @@ if (-not $SkipSimulated) {
     Test-AiMode
     Test-WebSearchMode
     Test-FileSearchMode
+    Test-KillMode
     Test-HaMode
     Test-TextExpansionMode
     Test-ExclusionsMode

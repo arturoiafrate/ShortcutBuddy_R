@@ -1114,3 +1114,48 @@ msgstr "Testing connection…"
 
 msgid "Connessione riuscita: {} ({})."
 msgstr "Connection succeeded: {} ({})."
+
+msgid "Dettagli Kill processi"
+msgstr "Kill processes details"
+
+msgid "Kill processi"
+msgstr "Kill processes"
+
+msgid "Elenca i processi attivi e termina quello selezionato."
+msgstr "Lists running processes and terminates the selected one."
+
+msgid "Prefisso Kill processi"
+msgstr "Kill processes prefix"
+
+msgid "PROCESSI"
+msgstr "PROCESSES"
+
+msgid "Attiva Kill processi in Impostazioni → Buddybar → Azioni disponibili."
+msgstr "Enable Kill processes in Settings → Buddybar → Available actions."
+
+msgid "Nessun processo corrispondente."
+msgstr "No matching process."
+
+msgid "Caricamento processi."
+msgstr "Loading processes."
+
+msgid "Impossibile leggere i processi attivi."
+msgstr "Could not read running processes."
+
+msgid "Processo terminato: {} (PID {})."
+msgstr "Process terminated: {} (PID {})."
+
+msgid "Non puoi terminare ShortcutBuddy da qui."
+msgstr "You cannot terminate ShortcutBuddy from here."
+
+msgid "Processo di sistema protetto: non può essere terminato."
+msgstr "Protected system process: it cannot be terminated."
+
+msgid "Il processo non è più in esecuzione."
+msgstr "The process is no longer running."
+
+msgid "Permesso negato: il processo richiede privilegi superiori."
+msgstr "Permission denied: the process requires higher privileges."
+
+msgid "Impossibile terminare il processo."
+msgstr "Could not terminate the process."

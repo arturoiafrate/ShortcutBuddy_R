@@ -880,7 +880,7 @@
                     query: root.query;
                     placeholder: @tr("Cerca scorciatoie…");
                     focused: root.searching;
-                    hint: "ESC";
+                    hint: "";
                 }
             }
             if root.favorite-count > 0: VerticalLayout {
@@ -966,9 +966,9 @@
         default-font-family: "Segoe UI";
         no-frame: true;
         always-on-top: true;
-        preferred-width: 820px;
+        preferred-width: 920px;
         preferred-height: 560px;
-        min-width: 820px;
+        min-width: 920px;
         min-height: 560px;
         background: root.native-backdrop ? transparent : Theme.window-bg;
 
@@ -1238,8 +1238,7 @@
                         icon: "▣";
                         title: root.snippet-mode ? @tr("Snippet") : @tr("Clipboard");
                         subtitle: root.snippet-mode ? @tr("Testi pronti da incollare") : @tr("Elementi copiati di recente");
-                        pill: @tr("Ctrl + Shift + V · Tab cambia vista");
-                        pill-accent: false;
+                        pill: "";
                     }
                     Rectangle { width: 100px; }
                 }
@@ -4109,6 +4108,8 @@
         in property<int> buddybar-file-search-backend;
         in property<string> buddybar-file-search-prefix;
         in property<[string]> file-search-roots;
+        in property<bool> buddybar-kill-enabled;
+        in property<string> buddybar-kill-prefix;
         in property<bool> buddybar-ha-enabled;
         in property<string> buddybar-ha-prefix;
         in property<string> buddybar-ha-url-internal;
@@ -4118,6 +4119,7 @@
         in property<string> buddybar-ha-test-status;
         in property<bool> buddybar-ha-test-error;
         property<bool> ha-open;
+        property<bool> kill-open;
         property<bool> file-search-open;
         property<bool> file-search-backend-open;
         property<bool> search-open;
@@ -4228,8 +4230,15 @@
         property<length> ai-provider-list-height: root.ai-providers.length * 32px + 8px;
         property<length> ai-options-height: root.ai-open ? 250px + (root.ai-provider-open ? root.ai-provider-list-height : 0px) : 0px;
         property<length> ha-options-height: root.ha-open ? 410px : 0px;
-        property<length> expansion-options-height: root.expansions-open ? 244px + root.expansions.length * 46px : 0px;
-        property<length> available-actions-height: 566px + root.shell-options-height + root.search-options-height + root.file-search-options-height + root.ha-options-height + root.script-options-height + root.ai-options-height + root.expansion-options-height;
+        property<int> fixed-action-rows: 10;
+        property<length> kill-options-height: root.kill-open ? 86px : 0px;
+        property<length> expansion-options-height: root.expansions-open
+            ? (root.expansions.length == 0
+                ? 206px
+                : 184px + root.expansions.length * 48px)
+            : 0px;
+        property<length> available-actions-base-height: root.fixed-action-rows * 70px + (root.fixed-action-rows - 1) * 1px;
+        property<length> available-actions-height: root.available-actions-base-height + root.shell-options-height + root.search-options-height + root.file-search-options-height + root.kill-options-height + root.ha-options-height + root.script-options-height + root.ai-options-height + root.expansion-options-height;
         property<length> pane-height: root.tab == 0 ? 471px
             : root.tab == 1 ? 503px
             : root.tab == 2 ? 515px
@@ -6493,15 +6502,15 @@
                                                 Rectangle {
                                                     x: 0px;
                                                     y: 0px;
-                                                    width: 120px;
+                                                    width: 130px;
                                                     height: 100%;
-                                                    border-width: ha-disclosure.has-focus ? 1px : 0px;
+                                                    border-width: kill-disclosure.has-focus ? 1px : 0px;
                                                     border-color: Theme.accent-focus;
                                                     border-radius: 4px;
                                                     accessible-role: button;
-                                                    accessible-label: @tr("Dettagli Home Assistant");
-                                                    accessible-expanded: root.ha-open;
-                                                    accessible-action-default => { root.ha-open = !root.ha-open; }
+                                                    accessible-label: @tr("Dettagli Kill processi");
+                                                    accessible-expanded: root.kill-open;
+                                                    accessible-action-default => { root.kill-open = !root.kill-open; }
                                                     HorizontalLayout {
                                                         width: 100%;
                                                         height: 100%;
@@ -6509,41 +6518,41 @@
                                                         spacing: 7px;
                                                         Text {
                                                             width: 10px;
-                                                            text: root.ha-open ? "▾" : "▸";
+                                                            text: root.kill-open ? "▾" : "▸";
                                                             color: Theme.accent-text;
                                                             font-family: "Segoe UI Symbol";
                                                             font-size: 13px;
                                                             vertical-alignment: center;
                                                         }
                                                         Text {
-                                                            text: "Home Assistant";
-                                                            color: ha-disclosure-touch.has-hover ? Theme.accent-text : Theme.text-label;
+                                                            text: @tr("Kill processi");
+                                                            color: kill-disclosure-touch.has-hover ? Theme.accent-text : Theme.text-label;
                                                             font-size: 12px;
                                                             font-weight: 600;
                                                             vertical-alignment: center;
                                                         }
                                                     }
-                                                    ha-disclosure := FocusScope {
+                                                    kill-disclosure := FocusScope {
                                                         key-pressed(event) => {
                                                             if (event.text == Key.Return || event.text == Key.Space) {
-                                                                if (!event.repeat) { root.ha-open = !root.ha-open; }
+                                                                if (!event.repeat) { root.kill-open = !root.kill-open; }
                                                                 accept
                                                             } else {
                                                                 reject
                                                             }
                                                         }
                                                     }
-                                                    ha-disclosure-touch := TouchArea {
+                                                    kill-disclosure-touch := TouchArea {
                                                         mouse-cursor: pointer;
                                                         clicked => {
-                                                            ha-disclosure.focus();
-                                                            root.ha-open = !root.ha-open;
+                                                            kill-disclosure.focus();
+                                                            root.kill-open = !root.kill-open;
                                                         }
                                                     }
                                                 }
                                             }
                                             Text {
-                                                text: @tr("Leggi stati e invia comandi a Home Assistant.");
+                                                text: @tr("Elenca i processi attivi e termina quello selezionato.");
                                                 color: Theme.text-muted;
                                                 font-size: 10.5px;
                                             }
@@ -6551,15 +6560,15 @@
                                         VerticalLayout {
                                             alignment: center;
                                             SettingsSwitch {
-                                                checked: root.buddybar-ha-enabled;
-                                                toggled => { root.action(74, 0, "", ""); }
+                                                checked: root.buddybar-kill-enabled;
+                                                toggled => { root.action(77, 0, "", ""); }
                                             }
                                         }
                                     }
                                 }
                                 Rectangle {
-                                    visible: root.ha-open;
-                                    height: root.ha-options-height;
+                                    visible: root.kill-open;
+                                    height: root.kill-options-height;
                                     HorizontalLayout {
                                         padding-left: 14px;
                                         padding-right: 14px;
@@ -6571,72 +6580,11 @@
                                             border-radius: 9px;
                                             VerticalLayout {
                                                 padding: 11px;
-                                                spacing: 8px;
-                                                alignment: start;
                                                 SettingsShellPrefixField {
-                                                    label: @tr("Prefisso di avvio");
-                                                    saved: root.buddybar-ha-prefix;
-                                                    save(value) => { root.text-action("ha.prefix", value) }
-                                                }
-                                                HorizontalLayout {
-                                                    spacing: 14px;
-                                                    SettingsShellPrefixField {
-                                                        horizontal-stretch: 1;
-                                                        label: @tr("URL interna");
-                                                        saved: root.buddybar-ha-url-internal;
-                                                        save(value) => { root.text-action("ha.url-internal", value) }
-                                                    }
-                                                    SettingsShellPrefixField {
-                                                        horizontal-stretch: 1;
-                                                        label: @tr("URL esterna");
-                                                        saved: root.buddybar-ha-url-external;
-                                                        save(value) => { root.text-action("ha.url-external", value) }
-                                                    }
-                                                }
-                                                SettingsAiKeyField {
-                                                    label: @tr("Long-lived token");
-                                                    placeholder: @tr("Inserisci il token");
-                                                    key-set: root.buddybar-ha-token-set;
-                                                    save(value) => { root.text-action("ha.token", value) }
-                                                    remove => { root.text-action("ha.remove-token", ""); }
-                                                }
-                                                HorizontalLayout {
-                                                    height: 24px;
-                                                    spacing: 10px;
-                                                    alignment: start;
-                                                    Text {
-                                                        horizontal-stretch: 1;
-                                                        text: @tr("Mantieni aperta Buddybar dopo un comando");
-                                                        color: Theme.text-label;
-                                                        font-size: 11px;
-                                                        vertical-alignment: center;
-                                                    }
-                                                    SettingsSwitch {
-                                                        checked: root.buddybar-ha-keep-open;
-                                                        toggled => { root.action(76, 0, "", ""); }
-                                                    }
-                                                }
-                                                HorizontalLayout {
-                                                    spacing: 10px;
-                                                    alignment: start;
-                                                    ManagerButton {
-                                                        width: 150px;
-                                                        height: 34px;
-                                                        label: @tr("Test connessione");
-                                                        clicked => { root.action(75, 0, "", ""); }
-                                                    }
-                                                }
-                                                Text {
-                                                    text: root.buddybar-ha-test-status;
-                                                    color: root.buddybar-ha-test-error ? Theme.danger-text : Theme.text-muted;
-                                                    font-size: 10px;
-                                                    wrap: word-wrap;
-                                                }
-                                                Text {
-                                                    text: @tr("Il token è salvato cifrato e usato solo per Home Assistant. Stati e comandi non vengono salvati né registrati. Con un URL http:// il token viaggia in chiaro nella rete locale.");
-                                                    color: Theme.text-muted;
-                                                    font-size: 10px;
-                                                    wrap: word-wrap;
+                                                    height: 52px;
+                                                    label: @tr("Prefisso Kill processi");
+                                                    saved: root.buddybar-kill-prefix;
+                                                    save(value) => { root.text-action("kill.prefix", value) }
                                                 }
                                             }
                                         }
@@ -7154,6 +7102,7 @@
                                                 spacing: 8px;
                                                 alignment: start;
                                                 Text {
+                                                    height: 16px;
                                                     text: @tr("Formati predefiniti · :date, :time, :datetime, :weekday");
                                                     color: Theme.text-label;
                                                     font-size: 11px;
@@ -7172,11 +7121,13 @@
                                                     ManagerButton { width: 110px; height: 29px; label: @tr("12 ore"); selected: root.expansion-time-format == "12"; clicked => { root.action(51, 1, "", ""); } }
                                                 }
                                                 Text {
+                                                    height: 14px;
                                                     text: @tr(":datetime usa i formati scelti; :weekday restituisce il giorno in italiano.");
                                                     color: Theme.text-muted;
                                                     font-size: 10px;
                                                 }
                                                 HorizontalLayout {
+                                                    height: 30px;
                                                     VerticalLayout {
                                                         horizontal-stretch: 1;
                                                         alignment: center;
@@ -7190,6 +7141,7 @@
                                                     }
                                                 }
                                                 if root.expansions.length == 0: Text {
+                                                    height: 14px;
                                                     text: @tr("Nessuna espansione personale.");
                                                     color: Theme.text-muted;
                                                     font-size: 11px;
@@ -7222,6 +7174,172 @@
                                                             ManagerButton { width: 65px; height: 26px; label: @tr("Elimina"); danger: true; clicked => { root.action(55, index, "", ""); } }
                                                         }
                                                     }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { height: 1px; background: Theme.divider; }
+                                Rectangle {
+                                    height: 70px;
+                                    HorizontalLayout {
+                                        height: 100%;
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 16px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Rectangle {
+                                                height: 19px;
+                                                Rectangle {
+                                                    x: 0px;
+                                                    y: 0px;
+                                                    width: 120px;
+                                                    height: 100%;
+                                                    border-width: ha-disclosure.has-focus ? 1px : 0px;
+                                                    border-color: Theme.accent-focus;
+                                                    border-radius: 4px;
+                                                    accessible-role: button;
+                                                    accessible-label: @tr("Dettagli Home Assistant");
+                                                    accessible-expanded: root.ha-open;
+                                                    accessible-action-default => { root.ha-open = !root.ha-open; }
+                                                    HorizontalLayout {
+                                                        width: 100%;
+                                                        height: 100%;
+                                                        alignment: start;
+                                                        spacing: 7px;
+                                                        Text {
+                                                            width: 10px;
+                                                            text: root.ha-open ? "▾" : "▸";
+                                                            color: Theme.accent-text;
+                                                            font-family: "Segoe UI Symbol";
+                                                            font-size: 13px;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        Text {
+                                                            text: "Home Assistant";
+                                                            color: ha-disclosure-touch.has-hover ? Theme.accent-text : Theme.text-label;
+                                                            font-size: 12px;
+                                                            font-weight: 600;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                    ha-disclosure := FocusScope {
+                                                        key-pressed(event) => {
+                                                            if (event.text == Key.Return || event.text == Key.Space) {
+                                                                if (!event.repeat) { root.ha-open = !root.ha-open; }
+                                                                accept
+                                                            } else {
+                                                                reject
+                                                            }
+                                                        }
+                                                    }
+                                                    ha-disclosure-touch := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => {
+                                                            ha-disclosure.focus();
+                                                            root.ha-open = !root.ha-open;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Text {
+                                                text: @tr("Leggi stati e invia comandi a Home Assistant.");
+                                                color: Theme.text-muted;
+                                                font-size: 10.5px;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            SettingsSwitch {
+                                                checked: root.buddybar-ha-enabled;
+                                                toggled => { root.action(74, 0, "", ""); }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    visible: root.ha-open;
+                                    height: root.ha-options-height;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        padding-bottom: 12px;
+                                        Rectangle {
+                                            background: Theme.field-muted;
+                                            border-width: 1px;
+                                            border-color: Theme.border;
+                                            border-radius: 9px;
+                                            VerticalLayout {
+                                                padding: 11px;
+                                                spacing: 8px;
+                                                alignment: start;
+                                                SettingsShellPrefixField {
+                                                    label: @tr("Prefisso di avvio");
+                                                    saved: root.buddybar-ha-prefix;
+                                                    save(value) => { root.text-action("ha.prefix", value) }
+                                                }
+                                                HorizontalLayout {
+                                                    spacing: 14px;
+                                                    SettingsShellPrefixField {
+                                                        horizontal-stretch: 1;
+                                                        label: @tr("URL interna");
+                                                        saved: root.buddybar-ha-url-internal;
+                                                        save(value) => { root.text-action("ha.url-internal", value) }
+                                                    }
+                                                    SettingsShellPrefixField {
+                                                        horizontal-stretch: 1;
+                                                        label: @tr("URL esterna");
+                                                        saved: root.buddybar-ha-url-external;
+                                                        save(value) => { root.text-action("ha.url-external", value) }
+                                                    }
+                                                }
+                                                SettingsAiKeyField {
+                                                    label: @tr("Long-lived token");
+                                                    placeholder: @tr("Inserisci il token");
+                                                    key-set: root.buddybar-ha-token-set;
+                                                    save(value) => { root.text-action("ha.token", value) }
+                                                    remove => { root.text-action("ha.remove-token", ""); }
+                                                }
+                                                HorizontalLayout {
+                                                    height: 24px;
+                                                    spacing: 10px;
+                                                    alignment: start;
+                                                    Text {
+                                                        horizontal-stretch: 1;
+                                                        text: @tr("Mantieni aperta Buddybar dopo un comando");
+                                                        color: Theme.text-label;
+                                                        font-size: 11px;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    SettingsSwitch {
+                                                        checked: root.buddybar-ha-keep-open;
+                                                        toggled => { root.action(76, 0, "", ""); }
+                                                    }
+                                                }
+                                                HorizontalLayout {
+                                                    spacing: 10px;
+                                                    alignment: start;
+                                                    ManagerButton {
+                                                        width: 150px;
+                                                        height: 34px;
+                                                        label: @tr("Test connessione");
+                                                        clicked => { root.action(75, 0, "", ""); }
+                                                    }
+                                                }
+                                                Text {
+                                                    text: root.buddybar-ha-test-status;
+                                                    color: root.buddybar-ha-test-error ? Theme.danger-text : Theme.text-muted;
+                                                    font-size: 10px;
+                                                    wrap: word-wrap;
+                                                }
+                                                Text {
+                                                    text: @tr("Il token è salvato cifrato e usato solo per Home Assistant. Stati e comandi non vengono salvati né registrati. Con un URL http:// il token viaggia in chiaro nella rete locale.");
+                                                    color: Theme.text-muted;
+                                                    font-size: 10px;
+                                                    wrap: word-wrap;
                                                 }
                                             }
                                         }

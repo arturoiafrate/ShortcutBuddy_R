@@ -29,6 +29,8 @@ pub(crate) const BUDDYBAR_WEB_SEARCH_QUICK_PREFIX_KEY: &str = "buddybar_web_sear
 pub(crate) const BUDDYBAR_FILE_SEARCH_ENABLED_KEY: &str = "buddybar_file_search_enabled";
 pub(crate) const BUDDYBAR_FILE_SEARCH_BACKEND_KEY: &str = "buddybar_file_search_backend";
 pub(crate) const BUDDYBAR_FILE_SEARCH_PREFIX_KEY: &str = "buddybar_file_search_prefix";
+pub(crate) const BUDDYBAR_KILL_ENABLED_KEY: &str = "buddybar_kill_enabled";
+pub(crate) const BUDDYBAR_KILL_PREFIX_KEY: &str = "buddybar_kill_prefix";
 pub(crate) const FILE_SEARCH_ROOTS_KEY: &str = "file_search_roots";
 pub(crate) const BUDDYBAR_HA_ENABLED_KEY: &str = "buddybar_ha_enabled";
 pub(crate) const BUDDYBAR_HA_PREFIX_KEY: &str = "buddybar_ha_prefix";
@@ -254,11 +256,12 @@ pub(crate) enum PrefixSlot {
     Search,
     SearchQuick,
     FileSearch,
+    Kill,
     Ha,
 }
 
 impl PrefixSlot {
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::ShellInline,
         Self::ShellTerminal,
         Self::Script,
@@ -266,6 +269,7 @@ impl PrefixSlot {
         Self::Search,
         Self::SearchQuick,
         Self::FileSearch,
+        Self::Kill,
         Self::Ha,
     ];
 
@@ -278,6 +282,7 @@ impl PrefixSlot {
             Self::Search => ".search",
             Self::SearchQuick => "?",
             Self::FileSearch => ".find",
+            Self::Kill => ".kill",
             Self::Ha => ".ha",
         }
     }
@@ -291,6 +296,7 @@ impl PrefixSlot {
             Self::Search => BUDDYBAR_WEB_SEARCH_PREFIX_KEY,
             Self::SearchQuick => BUDDYBAR_WEB_SEARCH_QUICK_PREFIX_KEY,
             Self::FileSearch => BUDDYBAR_FILE_SEARCH_PREFIX_KEY,
+            Self::Kill => BUDDYBAR_KILL_PREFIX_KEY,
             Self::Ha => BUDDYBAR_HA_PREFIX_KEY,
         }
     }
@@ -304,17 +310,17 @@ pub(crate) fn valid_buddybar_prefix(prefix: &str) -> bool {
             .any(|c| c.is_whitespace() || c.is_control() || c == '\u{feff}')
 }
 
-fn load_buddybar_prefixes(values: &HashMap<String, String>) -> [String; 8] {
-    let defaults: [String; 8] =
+fn load_buddybar_prefixes(values: &HashMap<String, String>) -> [String; 9] {
+    let defaults: [String; 9] =
         std::array::from_fn(|index| PrefixSlot::ALL[index].default_prefix().to_owned());
-    let mut result: [String; 8] = std::array::from_fn(|index| {
+    let mut result: [String; 9] = std::array::from_fn(|index| {
         values
             .get(PrefixSlot::ALL[index].preference_key())
             .filter(|prefix| valid_buddybar_prefix(prefix))
             .cloned()
             .unwrap_or_else(|| defaults[index].clone())
     });
-    let mut conflicting = [false; 8];
+    let mut conflicting = [false; 9];
     for left in 0..result.len() {
         for right in (left + 1)..result.len() {
             if result[left].eq_ignore_ascii_case(&result[right]) {
@@ -744,6 +750,8 @@ pub(crate) struct Settings {
     pub(crate) buddybar_file_search_backend: crate::fs_search::SearchBackend,
     pub(crate) buddybar_file_search_prefix: String,
     pub(crate) file_search_roots: FileSearchRoots,
+    pub(crate) buddybar_kill_enabled: bool,
+    pub(crate) buddybar_kill_prefix: String,
     pub(crate) buddybar_ha_enabled: bool,
     pub(crate) buddybar_ha_prefix: String,
     pub(crate) buddybar_ha_url_internal: String,
@@ -801,6 +809,8 @@ impl Default for Settings {
             buddybar_file_search_backend: crate::fs_search::SearchBackend::default(),
             buddybar_file_search_prefix: PrefixSlot::FileSearch.default_prefix().into(),
             file_search_roots: FileSearchRoots::default(),
+            buddybar_kill_enabled: false,
+            buddybar_kill_prefix: PrefixSlot::Kill.default_prefix().into(),
             buddybar_ha_enabled: false,
             buddybar_ha_prefix: PrefixSlot::Ha.default_prefix().into(),
             buddybar_ha_url_internal: String::new(),
@@ -831,6 +841,7 @@ impl Settings {
             PrefixSlot::Search => &self.buddybar_web_search_prefix,
             PrefixSlot::SearchQuick => &self.buddybar_web_search_quick_prefix,
             PrefixSlot::FileSearch => &self.buddybar_file_search_prefix,
+            PrefixSlot::Kill => &self.buddybar_kill_prefix,
             PrefixSlot::Ha => &self.buddybar_ha_prefix,
         }
     }
@@ -857,6 +868,7 @@ impl Settings {
             PrefixSlot::Search => self.buddybar_web_search_prefix = prefix.to_owned(),
             PrefixSlot::SearchQuick => self.buddybar_web_search_quick_prefix = prefix.to_owned(),
             PrefixSlot::FileSearch => self.buddybar_file_search_prefix = prefix.to_owned(),
+            PrefixSlot::Kill => self.buddybar_kill_prefix = prefix.to_owned(),
             PrefixSlot::Ha => self.buddybar_ha_prefix = prefix.to_owned(),
         }
         Ok(())
@@ -900,6 +912,7 @@ impl Settings {
             search_prefix,
             search_quick,
             file_search_prefix,
+            kill_prefix,
             ha_prefix,
         ] = load_buddybar_prefixes(values);
         let shell_prefixes = ShellPrefixes {
@@ -1002,6 +1015,8 @@ impl Settings {
             file_search_roots: FileSearchRoots::from_json(
                 values.get(FILE_SEARCH_ROOTS_KEY).map(String::as_str),
             ),
+            buddybar_kill_enabled: stored_bool(values.get(BUDDYBAR_KILL_ENABLED_KEY), false),
+            buddybar_kill_prefix: kill_prefix,
             buddybar_ha_enabled: stored_bool(values.get(BUDDYBAR_HA_ENABLED_KEY), false),
             buddybar_ha_prefix: ha_prefix,
             buddybar_ha_url_internal: load_ha_url(values, BUDDYBAR_HA_URL_INTERNAL_KEY),
@@ -1784,7 +1799,7 @@ mod tests {
         assert_eq!(
             defaults,
             [
-                ">", ".shell", ".exec", ".ask", ".search", "?", ".find", ".ha"
+                ">", ".shell", ".exec", ".ask", ".search", "?", ".find", ".kill", ".ha"
             ]
         );
         for slot in PrefixSlot::ALL {
@@ -2163,6 +2178,27 @@ mod tests {
         assert_eq!(invalid.buddybar_file_search_backend, SearchBackend::Live);
         assert_eq!(invalid.buddybar_file_search_prefix, ".find");
         assert_eq!(invalid.file_search_roots.paths().len(), 3);
+    }
+
+    #[test]
+    fn kill_settings_default_off_and_load_custom_prefix() {
+        let defaults = Settings::default();
+        assert!(!defaults.buddybar_kill_enabled);
+        assert_eq!(defaults.buddybar_kill_prefix, ".kill");
+
+        let loaded = Settings::load(&preferences(&[
+            (BUDDYBAR_KILL_ENABLED_KEY, "true"),
+            (BUDDYBAR_KILL_PREFIX_KEY, ".term"),
+        ]));
+        assert!(loaded.buddybar_kill_enabled);
+        assert_eq!(loaded.buddybar_kill_prefix, ".term");
+
+        let invalid = Settings::load(&preferences(&[
+            (BUDDYBAR_KILL_PREFIX_KEY, ".ask"),
+            (BUDDYBAR_HA_PREFIX_KEY, ".kill"),
+        ]));
+        assert_eq!(invalid.buddybar_kill_prefix, ".kill");
+        assert_eq!(invalid.buddybar_ha_prefix, ".ha");
     }
 
     #[test]

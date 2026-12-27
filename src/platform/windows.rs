@@ -120,6 +120,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[cfg(debug_assertions)]
 mod debug;
+mod processes;
 mod shell;
 
 const TO_UNICODE_NO_STATE_CHANGE: u32 = 4;
@@ -172,6 +173,12 @@ struct Runtime {
     file_search_inflight: Option<String>,
     file_search_seq: u64,
     file_search_cancel: Option<Arc<AtomicBool>>,
+    buddybar_kill_active: bool,
+    buddybar_kill_feedback: String,
+    buddybar_kill_error: String,
+    kill_processes: Option<Vec<crate::processes::ProcessInfo>>,
+    kill_loading: bool,
+    kill_seq: u64,
     ai_request: Option<Arc<AtomicBool>>,
     ha_snapshot: Option<HaSnapshot>,
     ha_fetch_inflight: bool,
@@ -304,6 +311,7 @@ enum BuddybarTarget {
     Ask(crate::ai::AiProvider, String),
     WebSearch(crate::search::SearchEngine, String),
     File(std::path::PathBuf, bool),
+    Kill(crate::processes::ProcessInfo),
     HaAction {
         entity_id: String,
         verb: crate::home_assistant::ActionVerb,
@@ -387,6 +395,15 @@ fn cancel_file_search(runtime: &mut Runtime) {
     }
     runtime.file_search_seq = runtime.file_search_seq.wrapping_add(1);
     runtime.file_search_inflight = None;
+}
+
+fn reset_kill_processes(runtime: &mut Runtime) {
+    runtime.buddybar_kill_active = false;
+    runtime.buddybar_kill_feedback.clear();
+    runtime.buddybar_kill_error.clear();
+    runtime.kill_seq = runtime.kill_seq.wrapping_add(1);
+    runtime.kill_processes = None;
+    runtime.kill_loading = false;
 }
 
 fn cancel_ha_fetch(runtime: &mut Runtime) {
@@ -667,6 +684,7 @@ thread_local! {
     static PICKER_HOOK: RefCell<Option<HHOOK>> = const { RefCell::new(None) };
     static TRAY_MENU_HOOK: RefCell<Option<HHOOK>> = const { RefCell::new(None) };
     static TRAY_MENU_OPEN: Cell<bool> = const { Cell::new(false) };
+    static TRAY_MENU_SHOWN_AT: Cell<Option<Instant>> = const { Cell::new(None) };
     static PICKER_LEFT_DOWN: Cell<bool> = const { Cell::new(false) };
     static PICKER_RIGHT_DOWN: Cell<bool> = const { Cell::new(false) };
     static PICKER_CLICK_POINT: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
@@ -943,6 +961,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             "search.prefix" => save_search_prefix(0, &text).err().unwrap_or("").into(),
             "search.quick" => save_search_prefix(1, &text).err().unwrap_or("").into(),
             "file.prefix" => save_file_search_prefix(&text).err().unwrap_or("").into(),
+            "kill.prefix" => save_kill_prefix(&text).err().unwrap_or("").into(),
             "ha.prefix" => save_ha_prefix(&text).err().unwrap_or("").into(),
             "ha.url-internal" => save_ha_url(true, &text).err().unwrap_or("").into(),
             "ha.url-external" => save_ha_url(false, &text).err().unwrap_or("").into(),
@@ -1018,6 +1037,12 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             file_search_inflight: None,
             file_search_seq: 0,
             file_search_cancel: None,
+            buddybar_kill_active: false,
+            buddybar_kill_feedback: String::new(),
+            buddybar_kill_error: String::new(),
+            kill_processes: None,
+            kill_loading: false,
+            kill_seq: 0,
             ai_request: None,
             ha_snapshot: None,
             ha_fetch_inflight: false,
@@ -1984,6 +2009,7 @@ fn show_tray_menu(_hwnd: HWND) {
     activate_window(menu, true);
     ui::focus_tray_menu();
     TRAY_MENU_OPEN.set(true);
+    TRAY_MENU_SHOWN_AT.with(|shown| shown.set(Some(Instant::now())));
     if let Ok(hook) = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(tray_menu_mouse_hook), None, 0) }
     {
         TRAY_MENU_HOOK.with(|slot| *slot.borrow_mut() = Some(hook));
@@ -2481,6 +2507,8 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
         buddybar_file_search_backend: runtime.settings.buddybar_file_search_backend.index(),
         buddybar_file_search_prefix: runtime.settings.buddybar_file_search_prefix.clone(),
         file_search_roots: runtime.settings.file_search_roots.paths().to_vec(),
+        buddybar_kill_enabled: runtime.settings.buddybar_kill_enabled,
+        buddybar_kill_prefix: runtime.settings.buddybar_kill_prefix.clone(),
         buddybar_ha_enabled: runtime.settings.buddybar_ha_enabled,
         buddybar_ha_prefix: runtime.settings.buddybar_ha_prefix.clone(),
         buddybar_ha_url_internal: runtime.settings.buddybar_ha_url_internal.clone(),
@@ -3903,6 +3931,19 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
                 );
             });
         }
+        77 => {
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                candidate.buddybar_kill_enabled = !candidate.buddybar_kill_enabled;
+                let value = candidate.buddybar_kill_enabled.to_string();
+                save_settings_candidate(
+                    runtime,
+                    candidate,
+                    settings::BUDDYBAR_KILL_ENABLED_KEY,
+                    &value,
+                );
+            });
+        }
         58 => with_runtime(|runtime| {
             let mut candidate = runtime.settings.clone();
             candidate.expansion_enabled = !candidate.expansion_enabled;
@@ -3911,7 +3952,7 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         }),
         _ => {}
     }
-    if matches!(action, 41..=43 | 58 | 63..=70 | 74) {
+    if matches!(action, 41..=43 | 58 | 63..=70 | 74 | 77) {
         refresh_buddybar_after_shell_setting();
     }
     if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
@@ -3994,6 +4035,10 @@ fn save_search_prefix(index: i32, prefix: &str) -> Result<(), &'static str> {
 
 fn save_file_search_prefix(prefix: &str) -> Result<(), &'static str> {
     save_prefix_slot(settings::PrefixSlot::FileSearch, prefix, true)
+}
+
+fn save_kill_prefix(prefix: &str) -> Result<(), &'static str> {
+    save_prefix_slot(settings::PrefixSlot::Kill, prefix, true)
 }
 
 fn choose_file_search_root() {
@@ -7298,19 +7343,34 @@ fn resume_monitor() {
     }
 }
 
+fn tray_menu_foreground_closes(
+    shown_at: Option<Instant>,
+    now: Instant,
+    menu_hwnd: Option<isize>,
+    foreground: Option<isize>,
+) -> bool {
+    let Some(menu_hwnd) = menu_hwnd else {
+        return false;
+    };
+    if foreground == Some(menu_hwnd) {
+        return false;
+    }
+    shown_at.is_some_and(|at| now.saturating_duration_since(at) >= Duration::from_millis(250))
+}
+
 fn handle_tray_menu_action(action: i32) {
     match action {
         0 => {
-            close_tray_menu();
             open_catalog_editor();
+            close_tray_menu();
         }
         1 => {
-            close_tray_menu();
             toggle_capture();
+            close_tray_menu();
         }
         2 => {
-            close_tray_menu();
             open_settings();
+            close_tray_menu();
         }
         3 => {
             close_tray_menu();
@@ -7329,6 +7389,7 @@ fn close_tray_menu() {
             }
         }
     });
+    TRAY_MENU_SHOWN_AT.with(|shown| shown.set(None));
     if TRAY_MENU_OPEN.replace(false) {
         ui::hide_tray_menu();
     }
@@ -7850,6 +7911,7 @@ fn open_buddybar() {
         runtime.buddybar_query.clear();
         runtime.buddybar_selected = 0;
         runtime.buddybar_targets.clear();
+        reset_kill_processes(runtime);
         let action = runtime.session.cancel();
         Ok::<_, rusqlite::Error>((action, runtime.overlay_hwnd))
     });
@@ -8483,6 +8545,7 @@ fn close_buddybar() {
         runtime.ha_feedback.clear();
         cancel_file_search(runtime);
         runtime.file_search_outcome = None;
+        reset_kill_processes(runtime);
         cancel_ha_fetch(runtime);
         cancel_inline_shell(runtime);
         runtime.history_destination = None;
@@ -8785,12 +8848,23 @@ fn ha_query_results(
     (rows, targets, message, completion)
 }
 
+fn buddybar_kill_tail<'a>(query: &'a str, prefix: &str) -> Option<&'a str> {
+    (query.len() > prefix.len())
+        .then(|| crate::command::prefix_tail(query, prefix))
+        .flatten()
+}
+
 fn refresh_buddybar_view() {
     let (query, selected, compact, rows, shell_view) = with_runtime(|runtime| {
         let query = runtime.buddybar_query.clone();
         let mut rows = Vec::new();
         let mut targets = Vec::new();
         let compact = runtime.settings.buddybar_mode() == settings::BuddybarMode::Compact;
+        if runtime.buddybar_kill_active
+            && buddybar_kill_tail(&query, &runtime.settings.buddybar_kill_prefix).is_none()
+        {
+            reset_kill_processes(runtime);
+        }
         let prefixes = &runtime.settings.buddybar_shell_prefixes;
         if let Some(name_query) = query.strip_prefix(':').filter(|_| {
             buddybar_script::parse_command(&query, &runtime.settings.buddybar_script_prefix)
@@ -9059,6 +9133,60 @@ fn refresh_buddybar_view() {
             view.request = true;
             view.inline = true;
             view.listing = true;
+            return (query, selected, compact, rows, view);
+        }
+        if let Some(tail) = buddybar_kill_tail(&query, &runtime.settings.buddybar_kill_prefix) {
+            let mut completion = String::new();
+            let mut message;
+            if !runtime.settings.buddybar_kill_enabled {
+                message = crate::lang::t(
+                    "Attiva Kill processi in Impostazioni → Buddybar → Azioni disponibili.",
+                )
+                .to_owned();
+                runtime.buddybar_targets.clear();
+                runtime.buddybar_selected = 0;
+            } else {
+                if !runtime.buddybar_kill_active {
+                    runtime.buddybar_kill_active = true;
+                    runtime.buddybar_kill_feedback.clear();
+                    runtime.buddybar_kill_error.clear();
+                    start_process_list(runtime);
+                }
+                message = runtime.buddybar_kill_error.clone();
+                if let Some(processes) = runtime.kill_processes.clone() {
+                    let tail = tail.trim();
+                    completion = crate::processes::completion(&processes, tail);
+                    for process in
+                        crate::processes::filter(&processes, tail, crate::processes::MAX_RESULTS)
+                    {
+                        targets.push(BuddybarTarget::Kill(process.clone()));
+                        rows.push(BuddybarRowView {
+                            title: process.name.clone(),
+                            detail: format!("PID {}", process.pid),
+                            target: (targets.len() - 1) as i32,
+                            kind: 8,
+                            section: crate::lang::t("PROCESSI").into(),
+                            section_start: rows.is_empty(),
+                            icon: None,
+                            glyph: "×".into(),
+                        });
+                    }
+                    if message.is_empty() && rows.is_empty() {
+                        message = crate::lang::t("Nessun processo corrispondente.").to_owned();
+                    }
+                } else if runtime.kill_loading {
+                    message = crate::lang::t("Caricamento processi.").to_owned();
+                }
+            }
+            runtime.buddybar_targets = targets;
+            let selected = runtime.buddybar_selected.min(rows.len().saturating_sub(1));
+            runtime.buddybar_selected = selected;
+            let mut view = buddybar_shell_view(runtime, &message);
+            view.request = true;
+            view.inline = true;
+            view.listing = true;
+            view.completion = completion;
+            view.feedback = runtime.buddybar_kill_feedback.clone();
             return (query, selected, compact, rows, view);
         }
         if let Some(tail) =
@@ -9707,6 +9835,84 @@ fn finish_file_search(seq: u64, key: String, hits: Vec<crate::fs_search::FsHit>,
     if current {
         refresh_buddybar_view();
     }
+}
+
+fn start_process_list(runtime: &mut Runtime) {
+    runtime.kill_seq = runtime.kill_seq.wrapping_add(1);
+    let seq = runtime.kill_seq;
+    runtime.kill_loading = true;
+    runtime.kill_processes = None;
+    let spawned = std::thread::Builder::new()
+        .name("buddybar-processes".into())
+        .spawn(move || {
+            let result = processes::list_processes();
+            on_ui_thread(move || finish_process_list(seq, result));
+        });
+    if spawned.is_err() {
+        runtime.kill_loading = false;
+        runtime.buddybar_kill_error =
+            crate::lang::t("Impossibile leggere i processi attivi.").into();
+    }
+}
+
+fn finish_process_list(seq: u64, result: Result<Vec<crate::processes::ProcessInfo>, ()>) {
+    let current = with_runtime(|runtime| {
+        if runtime.kill_seq != seq || !runtime.buddybar_kill_active {
+            return false;
+        }
+        runtime.kill_loading = false;
+        match result {
+            Ok(processes) => runtime.kill_processes = Some(processes),
+            Err(()) => {
+                runtime.buddybar_kill_error =
+                    crate::lang::t("Impossibile leggere i processi attivi.").into();
+            }
+        }
+        runtime.buddybar_visible && runtime.buddybar_kill_active
+    });
+    if current {
+        refresh_buddybar_view();
+    }
+}
+
+fn terminate_buddybar_process(process: crate::processes::ProcessInfo) {
+    use crate::processes::KillFailure;
+    let result = processes::kill_process(&process);
+    with_runtime(|runtime| match result {
+        Ok(()) => {
+            if let Some(processes) = runtime.kill_processes.as_mut() {
+                processes.retain(|item| item.pid != process.pid || item.started != process.started);
+            }
+            runtime.buddybar_kill_error.clear();
+            runtime.buddybar_kill_feedback = crate::lang::tf(
+                "Processo terminato: {} (PID {}).",
+                &[process.name.clone(), process.pid.to_string()],
+            );
+        }
+        Err(failure) => {
+            runtime.buddybar_kill_feedback.clear();
+            runtime.buddybar_kill_error = match failure {
+                KillFailure::SelfProcess => {
+                    crate::lang::t("Non puoi terminare ShortcutBuddy da qui.")
+                }
+                KillFailure::Protected => {
+                    crate::lang::t("Processo di sistema protetto: non può essere terminato.")
+                }
+                KillFailure::NotFound => crate::lang::t("Il processo non è più in esecuzione."),
+                KillFailure::AccessDenied => {
+                    crate::lang::t("Permesso negato: il processo richiede privilegi superiori.")
+                }
+                KillFailure::Failed => crate::lang::t("Impossibile terminare il processo."),
+            }
+            .into();
+            if failure == KillFailure::NotFound
+                && let Some(processes) = runtime.kill_processes.as_mut()
+            {
+                processes.retain(|item| item.pid != process.pid || item.started != process.started);
+            }
+        }
+    });
+    refresh_buddybar_view();
 }
 
 fn start_ha_fetch(runtime: &mut Runtime) {
@@ -10467,6 +10673,8 @@ fn handle_buddybar_action(action: i32, index: i32, text: slint::SharedString) {
             with_runtime(|runtime| {
                 runtime.buddybar_query = text.to_string();
                 runtime.ha_feedback.clear();
+                runtime.buddybar_kill_feedback.clear();
+                runtime.buddybar_kill_error.clear();
                 runtime.buddybar_selected = 0;
                 runtime.buddybar_shell_launch_failed = false;
                 runtime.buddybar_web_search_failed = false;
@@ -10750,6 +10958,7 @@ fn execute_buddybar_selection(index: i32) {
                 close_buddybar();
             }
         }
+        Some(BuddybarTarget::Kill(process)) => terminate_buddybar_process(process),
         Some(BuddybarTarget::Script(id, args)) => start_buddybar_script(id, args),
         None => {}
     }
@@ -14031,7 +14240,12 @@ unsafe extern "system" fn win_event(
         ) {
             close_buddybar();
         }
-        if TRAY_MENU_OPEN.get() && foreground != ui::tray_menu_hwnd() {
+        if tray_menu_foreground_closes(
+            TRAY_MENU_SHOWN_AT.with(Cell::get),
+            Instant::now(),
+            ui::tray_menu_hwnd(),
+            foreground,
+        ) {
             close_tray_menu();
         }
     }
@@ -15786,5 +16000,42 @@ mod tests {
             (0, 0, 0, 30)
         );
         assert_eq!(history_local_currents(&snippets, 5), (-1, 5));
+    }
+
+    #[test]
+    fn kill_prefix_lists_only_after_a_separator() {
+        assert_eq!(buddybar_kill_tail(".kill", ".kill"), None);
+        assert_eq!(buddybar_kill_tail(".kill ", ".kill"), Some(" "));
+        assert_eq!(buddybar_kill_tail(".KILL note", ".kill"), Some(" note"));
+        assert_eq!(buddybar_kill_tail(".killnote", ".kill"), None);
+    }
+
+    #[test]
+    fn tray_menu_ignores_foreground_changes_during_activation() {
+        let opened = Instant::now();
+        assert!(!tray_menu_foreground_closes(
+            Some(opened),
+            opened + Duration::from_millis(200),
+            Some(10),
+            Some(20),
+        ));
+        assert!(tray_menu_foreground_closes(
+            Some(opened),
+            opened + Duration::from_millis(250),
+            Some(10),
+            Some(20),
+        ));
+        assert!(!tray_menu_foreground_closes(
+            Some(opened),
+            opened + Duration::from_secs(1),
+            Some(10),
+            Some(10),
+        ));
+        assert!(!tray_menu_foreground_closes(
+            None,
+            opened,
+            Some(10),
+            Some(20)
+        ));
     }
 }

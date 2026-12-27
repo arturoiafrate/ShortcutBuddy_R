@@ -175,6 +175,42 @@ pub(crate) struct HaActionLog {
     pub(crate) service: String,
 }
 
+pub(crate) fn virtual_processes() -> Result<Vec<crate::processes::ProcessInfo>, ()> {
+    with_runtime(|runtime| {
+        runtime
+            .debug
+            .as_ref()
+            .map(|debug| debug.processes.clone())
+            .ok_or(())
+    })
+}
+
+pub(crate) fn virtual_kill_process(
+    target: &crate::processes::ProcessInfo,
+) -> Result<(), crate::processes::KillFailure> {
+    use crate::processes::KillFailure;
+    with_runtime(|runtime| {
+        let Some(debug) = runtime.debug.as_mut() else {
+            return Err(KillFailure::Failed);
+        };
+        if debug.process_protected.contains(&target.pid) {
+            return Err(KillFailure::Protected);
+        }
+        if debug.process_denied.contains(&target.pid) {
+            return Err(KillFailure::AccessDenied);
+        }
+        let Some(index) = debug
+            .processes
+            .iter()
+            .position(|process| process.pid == target.pid && process.started == target.started)
+        else {
+            return Err(KillFailure::NotFound);
+        };
+        debug.killed_processes.push(debug.processes.remove(index));
+        Ok(())
+    })
+}
+
 pub(crate) fn synthetic_ha_entities() -> Vec<crate::home_assistant::Entity> {
     let entity = |entity_id: &str, name: &str, state: &str, unit: Option<&str>| {
         crate::home_assistant::Entity {
@@ -212,6 +248,10 @@ pub(crate) struct Runtime {
     pub(crate) ha_actions: Vec<HaActionLog>,
     pub(crate) ha_network_fail: bool,
     pub(crate) shell_unavailable: bool,
+    pub(crate) processes: Vec<crate::processes::ProcessInfo>,
+    pub(crate) process_protected: HashSet<u32>,
+    pub(crate) process_denied: HashSet<u32>,
+    pub(crate) killed_processes: Vec<crate::processes::ProcessInfo>,
     pub(crate) real_target: Option<isize>,
 }
 
@@ -233,6 +273,41 @@ impl Runtime {
             ha_actions: Vec::new(),
             ha_network_fail: false,
             shell_unavailable: false,
+            processes: vec![
+                crate::processes::ProcessInfo {
+                    pid: 4,
+                    name: "System".into(),
+                    started: 4,
+                },
+                crate::processes::ProcessInfo {
+                    pid: 4100,
+                    name: "notepad.exe".into(),
+                    started: 4100,
+                },
+                crate::processes::ProcessInfo {
+                    pid: 4200,
+                    name: "chrome.exe".into(),
+                    started: 4200,
+                },
+                crate::processes::ProcessInfo {
+                    pid: 4201,
+                    name: "chrome.exe".into(),
+                    started: 4201,
+                },
+                crate::processes::ProcessInfo {
+                    pid: 4300,
+                    name: "explorer.exe".into(),
+                    started: 4300,
+                },
+                crate::processes::ProcessInfo {
+                    pid: 4400,
+                    name: "locked.exe".into(),
+                    started: 4400,
+                },
+            ],
+            process_protected: HashSet::from([4]),
+            process_denied: HashSet::from([4400]),
+            killed_processes: Vec::new(),
             real_target: None,
         }
     }
@@ -1199,6 +1274,12 @@ fn run_action(request: &Value) -> Result<Value, String> {
             add_file_search_root(text);
         }
         "settings-remove-file-search-root" => handle_settings_action(70, index, "", ""),
+        "settings-toggle-buddybar-kill" => handle_settings_action(77, 0, "", ""),
+        "settings-set-kill-prefix" => {
+            return save_kill_prefix(text)
+                .map(|()| Value::Null)
+                .map_err(str::to_owned);
+        }
         "settings-set-ai-prefix" => {
             return save_ai_prefix(text)
                 .map(|()| Value::Null)
@@ -1410,7 +1491,24 @@ fn snapshot() -> Value {
         } else {
             None
         };
+        let kill_completion = (runtime.buddybar_query.len()
+            > runtime.settings.buddybar_kill_prefix.len())
+        .then(|| {
+            crate::command::prefix_tail(
+                &runtime.buddybar_query,
+                &runtime.settings.buddybar_kill_prefix,
+            )
+            .and_then(|tail| {
+                runtime
+                    .kill_processes
+                    .as_ref()
+                    .map(|processes| crate::processes::completion(processes, tail.trim()))
+            })
+        })
+        .flatten()
+        .filter(|suffix| !suffix.is_empty());
         let completion = script_completion
+            .or(kill_completion)
             .or_else(|| {
                 crate::command::prefix_tail(
                     &runtime.buddybar_query,
@@ -1596,6 +1694,48 @@ fn snapshot() -> Value {
             json!(file_search_prefix),
         );
         object.insert("file_search_roots".into(), json!(file_search_roots));
+        let (
+            kill_enabled,
+            kill_prefix,
+            kill_processes,
+            killed_processes,
+            kill_feedback,
+            kill_error,
+        ) = with_runtime(|runtime| {
+            (
+                runtime.settings.buddybar_kill_enabled,
+                runtime.settings.buddybar_kill_prefix.clone(),
+                runtime
+                    .kill_processes
+                    .as_ref()
+                    .map(|processes| {
+                        processes
+                            .iter()
+                            .map(|process| json!({"pid": process.pid, "name": process.name}))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default(),
+                runtime
+                    .debug
+                    .as_ref()
+                    .map(|debug| {
+                        debug
+                            .killed_processes
+                            .iter()
+                            .map(|process| json!({"pid": process.pid, "name": process.name}))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default(),
+                runtime.buddybar_kill_feedback.clone(),
+                runtime.buddybar_kill_error.clone(),
+            )
+        });
+        object.insert("buddybar_kill_enabled".into(), json!(kill_enabled));
+        object.insert("buddybar_kill_prefix".into(), json!(kill_prefix));
+        object.insert("buddybar_kill_processes".into(), json!(kill_processes));
+        object.insert("buddybar_killed_processes".into(), json!(killed_processes));
+        object.insert("buddybar_kill_feedback".into(), json!(kill_feedback));
+        object.insert("buddybar_kill_error".into(), json!(kill_error));
         let ha = with_runtime(|runtime| {
             json!({
                 "buddybar_ha_enabled": runtime.settings.buddybar_ha_enabled,

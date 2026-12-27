@@ -182,6 +182,8 @@ pub(crate) struct SettingsView {
     pub(crate) buddybar_file_search_backend: i32,
     pub(crate) buddybar_file_search_prefix: String,
     pub(crate) file_search_roots: Vec<String>,
+    pub(crate) buddybar_kill_enabled: bool,
+    pub(crate) buddybar_kill_prefix: String,
     pub(crate) buddybar_ha_enabled: bool,
     pub(crate) buddybar_ha_prefix: String,
     pub(crate) buddybar_ha_url_internal: String,
@@ -842,6 +844,34 @@ pub(crate) fn init_buddybar(
     Ok(())
 }
 
+fn buddybar_window_height(
+    compact: bool,
+    query_is_empty: bool,
+    shell: &BuddybarShellView,
+    rows_empty: bool,
+) -> f32 {
+    let listing = shell.listing && shell.status.is_empty() && shell.output.is_empty();
+    if !shell.consent_name.is_empty() {
+        450.0
+    } else if shell.snippet_pick_open || shell.dialog_open {
+        430.0
+    } else if shell.request && !listing {
+        if !shell.output.is_empty() {
+            370.0
+        } else if !shell.status.is_empty() {
+            225.0
+        } else if rows_empty {
+            150.0
+        } else {
+            190.0
+        }
+    } else if compact && query_is_empty {
+        70.0
+    } else {
+        560.0
+    }
+}
+
 pub(crate) fn set_buddybar(
     query: &str,
     rows: &[BuddybarRowView],
@@ -883,40 +913,21 @@ pub(crate) fn set_buddybar(
             component.set_results_height(results_height);
             component.set_selected_y(selected_y);
             component.set_compact(compact);
-            let was_shell = component.get_shell_mode();
+            if !is_headless() {
+                let window = component.window();
+                let size = window.size().to_logical(window.scale_factor());
+                let height =
+                    buddybar_window_height(compact, query.is_empty(), &shell, rows.is_empty());
+                if (size.height - height).abs() >= 1.0 {
+                    window.set_size(slint::LogicalSize::new(size.width.max(480.0), height));
+                }
+            }
             component.set_shell_mode(shell.request);
             component.set_shell_inline(shell.inline);
             component.set_completion(shell.completion.clone().into());
             component.set_shell_running(shell.running);
             component.set_message(shell.message.into());
             component.set_feedback(shell.feedback.into());
-            let listing = shell.listing && shell.status.is_empty() && shell.output.is_empty();
-            if (shell.request || was_shell) && !is_headless() {
-                let window = component.window();
-                let size = window.size().to_logical(window.scale_factor());
-                let height = if !shell.consent_name.is_empty() {
-                    450.0
-                } else if shell.snippet_pick_open || shell.dialog_open {
-                    430.0
-                } else if shell.request && !listing {
-                    if !shell.output.is_empty() {
-                        370.0
-                    } else if !shell.status.is_empty() {
-                        225.0
-                    } else if rows.is_empty() {
-                        150.0
-                    } else {
-                        190.0
-                    }
-                } else if compact && query.is_empty() {
-                    70.0
-                } else {
-                    560.0
-                };
-                if (size.height - height).abs() >= 1.0 {
-                    window.set_size(slint::LogicalSize::new(size.width.max(480.0), height));
-                }
-            }
             component.set_shell_status(shell.status.into());
             component.set_shell_output(shell.output.into());
             component.set_shell_error(shell.error);
@@ -1074,6 +1085,8 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_buddybar_file_search_backend(view.buddybar_file_search_backend);
             component.set_buddybar_file_search_prefix(view.buddybar_file_search_prefix.into());
             component.set_file_search_roots(string_model(&view.file_search_roots));
+            component.set_buddybar_kill_enabled(view.buddybar_kill_enabled);
+            component.set_buddybar_kill_prefix(view.buddybar_kill_prefix.into());
             component.set_buddybar_ha_enabled(view.buddybar_ha_enabled);
             component.set_buddybar_ha_prefix(view.buddybar_ha_prefix.into());
             component.set_buddybar_ha_url_internal(view.buddybar_ha_url_internal.into());
@@ -2568,7 +2581,10 @@ pub(crate) fn debug_snapshot_catalog_editor() -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{selected_grid_row, split_keycaps, tag_border, tag_color};
+    use super::{
+        BuddybarShellView, buddybar_window_height, selected_grid_row, split_keycaps, tag_border,
+        tag_color,
+    };
 
     #[test]
     fn horizontal_selection_changes_do_not_scroll_to_another_grid_row() {
@@ -2596,5 +2612,19 @@ mod tests {
         assert_ne!(tag_color("work"), tag_color("email"));
         assert_eq!(tag_border("work"), tag_border("work"));
         assert_ne!(tag_border("work"), tag_border("email"));
+    }
+
+    #[test]
+    fn compact_height_applies_without_shell_and_yields_to_dialogs() {
+        let mut shell = BuddybarShellView::default();
+        assert_eq!(buddybar_window_height(true, true, &shell, false), 70.0);
+        assert_eq!(buddybar_window_height(false, true, &shell, false), 560.0);
+        assert_eq!(buddybar_window_height(true, false, &shell, false), 560.0);
+        shell.dialog_open = true;
+        assert_eq!(buddybar_window_height(true, true, &shell, false), 430.0);
+        shell.dialog_open = false;
+        shell.request = true;
+        shell.status = "ok".into();
+        assert_eq!(buddybar_window_height(false, false, &shell, false), 225.0);
     }
 }

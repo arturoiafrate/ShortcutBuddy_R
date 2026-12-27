@@ -923,6 +923,41 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "Everything is not ready yet. Try again shortly.",
     ),
     ("Everything non risponde.", "Everything is not responding."),
+    ("PROCESSI", "PROCESSES"),
+    (
+        "Attiva Kill processi in Impostazioni → Buddybar → Azioni disponibili.",
+        "Enable Kill processes in Settings → Buddybar → Available actions.",
+    ),
+    ("Nessun processo corrispondente.", "No matching process."),
+    ("Caricamento processi.", "Loading processes."),
+    (
+        "Impossibile leggere i processi attivi.",
+        "Could not read running processes.",
+    ),
+    (
+        "Processo terminato: {} (PID {}).",
+        "Process terminated: {} (PID {}).",
+    ),
+    (
+        "Non puoi terminare ShortcutBuddy da qui.",
+        "You cannot terminate ShortcutBuddy from here.",
+    ),
+    (
+        "Processo di sistema protetto: non può essere terminato.",
+        "Protected system process: it cannot be terminated.",
+    ),
+    (
+        "Il processo non è più in esecuzione.",
+        "The process is no longer running.",
+    ),
+    (
+        "Permesso negato: il processo richiede privilegi superiori.",
+        "Permission denied: the process requires higher privileges.",
+    ),
+    (
+        "Impossibile terminare il processo.",
+        "Could not terminate the process.",
+    ),
 ];
 
 #[cfg(test)]

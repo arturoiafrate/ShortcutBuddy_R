@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Add the optional Kill processes module to Buddybar under File search in
+  Settings → Buddybar → Available actions (disabled by default, `.kill` prefix
+  editable). `.kill ` lists every running process with its PID, filtering as
+  you type; ghost autocomplete and Tab complete the name, and Enter terminates
+  the selected process. The PID and creation time are checked again before
+  termination; ShortcutBuddy itself, protected system processes and processes
+  requiring higher privileges are refused with a clear message. The success
+  feedback stays visible and the list updates after a kill.
+
+- Fix the Buddybar compact mode not resizing the window, the text expansion
+  settings layout overflowing its card and leaving empty space when open, and
+  the available-actions order (Kill processes after File search, Home Assistant
+  last). Remove the redundant shortcut pill from Clipboard, widen that window
+  so the single-row footer fits, and remove the Esc hint from the shortcut
+  search field. Dispatch tray menu actions before hiding the popup and ignore
+  transient foreground changes while it activates, so clicks on Settings or
+  Exit are no longer lost.
+
 - Add the optional Home Assistant module to Buddybar in Settings → Buddybar →
   Available actions. Configure internal and external URLs plus an encrypted
   long-lived token, test the connection in the background, and use `.ha` to

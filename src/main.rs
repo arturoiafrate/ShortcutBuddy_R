@@ -26,6 +26,8 @@ mod images;
 mod lang;
 mod platform;
 #[cfg(any(windows, test))]
+mod processes;
+#[cfg(any(windows, test))]
 mod quick_actions;
 #[cfg(any(windows, test))]
 mod script_dialogs;
