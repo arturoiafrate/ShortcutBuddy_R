@@ -7,7 +7,8 @@
   searches the configured folders (Desktop, Documents and Downloads by default;
   add or remove folders with the native picker) using a debounced live walk of
   the internal engine, or the optional Voidtools Everything backend when
-  selected. Enter opens the selected file or folder in its default application;
+  selected (over the running app's IPC protocol, no extra DLL). Enter opens the
+  selected file or folder in its default application;
   missing or unavailable Everything shows a message. Prefixes share the same
   registry as the other actions.
 

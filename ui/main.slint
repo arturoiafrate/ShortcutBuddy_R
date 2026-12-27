@@ -3946,6 +3946,7 @@
             padding-left: 8px;
             padding-right: 4px;
             spacing: 9px;
+            alignment: center;
             Rectangle {
                 width: 24px;
                 height: 24px;
@@ -4160,7 +4161,7 @@
         property<length> search-options-height: root.search-open ? 180px + (root.web-search-engine-open ? root.web-search-engine-list-height : 0px) : 0px;
         property<length> file-search-list-height: root.file-search-roots.length == 0 ? 0px : root.file-search-roots.length * 43px - 5px;
         property<length> file-backend-list-height: root.file-search-backends.length * 32px + 8px;
-        property<length> file-search-options-height: root.file-search-open ? 250px + root.file-search-list-height + (root.file-search-backend-open ? root.file-backend-list-height : 0px) : 0px;
+        property<length> file-search-options-height: root.file-search-open ? 150px + root.file-search-list-height + (root.buddybar-file-search-backend == 1 ? 24px : 0px) + (root.file-search-backend-open ? root.file-backend-list-height : 0px) : 0px;
         property<length> script-options-height: root.scripts-open ? 206px + root.buddybar-scripts.length * 46px : 0px;
         property<length> ai-provider-list-height: root.ai-providers.length * 32px + 8px;
         property<length> ai-options-height: root.ai-open ? 250px + (root.ai-provider-open ? root.ai-provider-list-height : 0px) : 0px;
@@ -6336,8 +6337,15 @@
                                                 spacing: 8px;
                                                 alignment: start;
                                                 HorizontalLayout {
-                                                    height: 52px;
                                                     spacing: 14px;
+                                                    alignment: start;
+                                                    SettingsShellPrefixField {
+                                                        horizontal-stretch: 1;
+                                                        height: 52px;
+                                                        label: @tr("Prefisso ricerca file");
+                                                        saved: root.buddybar-file-search-prefix;
+                                                        save(value) => { root.text-action("file.prefix", value) }
+                                                    }
                                                     SettingsDropdown {
                                                         width: 240px;
                                                         label: @tr("Motore");
@@ -6346,37 +6354,21 @@
                                                         open <=> root.file-search-backend-open;
                                                         select(index) => { root.action(68, index, "", ""); }
                                                     }
-                                                    Text {
-                                                        horizontal-stretch: 1;
-                                                        text: @tr("L’indice interno cerca subito; Everything richiede l’app installata e in esecuzione.");
-                                                        color: Theme.text-muted;
-                                                        font-size: 10px;
-                                                        wrap: word-wrap;
-                                                        vertical-alignment: bottom;
-                                                    }
                                                 }
-                                                SettingsShellPrefixField {
-                                                    height: 52px;
-                                                    label: @tr("Prefisso ricerca file");
-                                                    saved: root.buddybar-file-search-prefix;
-                                                    save(value) => { root.text-action("file.prefix", value) }
+                                                if root.buddybar-file-search-backend == 1: Text {
+                                                    height: 16px;
+                                                    text: @tr("Richiede Everything installato e in esecuzione.");
+                                                    color: Theme.text-muted;
+                                                    font-size: 10px;
+                                                    vertical-alignment: center;
                                                 }
                                                 HorizontalLayout {
                                                     height: 34px;
-                                                    spacing: 10px;
                                                     ManagerButton {
                                                         width: 170px;
                                                         height: 34px;
                                                         label: @tr("Aggiungi cartella…");
                                                         clicked => { root.action(69, 0, "", ""); }
-                                                    }
-                                                    Text {
-                                                        horizontal-stretch: 1;
-                                                        text: @tr("Nella Buddybar scrivi il nome o una parte del percorso dopo il prefisso e uno spazio.");
-                                                        color: Theme.text-muted;
-                                                        font-size: 10.5px;
-                                                        wrap: word-wrap;
-                                                        vertical-alignment: center;
                                                     }
                                                 }
                                                 if root.file-search-roots.length > 0: VerticalLayout {

@@ -113,10 +113,10 @@ token must appear in the name or path (case-insensitive); results whose name
 matches come first, then shorter paths, up to 50 rows. Typing again cancels the
 previous search after a short debounce; the internal engine walks the listed
 folders live, stores nothing and skips symlinks and unreadable folders. The
-optional **Everything** engine uses a running Voidtools Everything through its
-SDK DLL (`Everything64.dll` from the installation registry entry or Program
-Files) and limits each configured folder to a `path:` query; if Everything is
-missing or not running, Buddybar shows an error and nothing is launched. Prefixes
+selects a running Voidtools Everything through its IPC window message protocol
+(no SDK DLL needed) and limits each configured folder to a `path:` query; if
+Everything is missing or not running, Buddybar shows an error and nothing is
+launched. Prefixes
 are unique across Shell, Script, AI, Web search and File search.
 
 **Scripts:** In Settings → Buddybar → Available actions, enable **Script**

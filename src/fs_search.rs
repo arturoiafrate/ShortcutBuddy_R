@@ -112,15 +112,6 @@ pub(crate) fn under_roots(path: &str, roots: &[String]) -> bool {
     })
 }
 
-pub(crate) fn hit_from_path(path: &Path) -> Option<FsHit> {
-    let name = path.file_name()?.to_string_lossy().into_owned();
-    Some(FsHit {
-        path: path.to_path_buf(),
-        name,
-        is_dir: path.is_dir(),
-    })
-}
-
 pub(crate) fn search_live(roots: &[String], query: &str, cancelled: &AtomicBool) -> Vec<FsHit> {
     let query_tokens = tokens(query);
     if query_tokens.is_empty() {

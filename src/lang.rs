@@ -907,12 +907,12 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "File search is unavailable.",
     ),
     (
-        "Everything non è installato (Everything64.dll non trovata).",
-        "Everything is not installed (Everything64.dll not found).",
+        "Everything non è installato o non è in esecuzione.",
+        "Everything is not installed or not running.",
     ),
     (
-        "Everything non è in esecuzione.",
-        "Everything is not running.",
+        "Everything non è pronto. Riprova tra poco.",
+        "Everything is not ready yet. Try again shortly.",
     ),
     ("Everything non risponde.", "Everything is not responding."),
 ];

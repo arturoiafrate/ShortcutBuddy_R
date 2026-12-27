@@ -65,17 +65,15 @@ use windows::Win32::System::Com::{
     CoTaskMemFree, CoUninitialize,
 };
 use windows::Win32::System::DataExchange::{
-    AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
+    AddClipboardFormatListener, COPYDATASTRUCT, CloseClipboard, EmptyClipboard, GetClipboardData,
     GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
     RegisterClipboardFormatW, RemoveClipboardFormatListener, SetClipboardData,
 };
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
-use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
-};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_FORMAT,
@@ -103,21 +101,22 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, GA_ROOT,
-    GWL_EXSTYLE, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow,
-    GetIconInfo, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HC_ACTION, HHOOK,
-    HICON, HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICONINFO, IDI_APPLICATION, IsWindow,
-    KBDLLHOOKSTRUCT, LoadIconW, MA_NOACTIVATE, MF_STRING, MSLLHOOKSTRUCT, OBJID_WINDOW,
-    PostMessageW, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE,
-    SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    DestroyMenu, DestroyWindow, DispatchMessageW, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND,
+    FindWindowW, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos,
+    GetForegroundWindow, GetIconInfo, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+    HC_ACTION, HHOOK, HICON, HWND_MESSAGE, HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICONINFO,
+    IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT, LoadIconW, MA_NOACTIVATE, MF_STRING, MSG,
+    MSLLHOOKSTRUCT, OBJID_WINDOW, PM_REMOVE, PeekMessageW, PostMessageW,
+    SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
     SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW, TPM_RETURNCMD,
-    TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NULL, WM_PAINT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW,
-    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
-    WindowFromPoint,
+    TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
+    WM_COPYDATA, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_NCDESTROY, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETICON, WM_SIZE,
+    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
 };
 
 #[cfg(debug_assertions)]
@@ -8819,148 +8818,188 @@ fn run_file_search(
     }
 }
 
-const EVERYTHING_REQUEST_FILE_NAME: u32 = 0x1;
-const EVERYTHING_REQUEST_PATH: u32 = 0x2;
+const EVERYTHING_IPC_IS_DB_LOADED: usize = 401;
+const EVERYTHING_IPC_COPYDATAQUERYW: usize = 2;
+const EVERYTHING_IPC_ITEM_FOLDER: u32 = 1;
+const EVERYTHING_IPC_MATCH_PATH: u32 = 4;
 const EVERYTHING_RESULT_LIMIT: u32 = 500;
+const EVERYTHING_REPLY_ID: u32 = 0x5342;
+const EVERYTHING_SEARCH_TIMEOUT_MS: u64 = 2_000;
 
-struct EverythingApi {
-    set_search: unsafe extern "system" fn(*const u16),
-    set_request_flags: unsafe extern "system" fn(u32),
-    set_max: unsafe extern "system" fn(u32),
-    reset: unsafe extern "system" fn(),
-    query: unsafe extern "system" fn(i32) -> i32,
-    get_num_results: unsafe extern "system" fn() -> u32,
-    get_full_path: unsafe extern "system" fn(u32, *mut u16, u32) -> u32,
-    is_db_loaded: unsafe extern "system" fn() -> i32,
+thread_local! {
+    static EVERYTHING_REPLY: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
 }
 
-// The SDK keeps one global search state per DLL, so queries must not overlap.
-static EVERYTHING_LOCK: Mutex<()> = Mutex::new(());
-static EVERYTHING_API: OnceLock<Option<EverythingApi>> = OnceLock::new();
-
-fn everything_install_dir() -> Option<PathBuf> {
-    for key in [
-        windows::core::w!("SOFTWARE\\voidtools\\Everything"),
-        windows::core::w!("SOFTWARE\\WOW6432Node\\voidtools\\Everything"),
-    ] {
-        let mut buffer = [0u16; 1024];
-        let mut size = (buffer.len() * 2) as u32;
-        let status = unsafe {
-            RegGetValueW(
-                HKEY_LOCAL_MACHINE,
-                key,
-                windows::core::w!("InstallDir"),
-                RRF_RT_REG_SZ,
-                None,
-                Some(buffer.as_mut_ptr().cast()),
-                Some(&mut size),
-            )
-        };
-        if status.0 == 0 {
-            let units = (size as usize / 2).min(buffer.len());
-            let text = String::from_utf16_lossy(&buffer[..units]);
-            let text = text.trim_end_matches('\0');
-            if !text.is_empty() {
-                return Some(PathBuf::from(text));
-            }
+unsafe extern "system" fn everything_ipc_window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message == WM_COPYDATA {
+        // SAFETY: Everything sends a COPYDATASTRUCT pointer in lParam for WM_COPYDATA.
+        let data = unsafe { &*(lparam.0 as *const COPYDATASTRUCT) };
+        if data.dwData == EVERYTHING_REPLY_ID as usize && !data.lpData.is_null() {
+            // SAFETY: cbData bytes are readable for the duration of the message.
+            let bytes = unsafe {
+                std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize)
+            };
+            EVERYTHING_REPLY.with(|slot| {
+                *slot.borrow_mut() = Some(bytes.to_vec());
+            });
+            return LRESULT(1);
         }
     }
-    None
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
 }
 
-fn everything_dll_path() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(directory) = everything_install_dir() {
-        candidates.push(directory.join("Everything64.dll"));
-    }
-    for variable in ["ProgramFiles", "ProgramFiles(x86)"] {
-        if let Some(directory) = std::env::var_os(variable) {
-            candidates.push(
-                PathBuf::from(directory)
-                    .join("Everything")
-                    .join("Everything64.dll"),
-            );
-        }
-    }
-    candidates.into_iter().find(|path| path.is_file())
-}
-
-fn load_everything_api() -> Option<EverythingApi> {
-    let path = everything_dll_path()?;
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let module = unsafe { LoadLibraryW(windows::core::PCWSTR(wide.as_ptr())) }.ok()?;
-    let symbol = |name: windows::core::PCSTR| unsafe { GetProcAddress(module, name) };
-    type SetSearch = unsafe extern "system" fn(*const u16);
-    type SetRequestFlags = unsafe extern "system" fn(u32);
-    type SetMax = unsafe extern "system" fn(u32);
-    type Reset = unsafe extern "system" fn();
-    type Query = unsafe extern "system" fn(i32) -> i32;
-    type NumResults = unsafe extern "system" fn() -> u32;
-    type FullPath = unsafe extern "system" fn(u32, *mut u16, u32) -> u32;
-    type IsDbLoaded = unsafe extern "system" fn() -> i32;
-    // SAFETY: every export below is declared by the Everything SDK with these signatures.
-    let set_search: SetSearch =
-        unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_SetSearchW"))?) };
-    let set_request_flags: SetRequestFlags =
-        unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_SetRequestFlags"))?) };
-    let set_max: SetMax =
-        unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_SetMax"))?) };
-    let reset: Reset =
-        unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_Reset"))?) };
-    let query: Query =
-        unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_QueryW"))?) };
-    let get_num_results: NumResults =
-        unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_GetNumResults"))?) };
-    let get_full_path: FullPath = unsafe {
-        std::mem::transmute(symbol(windows::core::s!(
-            "Everything_GetResultFullPathNameW"
-        ))?)
+fn everything_ipc_window() -> Option<HWND> {
+    let instance = unsafe { GetModuleHandleW(None) }.ok()?;
+    let class_name = windows::core::w!("ShortcutBuddyEverythingIpc");
+    let class = WNDCLASSW {
+        lpfnWndProc: Some(everything_ipc_window_proc),
+        hInstance: HINSTANCE(instance.0),
+        lpszClassName: class_name,
+        ..Default::default()
     };
-    let is_db_loaded: IsDbLoaded =
-        unsafe { std::mem::transmute(symbol(windows::core::s!("Everything_IsDBLoaded"))?) };
-    Some(EverythingApi {
-        set_search,
-        set_request_flags,
-        set_max,
-        reset,
-        query,
-        get_num_results,
-        get_full_path,
-        is_db_loaded,
-    })
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::RegisterClassW(&class);
+    }
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            class_name,
+            class_name,
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(HINSTANCE(instance.0)),
+            None,
+        )
+    }
+    .ok()?;
+    Some(hwnd)
 }
 
-fn everything_api() -> Option<&'static EverythingApi> {
-    EVERYTHING_API.get_or_init(load_everything_api).as_ref()
+fn everything_query_once(
+    everything: HWND,
+    reply: HWND,
+    search: &str,
+    cancelled: &AtomicBool,
+) -> Option<Vec<u8>> {
+    EVERYTHING_REPLY.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
+    let wide: Vec<u16> = search.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut payload = Vec::with_capacity(20 + wide.len() * 2);
+    payload.extend_from_slice(&(reply.0 as u32).to_le_bytes());
+    payload.extend_from_slice(&EVERYTHING_REPLY_ID.to_le_bytes());
+    payload.extend_from_slice(&EVERYTHING_IPC_MATCH_PATH.to_le_bytes());
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    payload.extend_from_slice(&EVERYTHING_RESULT_LIMIT.to_le_bytes());
+    for unit in &wide {
+        payload.extend_from_slice(&unit.to_le_bytes());
+    }
+    let data = COPYDATASTRUCT {
+        dwData: EVERYTHING_IPC_COPYDATAQUERYW,
+        cbData: payload.len() as u32,
+        lpData: payload.as_ptr() as *mut c_void,
+    };
+    let accepted = unsafe {
+        SendMessageW(
+            everything,
+            WM_COPYDATA,
+            Some(WPARAM(reply.0 as usize)),
+            Some(LPARAM(&data as *const _ as isize)),
+        )
+    };
+    if accepted.0 == 0 {
+        return None;
+    }
+    let deadline = Instant::now() + Duration::from_millis(EVERYTHING_SEARCH_TIMEOUT_MS);
+    loop {
+        let mut message = MSG::default();
+        while unsafe { PeekMessageW(&mut message, Some(reply), 0, 0, PM_REMOVE) }.as_bool() {
+            let _ = unsafe { TranslateMessage(&message) };
+            unsafe { DispatchMessageW(&message) };
+        }
+        if let Some(bytes) = EVERYTHING_REPLY.with(|slot| slot.borrow_mut().take()) {
+            return Some(bytes);
+        }
+        if cancelled.load(Ordering::Relaxed) || Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
-fn search_everything(
+fn wide_string_at(bytes: &[u8], offset: usize) -> Option<String> {
+    if offset >= bytes.len() {
+        return None;
+    }
+    let mut units = Vec::new();
+    let mut cursor = offset;
+    while cursor + 1 < bytes.len() {
+        let unit = u16::from_le_bytes([bytes[cursor], bytes[cursor + 1]]);
+        if unit == 0 {
+            break;
+        }
+        units.push(unit);
+        cursor += 2;
+    }
+    Some(String::from_utf16_lossy(&units))
+}
+
+fn everything_list_hits(bytes: &[u8]) -> Vec<crate::fs_search::FsHit> {
+    let dword = |offset: usize| -> Option<u32> {
+        let slice = bytes.get(offset..offset + 4)?;
+        Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+    };
+    // EVERYTHING_IPC_LISTW: seven DWORDs, then numitems ITEMW entries of three DWORDs.
+    let num_items = dword(20).unwrap_or(0) as usize;
+    let mut hits = Vec::new();
+    for index in 0..num_items {
+        let base = 28 + index * 12;
+        let Some(flags) = dword(base) else { break };
+        let Some(name_offset) = dword(base + 4) else {
+            break;
+        };
+        let Some(path_offset) = dword(base + 8) else {
+            break;
+        };
+        let name = wide_string_at(bytes, name_offset as usize).unwrap_or_default();
+        let path = wide_string_at(bytes, path_offset as usize).unwrap_or_default();
+        if name.is_empty() && path.is_empty() {
+            continue;
+        }
+        let full = if path.is_empty() {
+            name.clone()
+        } else if path.ends_with('\\') || path.ends_with('/') {
+            format!("{path}{name}")
+        } else {
+            format!("{path}\\{name}")
+        };
+        hits.push(crate::fs_search::FsHit {
+            path: PathBuf::from(full),
+            name,
+            is_dir: flags & EVERYTHING_IPC_ITEM_FOLDER != 0,
+        });
+    }
+    hits
+}
+
+fn search_everything_inner(
+    everything: HWND,
+    reply: HWND,
     query: &str,
     roots: &[String],
     cancelled: &AtomicBool,
 ) -> Result<Vec<crate::fs_search::FsHit>, String> {
     let tokens = crate::fs_search::tokens(query);
-    if tokens.is_empty() || roots.is_empty() {
-        return Ok(Vec::new());
-    }
-    let Some(api) = everything_api() else {
-        return Err(
-            crate::lang::t("Everything non è installato (Everything64.dll non trovata).").into(),
-        );
-    };
-    let _guard = EVERYTHING_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if cancelled.load(Ordering::Relaxed) {
-        return Ok(Vec::new());
-    }
-    if unsafe { (api.is_db_loaded)() } == 0 {
-        return Err(crate::lang::t("Everything non è in esecuzione.").into());
-    }
     let terms = tokens
         .iter()
         .map(|token| format!("\"{}\"", token.replace('"', " ")))
@@ -8968,42 +9007,21 @@ fn search_everything(
         .join(" ");
     let mut hits = Vec::new();
     let mut queried = false;
-    let mut buffer = vec![0u16; 32_768];
     for root in roots {
         if cancelled.load(Ordering::Relaxed) {
             return Ok(Vec::new());
         }
         let search = format!("path:\"{}\" {terms}", root.trim_end_matches(['\\', '/']));
-        let wide: Vec<u16> = search.encode_utf16().chain(std::iter::once(0)).collect();
-        unsafe {
-            (api.reset)();
-            (api.set_request_flags)(EVERYTHING_REQUEST_FILE_NAME | EVERYTHING_REQUEST_PATH);
-            (api.set_max)(EVERYTHING_RESULT_LIMIT);
-            (api.set_search)(wide.as_ptr());
-            if (api.query)(1) == 0 {
-                continue;
-            }
-        }
-        queried = true;
-        let count = unsafe { (api.get_num_results)() }.min(EVERYTHING_RESULT_LIMIT);
-        for index in 0..count {
+        let Some(bytes) = everything_query_once(everything, reply, &search, cancelled) else {
             if cancelled.load(Ordering::Relaxed) {
                 return Ok(Vec::new());
             }
-            let length =
-                unsafe { (api.get_full_path)(index, buffer.as_mut_ptr(), buffer.len() as u32) }
-                    as usize;
-            if length == 0 || length >= buffer.len() {
-                continue;
-            }
-            let path = String::from_utf16_lossy(&buffer[..length]);
-            if !crate::fs_search::under_roots(&path, std::slice::from_ref(root)) {
-                continue;
-            }
-            if let Some(hit) = crate::fs_search::hit_from_path(Path::new(&path)) {
-                hits.push(hit);
-            }
-        }
+            return Err(crate::lang::t("Everything non risponde.").into());
+        };
+        queried = true;
+        hits.extend(everything_list_hits(&bytes).into_iter().filter(|hit| {
+            crate::fs_search::under_roots(&hit.path.to_string_lossy(), std::slice::from_ref(root))
+        }));
     }
     if !queried {
         return Err(crate::lang::t("Everything non risponde.").into());
@@ -9013,6 +9031,38 @@ fn search_everything(
         query,
         crate::fs_search::MAX_RESULTS,
     ))
+}
+
+fn search_everything(
+    query: &str,
+    roots: &[String],
+    cancelled: &AtomicBool,
+) -> Result<Vec<crate::fs_search::FsHit>, String> {
+    if crate::fs_search::tokens(query).is_empty() || roots.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Ok(everything) =
+        (unsafe { FindWindowW(windows::core::w!("EVERYTHING_TASKBAR_NOTIFICATION"), None) })
+    else {
+        return Err(crate::lang::t("Everything non è installato o non è in esecuzione.").into());
+    };
+    let loaded = unsafe {
+        SendMessageW(
+            everything,
+            WM_USER,
+            Some(WPARAM(EVERYTHING_IPC_IS_DB_LOADED)),
+            Some(LPARAM(0)),
+        )
+    };
+    if loaded.0 == 0 {
+        return Err(crate::lang::t("Everything non è pronto. Riprova tra poco.").into());
+    }
+    let Some(reply) = everything_ipc_window() else {
+        return Err(crate::lang::t("Everything non risponde.").into());
+    };
+    let result = search_everything_inner(everything, reply, query, roots, cancelled);
+    let _ = unsafe { DestroyWindow(reply) };
+    result
 }
 
 fn builtin_expansion(runtime: &Runtime, name: &str) -> Option<String> {
