@@ -6627,6 +6627,16 @@
                                                         spacing: 6px;
                                                         VerticalLayout {
                                                             alignment: center;
+                                                            ManagerButton {
+                                                                width: 78px;
+                                                                height: 26px;
+                                                                label: script.alias == "" ? @tr("Alias") : script.alias;
+                                                                selected: script.alias != "";
+                                                                clicked => { root.action(71, index, "", ""); }
+                                                            }
+                                                        }
+                                                        VerticalLayout {
+                                                            alignment: center;
                                                             Rectangle {
                                                                 width: 24px;
                                                                 height: 24px;
@@ -6665,53 +6675,6 @@
                                                                 color: Theme.text-muted;
                                                                 font-size: 10px;
                                                                 overflow: elide;
-                                                            }
-                                                        }
-                                                        if script.alias != "": VerticalLayout {
-                                                            alignment: center;
-                                                            Rectangle {
-                                                                height: 22px;
-                                                                width: alias-badge-text.preferred-width + 14px;
-                                                                background: Theme.accent-soft;
-                                                                border-width: 1px;
-                                                                border-color: alias-badge-focus.has-focus ? Theme.accent-focus : Theme.border;
-                                                                border-radius: 6px;
-                                                                accessible-role: button;
-                                                                accessible-label: @tr("Modifica alias");
-                                                                accessible-action-default => { root.action(71, index, "", ""); }
-                                                                alias-badge-focus := FocusScope {
-                                                                    key-pressed(event) => {
-                                                                        if (event.text == Key.Return || event.text == Key.Space) {
-                                                                            if (!event.repeat) { root.action(71, index, "", ""); }
-                                                                            accept
-                                                                        } else {
-                                                                            reject
-                                                                        }
-                                                                    }
-                                                                }
-                                                                TouchArea {
-                                                                    mouse-cursor: pointer;
-                                                                    clicked => { alias-badge-focus.focus(); root.action(71, index, "", ""); }
-                                                                }
-                                                                alias-badge-text := Text {
-                                                                    x: 7px;
-                                                                    height: 100%;
-                                                                    text: script.alias;
-                                                                    color: Theme.accent-text;
-                                                                    font-family: "Consolas";
-                                                                    font-size: 10px;
-                                                                    vertical-alignment: center;
-                                                                }
-                                                            }
-                                                        }
-                                                        if script.alias == "": VerticalLayout {
-                                                            alignment: center;
-                                                            ManagerButton {
-                                                                width: 65px;
-                                                                height: 26px;
-                                                                label: @tr("Alias");
-                                                                quiet: true;
-                                                                clicked => { root.action(71, index, "", ""); }
                                                             }
                                                         }
                                                         VerticalLayout {
