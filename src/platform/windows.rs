@@ -173,6 +173,18 @@ struct Runtime {
     file_search_seq: u64,
     file_search_cancel: Option<Arc<AtomicBool>>,
     ai_request: Option<Arc<AtomicBool>>,
+    ha_snapshot: Option<HaSnapshot>,
+    ha_fetch_inflight: bool,
+    ha_fetch_seq: u64,
+    ha_last_attempt: Option<Instant>,
+    ha_auth_error: bool,
+    ha_feedback: String,
+    ha_refresh_error: Option<String>,
+    ha_preferred_url: Option<(String, Instant)>,
+    ha_test_inflight: bool,
+    ha_test_seq: u64,
+    ha_test_status: String,
+    ha_test_error: bool,
     buddybar_apps: Vec<InstalledApp>,
     buddybar_apps_loaded: bool,
     buddybar_apps_loading: bool,
@@ -292,6 +304,11 @@ enum BuddybarTarget {
     Ask(crate::ai::AiProvider, String),
     WebSearch(crate::search::SearchEngine, String),
     File(std::path::PathBuf, bool),
+    HaAction {
+        entity_id: String,
+        verb: crate::home_assistant::ActionVerb,
+    },
+    HaDetail(String),
     CompleteReference(String),
     ExpansionBuiltin(&'static str),
     Expansion(i64),
@@ -311,6 +328,15 @@ struct FileSearchOutcome {
     hits: Vec<crate::fs_search::FsHit>,
     message: String,
 }
+
+struct HaSnapshot {
+    entities: Vec<crate::home_assistant::Entity>,
+    fetched_at: Instant,
+}
+
+const HA_SNAPSHOT_TTL: Duration = Duration::from_secs(15);
+const HA_RETRY_INTERVAL: Duration = Duration::from_secs(30);
+const HA_PREFERRED_TTL: Duration = Duration::from_secs(300);
 
 struct PendingScriptConsent {
     id: i64,
@@ -361,6 +387,53 @@ fn cancel_file_search(runtime: &mut Runtime) {
     }
     runtime.file_search_seq = runtime.file_search_seq.wrapping_add(1);
     runtime.file_search_inflight = None;
+}
+
+fn cancel_ha_fetch(runtime: &mut Runtime) {
+    runtime.ha_fetch_seq = runtime.ha_fetch_seq.wrapping_add(1);
+    runtime.ha_fetch_inflight = false;
+}
+
+fn reset_ha_fetch_state(runtime: &mut Runtime) {
+    cancel_ha_fetch(runtime);
+    runtime.ha_last_attempt = None;
+    runtime.ha_auth_error = false;
+}
+
+fn invalidate_ha_cache(runtime: &mut Runtime) {
+    cancel_ha_fetch(runtime);
+    runtime.ha_snapshot = None;
+    runtime.ha_last_attempt = None;
+    runtime.ha_auth_error = false;
+    runtime.ha_refresh_error = None;
+    runtime.ha_preferred_url = None;
+    runtime.ha_test_seq = runtime.ha_test_seq.wrapping_add(1);
+    runtime.ha_test_inflight = false;
+    runtime.ha_test_status.clear();
+    runtime.ha_test_error = false;
+}
+
+fn ha_urls(runtime: &Runtime) -> Vec<crate::home_assistant::Endpoint> {
+    let preferred = runtime
+        .ha_preferred_url
+        .as_ref()
+        .filter(|(_, at)| at.elapsed() < HA_PREFERRED_TTL)
+        .map(|(url, _)| url.as_str());
+    crate::home_assistant::endpoints(
+        &runtime.settings.buddybar_ha_url_internal,
+        &runtime.settings.buddybar_ha_url_external,
+        preferred,
+    )
+}
+
+#[cfg(debug_assertions)]
+fn ha_debug_simulated(runtime: &Runtime) -> bool {
+    runtime.debug.is_some()
+}
+
+#[cfg(not(debug_assertions))]
+fn ha_debug_simulated(_runtime: &Runtime) -> bool {
+    false
 }
 
 fn cancel_inline_shell(runtime: &mut Runtime) {
@@ -870,6 +943,14 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             "search.prefix" => save_search_prefix(0, &text).err().unwrap_or("").into(),
             "search.quick" => save_search_prefix(1, &text).err().unwrap_or("").into(),
             "file.prefix" => save_file_search_prefix(&text).err().unwrap_or("").into(),
+            "ha.prefix" => save_ha_prefix(&text).err().unwrap_or("").into(),
+            "ha.url-internal" => save_ha_url(true, &text).err().unwrap_or("").into(),
+            "ha.url-external" => save_ha_url(false, &text).err().unwrap_or("").into(),
+            "ha.token" => save_ha_token(&text).err().unwrap_or("").into(),
+            "ha.remove-token" => {
+                remove_ha_token();
+                "".into()
+            }
             _ => "".into(),
         },
         |name, description, source, language, alias| {
@@ -938,6 +1019,18 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             file_search_seq: 0,
             file_search_cancel: None,
             ai_request: None,
+            ha_snapshot: None,
+            ha_fetch_inflight: false,
+            ha_fetch_seq: 0,
+            ha_last_attempt: None,
+            ha_auth_error: false,
+            ha_feedback: String::new(),
+            ha_refresh_error: None,
+            ha_preferred_url: None,
+            ha_test_inflight: false,
+            ha_test_seq: 0,
+            ha_test_status: String::new(),
+            ha_test_error: false,
             buddybar_apps: Vec::new(),
             buddybar_apps_loaded: false,
             buddybar_apps_loading: false,
@@ -2021,6 +2114,10 @@ fn open_settings() {
         runtime.settings_clipboard_exclusion_draft.clear();
         runtime.settings_shortcut_exclusion_error.clear();
         runtime.settings_clipboard_exclusion_error.clear();
+        runtime.ha_test_seq = runtime.ha_test_seq.wrapping_add(1);
+        runtime.ha_test_inflight = false;
+        runtime.ha_test_status.clear();
+        runtime.ha_test_error = false;
     });
     close_history();
     pause_monitor();
@@ -2384,6 +2481,14 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
         buddybar_file_search_backend: runtime.settings.buddybar_file_search_backend.index(),
         buddybar_file_search_prefix: runtime.settings.buddybar_file_search_prefix.clone(),
         file_search_roots: runtime.settings.file_search_roots.paths().to_vec(),
+        buddybar_ha_enabled: runtime.settings.buddybar_ha_enabled,
+        buddybar_ha_prefix: runtime.settings.buddybar_ha_prefix.clone(),
+        buddybar_ha_url_internal: runtime.settings.buddybar_ha_url_internal.clone(),
+        buddybar_ha_url_external: runtime.settings.buddybar_ha_url_external.clone(),
+        buddybar_ha_token_set: runtime.history.ha_token().ok().flatten().is_some(),
+        buddybar_ha_keep_open: runtime.settings.buddybar_ha_keep_open,
+        buddybar_ha_test_status: runtime.ha_test_status.clone(),
+        buddybar_ha_test_error: runtime.ha_test_error,
         buddybar_scripts: scripts.map_or_else(
             |_| Vec::new(),
             |scripts| {
@@ -3769,6 +3874,35 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         }
         69 => choose_file_search_root(),
         70 => remove_file_search_root(index),
+        74 => {
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                candidate.buddybar_ha_enabled = !candidate.buddybar_ha_enabled;
+                let value = candidate.buddybar_ha_enabled.to_string();
+                if save_settings_candidate(
+                    runtime,
+                    candidate,
+                    settings::BUDDYBAR_HA_ENABLED_KEY,
+                    &value,
+                ) {
+                    reset_ha_fetch_state(runtime);
+                }
+            });
+        }
+        75 => start_ha_test_connection(),
+        76 => {
+            with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                candidate.buddybar_ha_keep_open = !candidate.buddybar_ha_keep_open;
+                let value = candidate.buddybar_ha_keep_open.to_string();
+                save_settings_candidate(
+                    runtime,
+                    candidate,
+                    settings::BUDDYBAR_HA_KEEP_OPEN_KEY,
+                    &value,
+                );
+            });
+        }
         58 => with_runtime(|runtime| {
             let mut candidate = runtime.settings.clone();
             candidate.expansion_enabled = !candidate.expansion_enabled;
@@ -3777,7 +3911,7 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         }),
         _ => {}
     }
-    if matches!(action, 41..=43 | 58 | 63..=70) {
+    if matches!(action, 41..=43 | 58 | 63..=70 | 74) {
         refresh_buddybar_after_shell_setting();
     }
     if !with_runtime(|runtime| runtime.settings_picker.is_some()) {
@@ -3986,6 +4120,194 @@ fn remove_ai_key() {
         }
     });
     if removed {
+        refresh_settings_view();
+    }
+}
+
+fn save_ha_prefix(prefix: &str) -> Result<(), &'static str> {
+    save_prefix_slot(settings::PrefixSlot::Ha, prefix, true)
+}
+
+fn save_ha_url(internal: bool, value: &str) -> Result<(), &'static str> {
+    let url = crate::home_assistant::normalize_base_url(value)
+        .map_err(|_| crate::lang::t("Inserisci un URL http:// o https:// valido."))?
+        .unwrap_or_default();
+    let changed = with_runtime(|runtime| {
+        let current = if internal {
+            &runtime.settings.buddybar_ha_url_internal
+        } else {
+            &runtime.settings.buddybar_ha_url_external
+        };
+        if current == &url {
+            return Ok(false);
+        }
+        let mut candidate = runtime.settings.clone();
+        let key = if internal {
+            candidate.buddybar_ha_url_internal = url.clone();
+            settings::BUDDYBAR_HA_URL_INTERNAL_KEY
+        } else {
+            candidate.buddybar_ha_url_external = url.clone();
+            settings::BUDDYBAR_HA_URL_EXTERNAL_KEY
+        };
+        if save_settings_candidate(runtime, candidate, key, &url) {
+            invalidate_ha_cache(runtime);
+            Ok(true)
+        } else {
+            Err(settings_save_error())
+        }
+    })?;
+    if changed {
+        refresh_settings_view();
+        refresh_buddybar_after_shell_setting();
+    }
+    Ok(())
+}
+
+fn save_ha_token(token: &str) -> Result<(), &'static str> {
+    let token = token.trim();
+    if token.is_empty()
+        || token.len() > 512
+        || token
+            .chars()
+            .any(|value| value.is_whitespace() || value.is_control())
+    {
+        return Err(crate::lang::t("Inserisci un token valido."));
+    }
+    let saved = with_runtime(|runtime| {
+        if runtime.history.set_ha_token(Some(token)).is_ok() {
+            runtime.settings_error.clear();
+            invalidate_ha_cache(runtime);
+            true
+        } else {
+            runtime.settings_error = settings_save_error().into();
+            false
+        }
+    });
+    if !saved {
+        return Err(settings_save_error());
+    }
+    refresh_settings_view();
+    refresh_buddybar_after_shell_setting();
+    Ok(())
+}
+
+fn remove_ha_token() {
+    let removed = with_runtime(|runtime| {
+        if runtime.history.set_ha_token(None).is_ok() {
+            runtime.settings_error.clear();
+            invalidate_ha_cache(runtime);
+            true
+        } else {
+            runtime.settings_error = settings_save_error().into();
+            false
+        }
+    });
+    if removed {
+        refresh_settings_view();
+        refresh_buddybar_after_shell_setting();
+    }
+}
+
+fn start_ha_test_connection() {
+    let started = with_runtime(|runtime| {
+        if runtime.ha_test_inflight {
+            return None;
+        }
+        let token = match runtime.history.ha_token() {
+            Ok(Some(token)) => token,
+            Ok(None) => {
+                runtime.ha_test_status =
+                    crate::lang::t("Inserisci il token di Home Assistant.").into();
+                runtime.ha_test_error = true;
+                return None;
+            }
+            Err(_) => {
+                runtime.ha_test_status =
+                    crate::lang::t("Impossibile leggere il token di Home Assistant.").into();
+                runtime.ha_test_error = true;
+                return None;
+            }
+        };
+        let endpoints = ha_urls(runtime);
+        if endpoints.is_empty() {
+            runtime.ha_test_status =
+                crate::lang::t("Inserisci almeno un URL di Home Assistant.").into();
+            runtime.ha_test_error = true;
+            return None;
+        }
+        runtime.ha_test_seq = runtime.ha_test_seq.wrapping_add(1);
+        runtime.ha_test_inflight = true;
+        runtime.ha_test_status = crate::lang::t("Verifica della connessione…").into();
+        runtime.ha_test_error = false;
+        Some((runtime.ha_test_seq, endpoints, token))
+    });
+    refresh_settings_view();
+    let Some((seq, endpoints, token)) = started else {
+        return;
+    };
+    #[cfg(debug_assertions)]
+    if with_runtime(|runtime| runtime.debug.is_some()) {
+        let result = if with_runtime(|runtime| {
+            runtime
+                .debug
+                .as_ref()
+                .is_some_and(|debug| debug.ha_network_fail)
+        }) {
+            Err(crate::home_assistant::HaError::Network)
+        } else {
+            Ok((
+                crate::home_assistant::ConnectionInfo {
+                    version: Some("2026.12.0".into()),
+                    location: Some("Casa".into()),
+                },
+                endpoints[0].url.clone(),
+            ))
+        };
+        finish_ha_test_connection(seq, result);
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("buddybar-ha-test".into())
+        .spawn(move || {
+            let result = crate::home_assistant::test_connection(&endpoints, &token);
+            on_ui_thread(move || finish_ha_test_connection(seq, result));
+        });
+    if spawned.is_err() {
+        finish_ha_test_connection(seq, Err(crate::home_assistant::HaError::Network));
+    }
+}
+
+fn finish_ha_test_connection(
+    seq: u64,
+    result: Result<(crate::home_assistant::ConnectionInfo, String), crate::home_assistant::HaError>,
+) {
+    let updated = with_runtime(|runtime| {
+        if runtime.ha_test_seq != seq || !runtime.ha_test_inflight {
+            return false;
+        }
+        runtime.ha_test_inflight = false;
+        match result {
+            Ok((info, url)) => {
+                runtime.ha_preferred_url = Some((url.clone(), Instant::now()));
+                let mut description = info
+                    .version
+                    .map(|version| format!("Home Assistant {version}"))
+                    .unwrap_or_else(|| "Home Assistant".to_owned());
+                if let Some(location) = info.location {
+                    description.push_str(&format!(" · {location}"));
+                }
+                runtime.ha_test_status =
+                    crate::lang::tf("Connessione riuscita: {} ({}).", &[description, url]);
+                runtime.ha_test_error = false;
+            }
+            Err(error) => {
+                runtime.ha_test_status = crate::home_assistant::error_message(&error);
+                runtime.ha_test_error = true;
+            }
+        }
+        true
+    });
+    if updated {
         refresh_settings_view();
     }
 }
@@ -7511,6 +7833,8 @@ fn open_buddybar() {
         with_runtime(|runtime| runtime.buddybar_apps_loading = false);
     }
     let loaded = with_runtime(|runtime| {
+        reset_ha_fetch_state(runtime);
+        runtime.ha_feedback.clear();
         if !runtime.cache_loaded {
             runtime.cache =
                 HistoryCache::new(runtime.history.entries()?, runtime.history.snippets()?);
@@ -8156,8 +8480,10 @@ fn close_buddybar() {
         runtime.buddybar_web_search_failed = false;
         runtime.buddybar_file_open_failed = false;
         runtime.buddybar_pending_script = None;
+        runtime.ha_feedback.clear();
         cancel_file_search(runtime);
         runtime.file_search_outcome = None;
+        cancel_ha_fetch(runtime);
         cancel_inline_shell(runtime);
         runtime.history_destination = None;
     });
@@ -8188,6 +8514,275 @@ fn buddybar_script_row(
         icon: None,
         glyph: "›_".into(),
     }
+}
+
+fn ha_row_kind(tone: crate::home_assistant::GlyphTone) -> i32 {
+    match tone {
+        crate::home_assistant::GlyphTone::Active => 8,
+        crate::home_assistant::GlyphTone::Inactive => 9,
+        crate::home_assistant::GlyphTone::Neutral => 10,
+    }
+}
+
+fn push_ha_entity_row(
+    entity: &crate::home_assistant::Entity,
+    prefix_text: &str,
+    targets: &mut Vec<BuddybarTarget>,
+    rows: &mut Vec<BuddybarRowView>,
+) {
+    let hint = crate::home_assistant::action_hint(&entity.entity_id);
+    let detail = if hint.is_empty() {
+        entity.state_text()
+    } else {
+        format!("{} · {}", entity.state_text(), hint)
+    };
+    if hint.is_empty() {
+        targets.push(BuddybarTarget::HaDetail(entity.entity_id.clone()));
+    } else {
+        targets.push(BuddybarTarget::CompleteReference(format!(
+            "{} {} ",
+            prefix_text, entity.entity_id
+        )));
+    }
+    rows.push(BuddybarRowView {
+        title: entity.name.clone(),
+        detail,
+        target: (targets.len() - 1) as i32,
+        kind: ha_row_kind(crate::home_assistant::entity_tone(entity)),
+        section: "HOME ASSISTANT".into(),
+        section_start: rows.is_empty(),
+        icon: None,
+        glyph: crate::home_assistant::entity_glyph(entity).into(),
+    });
+}
+
+fn push_ha_action_row(
+    entity: &crate::home_assistant::Entity,
+    action: crate::home_assistant::ActionVerb,
+    targets: &mut Vec<BuddybarTarget>,
+    rows: &mut Vec<BuddybarRowView>,
+) {
+    targets.push(BuddybarTarget::HaAction {
+        entity_id: entity.entity_id.clone(),
+        verb: action,
+    });
+    let (glyph, tone) = crate::home_assistant::action_glyph(entity, action);
+    rows.push(BuddybarRowView {
+        title: entity.name.clone(),
+        detail: format!("{} · {}", action.token(), entity.state_text()),
+        target: (targets.len() - 1) as i32,
+        kind: ha_row_kind(tone),
+        section: "HOME ASSISTANT".into(),
+        section_start: rows.is_empty(),
+        icon: None,
+        glyph: glyph.into(),
+    });
+}
+
+fn ha_completion(runtime: &Runtime, tail: &str) -> String {
+    use crate::home_assistant::{
+        action_completion, actions_for, entity_completion, exact_entity, parse_tail,
+    };
+    let Some(snapshot) = runtime.ha_snapshot.as_ref() else {
+        return String::new();
+    };
+    let parsed = parse_tail(tail);
+    if parsed.action.is_some() {
+        return String::new();
+    }
+    if tail.ends_with(char::is_whitespace) {
+        if let Some(entity) = exact_entity(&snapshot.entities, parsed.filter)
+            && let Some(action) = actions_for(&entity.entity_id).first()
+        {
+            return action.token().to_owned();
+        }
+        return String::new();
+    }
+    if let Some((before, last)) = tail.trim_end().rsplit_once(char::is_whitespace) {
+        let base = before.trim_end();
+        if let Some(suffix) = action_completion(&snapshot.entities, base, last) {
+            return suffix;
+        }
+    }
+    entity_completion(&snapshot.entities, tail.trim()).unwrap_or_default()
+}
+
+fn ha_query_results(
+    runtime: &mut Runtime,
+    query: &str,
+    tail: &str,
+) -> (Vec<BuddybarRowView>, Vec<BuddybarTarget>, String, String) {
+    use crate::home_assistant::{
+        MAX_QUERY_CHARS, RESULT_LIMIT, actions_for, exact_entity, filter_entities, parse_tail,
+    };
+    let mut rows = Vec::new();
+    let mut targets = Vec::new();
+    let mut message = String::new();
+    let mut completion = String::new();
+    if !runtime.settings.buddybar_ha_enabled {
+        message = crate::lang::t(
+            "Attiva Home Assistant in Impostazioni → Buddybar → Azioni disponibili.",
+        )
+        .into();
+        return (rows, targets, message, completion);
+    }
+    let token = match runtime.history.ha_token() {
+        Ok(token) => token,
+        Err(_) => {
+            message = crate::lang::t("Impossibile leggere il token di Home Assistant.").into();
+            return (rows, targets, message, completion);
+        }
+    };
+    let has_url = !runtime.settings.buddybar_ha_url_internal.is_empty()
+        || !runtime.settings.buddybar_ha_url_external.is_empty();
+    let has_token = token.is_some();
+    if !has_url && !has_token {
+        message = crate::lang::t(
+            "Configura URL e token di Home Assistant in Impostazioni → Buddybar → Azioni disponibili.",
+        )
+        .into();
+        return (rows, targets, message, completion);
+    }
+    if !has_url {
+        message = crate::lang::t(
+            "Inserisci un URL di Home Assistant in Impostazioni → Buddybar → Azioni disponibili.",
+        )
+        .into();
+        return (rows, targets, message, completion);
+    }
+    if !has_token {
+        message = crate::lang::t(
+            "Inserisci il token di Home Assistant in Impostazioni → Buddybar → Azioni disponibili.",
+        )
+        .into();
+        return (rows, targets, message, completion);
+    }
+    if tail.chars().count() > MAX_QUERY_CHARS {
+        message = crate::lang::tf(
+            "Il testo è troppo lungo (massimo {} caratteri).",
+            &[MAX_QUERY_CHARS.to_string()],
+        );
+        return (rows, targets, message, completion);
+    }
+    let now = Instant::now();
+    let stale = runtime
+        .ha_snapshot
+        .as_ref()
+        .is_none_or(|snapshot| now.duration_since(snapshot.fetched_at) >= HA_SNAPSHOT_TTL);
+    let can_attempt = runtime
+        .ha_last_attempt
+        .is_none_or(|attempt| now.duration_since(attempt) >= HA_RETRY_INTERVAL);
+    if stale && !runtime.ha_fetch_inflight && can_attempt && !runtime.ha_auth_error {
+        runtime.ha_last_attempt = Some(now);
+        if ha_debug_simulated(runtime) {
+            #[cfg(debug_assertions)]
+            {
+                let failed = runtime
+                    .debug
+                    .as_ref()
+                    .is_some_and(|debug| debug.ha_network_fail);
+                if failed {
+                    runtime.ha_refresh_error = Some(crate::home_assistant::error_message(
+                        &crate::home_assistant::HaError::Network,
+                    ));
+                } else {
+                    runtime.ha_snapshot = Some(HaSnapshot {
+                        entities: debug::synthetic_ha_entities(),
+                        fetched_at: now,
+                    });
+                    runtime.ha_refresh_error = None;
+                }
+            }
+        } else {
+            start_ha_fetch(runtime);
+        }
+    }
+    let parsed = parse_tail(tail);
+    if runtime.ha_snapshot.is_some() {
+        completion = ha_completion(runtime, tail);
+    }
+    let prefix_text = &query[..runtime.settings.buddybar_ha_prefix.len()];
+    if parsed.action.is_none() && parsed.filter.is_empty() {
+        if let Some(snapshot) = runtime.ha_snapshot.as_ref() {
+            let recent = runtime.settings.buddybar_ha_recent.clone();
+            for entity_id in &recent {
+                if rows.len() >= RESULT_LIMIT {
+                    break;
+                }
+                if let Some(entity) = snapshot
+                    .entities
+                    .iter()
+                    .find(|entity| &entity.entity_id == entity_id)
+                {
+                    push_ha_entity_row(entity, prefix_text, &mut targets, &mut rows);
+                }
+            }
+            if rows.is_empty() {
+                message = crate::lang::t(
+                    "Nessuna entità Home Assistant recente. Digita il nome di un’entità.",
+                )
+                .into();
+            }
+        }
+    } else if let Some(snapshot) = runtime.ha_snapshot.as_ref() {
+        let completed = if parsed.action.is_none() && tail.ends_with(char::is_whitespace) {
+            exact_entity(&snapshot.entities, parsed.filter)
+                .filter(|entity| !actions_for(&entity.entity_id).is_empty())
+        } else {
+            None
+        };
+        if let Some(entity) = completed {
+            for action in actions_for(&entity.entity_id) {
+                push_ha_action_row(entity, action, &mut targets, &mut rows);
+            }
+        } else if let Some(action) = parsed.action {
+            let matches = filter_entities(&snapshot.entities, parsed.filter);
+            for entity in matches
+                .into_iter()
+                .filter(|entity| actions_for(&entity.entity_id).contains(&action))
+                .take(RESULT_LIMIT)
+            {
+                push_ha_action_row(entity, action, &mut targets, &mut rows);
+            }
+            if rows.is_empty() {
+                message = crate::lang::tf(
+                    "Nessuna entità Home Assistant corrispondente per {}.",
+                    &[action.token().to_owned()],
+                );
+            }
+        } else {
+            let matches = filter_entities(&snapshot.entities, parsed.filter);
+            for entity in matches.into_iter().take(RESULT_LIMIT) {
+                push_ha_entity_row(entity, prefix_text, &mut targets, &mut rows);
+            }
+            if rows.is_empty() && !parsed.filter.is_empty() {
+                message = crate::lang::tf(
+                    "Nessuna entità Home Assistant corrispondente a “{}”.",
+                    &[parsed.filter.to_owned()],
+                );
+            }
+        }
+    }
+    match &runtime.ha_refresh_error {
+        Some(error) if rows.is_empty() && runtime.ha_snapshot.is_none() => {
+            message = format!(
+                "{} {}",
+                crate::lang::t("Impossibile aggiornare Home Assistant."),
+                error
+            );
+        }
+        None if rows.is_empty() && runtime.ha_snapshot.is_none() => {
+            message = crate::lang::t("Caricamento da Home Assistant…").into();
+        }
+        Some(error) if !rows.is_empty() => {
+            message = crate::lang::tf(
+                "Aggiornamento non riuscito: {}",
+                std::slice::from_ref(error),
+            );
+        }
+        _ => {}
+    }
+    (rows, targets, message, completion)
 }
 
 fn refresh_buddybar_view() {
@@ -8464,6 +9059,20 @@ fn refresh_buddybar_view() {
             view.request = true;
             view.inline = true;
             view.listing = true;
+            return (query, selected, compact, rows, view);
+        }
+        if let Some(tail) =
+            crate::command::prefix_tail(&query, &runtime.settings.buddybar_ha_prefix)
+        {
+            let (rows, targets, message, completion) = ha_query_results(runtime, &query, tail);
+            runtime.buddybar_targets = targets;
+            let selected = runtime.buddybar_selected.min(rows.len().saturating_sub(1));
+            runtime.buddybar_selected = selected;
+            let mut view = buddybar_shell_view(runtime, &message);
+            view.request = true;
+            view.inline = true;
+            view.listing = true;
+            view.completion = completion;
             return (query, selected, compact, rows, view);
         }
         let search_match =
@@ -9100,6 +9709,68 @@ fn finish_file_search(seq: u64, key: String, hits: Vec<crate::fs_search::FsHit>,
     }
 }
 
+fn start_ha_fetch(runtime: &mut Runtime) {
+    let endpoints = ha_urls(runtime);
+    let Ok(Some(token)) = runtime.history.ha_token() else {
+        return;
+    };
+    runtime.ha_fetch_seq = runtime.ha_fetch_seq.wrapping_add(1);
+    let seq = runtime.ha_fetch_seq;
+    runtime.ha_fetch_inflight = true;
+    let spawned = std::thread::Builder::new()
+        .name("buddybar-ha".into())
+        .spawn(move || {
+            let result = crate::home_assistant::fetch_entities(&endpoints, &token);
+            on_ui_thread(move || finish_ha_fetch(seq, result));
+        });
+    if spawned.is_err() {
+        runtime.ha_fetch_inflight = false;
+        runtime.ha_refresh_error = Some(crate::home_assistant::error_message(
+            &crate::home_assistant::HaError::Network,
+        ));
+    }
+}
+
+fn finish_ha_fetch(
+    seq: u64,
+    result: Result<(Vec<crate::home_assistant::Entity>, String), crate::home_assistant::HaError>,
+) {
+    let refresh = with_runtime(|runtime| {
+        if runtime.ha_fetch_seq != seq || !runtime.ha_fetch_inflight {
+            return false;
+        }
+        runtime.ha_fetch_inflight = false;
+        match result {
+            Ok((entities, url)) => {
+                let now = Instant::now();
+                runtime.ha_snapshot = Some(HaSnapshot {
+                    entities,
+                    fetched_at: now,
+                });
+                runtime.ha_refresh_error = None;
+                runtime.ha_auth_error = false;
+                runtime.ha_preferred_url = Some((url, now));
+            }
+            Err(error) => {
+                runtime.ha_auth_error = matches!(
+                    error,
+                    crate::home_assistant::HaError::Http { status: 401 | 403 }
+                );
+                runtime.ha_refresh_error = Some(crate::home_assistant::error_message(&error));
+            }
+        }
+        runtime.buddybar_visible
+            && crate::command::prefix_tail(
+                &runtime.buddybar_query,
+                &runtime.settings.buddybar_ha_prefix,
+            )
+            .is_some()
+    });
+    if refresh {
+        refresh_buddybar_view();
+    }
+}
+
 fn run_file_search(
     backend: crate::fs_search::SearchBackend,
     roots: &[String],
@@ -9393,6 +10064,7 @@ fn buddybar_shell_view(runtime: &Runtime, message: &str) -> BuddybarShellView {
             message
         }
         .into(),
+        feedback: runtime.ha_feedback.clone(),
         ..Default::default()
     };
     if let Some(pending) = &runtime.buddybar_pending_script {
@@ -9794,6 +10466,7 @@ fn handle_buddybar_action(action: i32, index: i32, text: slint::SharedString) {
         1 => {
             with_runtime(|runtime| {
                 runtime.buddybar_query = text.to_string();
+                runtime.ha_feedback.clear();
                 runtime.buddybar_selected = 0;
                 runtime.buddybar_shell_launch_failed = false;
                 runtime.buddybar_web_search_failed = false;
@@ -9961,6 +10634,7 @@ fn execute_buddybar_selection(index: i32) {
                 cancel_inline_shell(runtime);
             });
             refresh_buddybar_view();
+            ui::move_buddybar_cursor_to_end();
         }
         Some(BuddybarTarget::Catalog) => {
             close_buddybar();
@@ -10064,6 +10738,8 @@ fn execute_buddybar_selection(index: i32) {
         }
         Some(BuddybarTarget::InlineShell(command)) => start_inline_shell(command),
         Some(BuddybarTarget::Ask(provider, question)) => start_ai_ask(provider, question),
+        Some(BuddybarTarget::HaAction { entity_id, verb }) => start_ha_action(entity_id, verb),
+        Some(BuddybarTarget::HaDetail(entity_id)) => show_ha_detail(&entity_id),
         Some(BuddybarTarget::WebSearch(engine, query)) => open_web_search(engine, query),
         Some(BuddybarTarget::File(path, _is_dir)) => {
             let target = path.to_string_lossy().into_owned();
@@ -10307,6 +10983,163 @@ fn finish_ai_ask(token: Arc<AtomicBool>, result: Result<crate::ai::AiAnswer, Str
         Err(message) => open_notification_viewer(crate::ai::error_title(), message.trim()),
     }
     true
+}
+
+fn show_ha_detail(entity_id: &str) {
+    let entity = with_runtime(|runtime| {
+        runtime.ha_snapshot.as_ref().and_then(|snapshot| {
+            snapshot
+                .entities
+                .iter()
+                .find(|entity| entity.entity_id == entity_id)
+                .cloned()
+        })
+    });
+    if let Some(entity) = entity {
+        close_buddybar();
+        open_notification_viewer(&entity.name, &crate::home_assistant::entity_detail(&entity));
+    }
+}
+
+fn finish_ha_action(
+    result: Result<(Vec<crate::home_assistant::Entity>, String), crate::home_assistant::HaError>,
+) {
+    match result {
+        Ok((states, url)) => {
+            let refresh = with_runtime(|runtime| {
+                if !url.is_empty() {
+                    runtime.ha_preferred_url = Some((url, Instant::now()));
+                }
+                if let Some(snapshot) = runtime.ha_snapshot.as_mut() {
+                    if !states.is_empty() {
+                        crate::home_assistant::merge_states(&mut snapshot.entities, &states);
+                    }
+                    // Home Assistant usually returns an empty array for service calls:
+                    // mark the snapshot stale so the next view fetches fresh states.
+                    snapshot.fetched_at = Instant::now()
+                        .checked_sub(HA_SNAPSHOT_TTL)
+                        .unwrap_or_else(Instant::now);
+                }
+                cancel_ha_fetch(runtime);
+                runtime.ha_last_attempt = None;
+                runtime.ha_auth_error = false;
+                runtime.ha_refresh_error = None;
+                let refresh = runtime.buddybar_visible
+                    && crate::command::prefix_tail(
+                        &runtime.buddybar_query,
+                        &runtime.settings.buddybar_ha_prefix,
+                    )
+                    .is_some();
+                if refresh {
+                    runtime.ha_feedback = crate::lang::t("Comando inviato").to_owned();
+                }
+                refresh
+            });
+            if refresh {
+                refresh_buddybar_view();
+            }
+        }
+        Err(error) => {
+            with_runtime(|runtime| runtime.ha_feedback.clear());
+            let message = crate::home_assistant::error_message(&error);
+            open_notification_viewer(crate::home_assistant::error_title(), &message);
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+fn simulate_ha_action(
+    call: &crate::home_assistant::ServiceCall,
+) -> Option<Result<(Vec<crate::home_assistant::Entity>, String), crate::home_assistant::HaError>> {
+    with_runtime(|runtime| {
+        let debug = runtime.debug.as_mut()?;
+        if debug.ha_network_fail {
+            Some(Err(crate::home_assistant::HaError::Network))
+        } else {
+            debug.ha_actions.push(debug::HaActionLog {
+                entity_id: call.entity_id.clone(),
+                service: call.path.clone(),
+            });
+            Some(Ok((Vec::new(), String::new())))
+        }
+    })
+}
+
+fn start_ha_action(entity_id: String, verb: crate::home_assistant::ActionVerb) {
+    let Some(call) = crate::home_assistant::service_call(&entity_id, verb) else {
+        return;
+    };
+    let (enabled, keep_open, endpoints, token) = with_runtime(|runtime| {
+        if !runtime.settings.buddybar_ha_enabled {
+            return (false, false, Vec::new(), Ok(None));
+        }
+        let mut recent = runtime.settings.buddybar_ha_recent.clone();
+        let previous = recent.clone();
+        crate::home_assistant::record_recent(&mut recent, &entity_id);
+        if recent != previous {
+            let json = crate::home_assistant::recent_to_json(&recent);
+            let mut candidate = runtime.settings.clone();
+            candidate.buddybar_ha_recent = recent;
+            save_settings_candidate(runtime, candidate, settings::BUDDYBAR_HA_RECENT_KEY, &json);
+        }
+        (
+            true,
+            runtime.settings.buddybar_ha_keep_open,
+            ha_urls(runtime),
+            runtime.history.ha_token(),
+        )
+    });
+    if !enabled {
+        return;
+    }
+    let token = match token {
+        Ok(Some(token)) => token,
+        Ok(None) => {
+            close_buddybar();
+            open_notification_viewer(
+                crate::home_assistant::error_title(),
+                crate::lang::t(
+                    "Inserisci il token di Home Assistant in Impostazioni → Buddybar → Azioni disponibili.",
+                ),
+            );
+            return;
+        }
+        Err(_) => {
+            close_buddybar();
+            open_notification_viewer(
+                crate::home_assistant::error_title(),
+                crate::lang::t("Impossibile leggere il token di Home Assistant."),
+            );
+            return;
+        }
+    };
+    if endpoints.is_empty() {
+        close_buddybar();
+        open_notification_viewer(
+            crate::home_assistant::error_title(),
+            crate::lang::t(
+                "Inserisci un URL di Home Assistant in Impostazioni → Buddybar → Azioni disponibili.",
+            ),
+        );
+        return;
+    }
+    if !keep_open {
+        close_buddybar();
+    }
+    #[cfg(debug_assertions)]
+    if let Some(result) = simulate_ha_action(&call) {
+        finish_ha_action(result);
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("buddybar-ha-action".into())
+        .spawn(move || {
+            let result = crate::home_assistant::call_service(&endpoints, &token, &call);
+            on_ui_thread(move || finish_ha_action(result));
+        });
+    if spawned.is_err() {
+        finish_ha_action(Err(crate::home_assistant::HaError::Network));
+    }
 }
 
 fn start_buddybar_script(id: i64, args: Vec<String>) {

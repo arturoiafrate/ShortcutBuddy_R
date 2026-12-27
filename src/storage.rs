@@ -535,6 +535,48 @@ impl History {
         }
     }
 
+    pub(crate) fn ha_token(&self) -> rusqlite::Result<Option<String>> {
+        let stored: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT value FROM preferences WHERE key = ?1",
+                [crate::settings::HA_TOKEN_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(stored) = stored else {
+            return Ok(None);
+        };
+        let sealed = decode_hex(&stored).ok_or(rusqlite::Error::InvalidQuery)?;
+        let token = self
+            .cipher
+            .open(&sealed, crypto::HA_TOKEN)
+            .map_err(crypto_error)?;
+        if token.trim().is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(token))
+    }
+
+    pub(crate) fn set_ha_token(&self, token: Option<&str>) -> rusqlite::Result<()> {
+        match token {
+            Some(token) => {
+                let sealed = self
+                    .cipher
+                    .seal(token, crypto::HA_TOKEN)
+                    .map_err(crypto_error)?;
+                self.set_preference(crate::settings::HA_TOKEN_KEY, &encode_hex(&sealed))
+            }
+            None => {
+                self.connection.execute(
+                    "DELETE FROM preferences WHERE key = ?1",
+                    [crate::settings::HA_TOKEN_KEY],
+                )?;
+                Ok(())
+            }
+        }
+    }
+
     pub(crate) fn ai_opencode_session(&self) -> rusqlite::Result<String> {
         let existing: Option<String> = self
             .connection
@@ -2631,6 +2673,28 @@ mod tests {
         assert!(!stored.is_empty());
         history.set_ai_api_key(AiProvider::Gemini, None).unwrap();
         assert_eq!(history.ai_api_key(AiProvider::Gemini).unwrap(), None);
+    }
+
+    #[test]
+    fn home_assistant_token_is_encrypted_and_can_be_removed() {
+        let secret = "eyJhbGciOiJIUzI1NiJ9.ha-test-secret";
+        let db = TempDb::new();
+        let history = open(&db.0);
+        assert_eq!(history.ha_token().unwrap(), None);
+        history.set_ha_token(Some(secret)).unwrap();
+        assert_eq!(history.ha_token().unwrap().as_deref(), Some(secret));
+        let stored = history
+            .preferences()
+            .unwrap()
+            .remove(crate::settings::HA_TOKEN_KEY)
+            .unwrap();
+        assert!(!stored.contains(secret));
+        history.set_ha_token(Some(secret)).unwrap();
+        drop(history);
+        let reopened = open(&db.0);
+        assert_eq!(reopened.ha_token().unwrap().as_deref(), Some(secret));
+        reopened.set_ha_token(None).unwrap();
+        assert_eq!(reopened.ha_token().unwrap(), None);
     }
 
     #[test]

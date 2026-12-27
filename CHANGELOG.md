@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- Add the optional Home Assistant module to Buddybar in Settings → Buddybar →
+  Available actions. Configure internal and external URLs plus an encrypted
+  long-lived token, test the connection in the background, and use `.ha` to
+  list recent entities, search states by name or `entity_id`, and run actions
+  with the `.ha <entity> <action>` syntax (`on`/`off`/`toggle`, `run` for
+  scenes and scripts, `trigger`/`on`/`off` for automations, `press` for
+  buttons). Executing an action closes Buddybar and reports failures in the
+  notification viewer; read-only entities open a state viewer. `.ha` rows show
+  state-aware icons and colors, typing offers ghost autocomplete for entity
+  names and action verbs (Tab completes), and selecting an entity moves the
+  cursor to the end of the query. An optional Home Assistant-only setting
+  keeps Buddybar open after a command, preserving the query, showing a short
+  “Comando inviato” confirmation and refreshing entity states and icons after
+  the command completes. The settings note warns that `http://` sends the
+  token unencrypted on the local network. Requests fall
+  back from the internal to the external URL only on network or timeout
+  errors, HTTP 403 responses are reported as access denials (IP ban or proxy),
+  failed authentication is not retried while Buddybar stays open, states are
+  kept in memory only, and the token never appears in logs or plaintext
+  storage.
+
 - Replace the native tray context menu with a Slint popup in the app style
   that follows the selected light/dark theme and Windows accent color. It
   supports mouse hover, Up/Down, Enter/Space and Escape, closes on outside

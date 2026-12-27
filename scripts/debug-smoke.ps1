@@ -2335,6 +2335,168 @@ function Test-FileSearchMode {
     }
 }
 
+function Test-HaMode {
+    Write-Host "== Home Assistant (simulated) =="
+    $dataDir = New-DebugDataDir 'ha'
+    $app = Start-DebugApp $dataDir
+    try {
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_ha_enabled -and $s.runtime.buddybar_ha_prefix -eq '.ha') 'Home Assistant starts disabled with .ha prefix'
+        Assert-True ($s.runtime.buddybar_ha_url_internal -eq '' -and $s.runtime.buddybar_ha_url_external -eq '' -and !$s.runtime.buddybar_ha_token_set) 'Home Assistant starts without URLs or token'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha lume' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'disabled Home Assistant shows no rows'
+        Invoke-Action $app 'buddybar-close' | Out-Null
+
+        Invoke-Action $app 'settings-toggle-buddybar-ha' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha ' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_ha_enabled -and $s.runtime.buddybar_result_count -eq 0) 'missing URL and token show no rows'
+
+        $badUrl = Invoke-Command $app 'action' @{ name = 'settings-set-ha-url-internal'; text = 'not a url' }
+        Assert-True (!$badUrl.ok) 'invalid internal URL is rejected'
+        Invoke-Action $app 'settings-set-ha-url-internal' @{ text = ' http://192.168.1.20:8123/ ' } | Out-Null
+        Invoke-Action $app 'settings-set-ha-url-external' @{ text = 'https://casa.example.it/' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_ha_url_internal -eq 'http://192.168.1.20:8123' -and $s.runtime.buddybar_ha_url_external -eq 'https://casa.example.it') 'URLs are normalized and trailing slashes removed'
+
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha ' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'missing token shows no rows'
+
+        $secret = 'eyJhbGciOiJIUzI1NiJ9.ha-test-token-secret'
+        Invoke-Action $app 'settings-set-ha-token' @{ text = $secret } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_ha_token_set) 'saving the long-lived token marks it as configured'
+        $serialized = $s | ConvertTo-Json -Depth 12 -Compress
+        Assert-True ($serialized -notmatch [regex]::Escape($secret)) 'the token never appears in debug state'
+        $dbStream = [IO.File]::Open((Join-Path $dataDir 'history.sqlite'), [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        $dbBytes = New-Object byte[] $dbStream.Length
+        $dbStream.Read($dbBytes, 0, $dbBytes.Length) | Out-Null
+        $dbStream.Close()
+        Assert-True (-not ([Text.Encoding]::UTF8.GetString($dbBytes).Contains($secret))) 'the token is not stored in plaintext in the database'
+
+        Invoke-Action $app 'settings-test-ha-connection' | Out-Null
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_ha_test_error -and $s.runtime.buddybar_ha_test_status -match 'Connessione riuscita' -and $s.runtime.buddybar_ha_test_status -match '2026\.12\.0') 'test connection reports success and Home Assistant version'
+        Invoke-Action $app 'buddybar-ha-network-fail' @{ index = 1 } | Out-Null
+        Invoke-Action $app 'settings-test-ha-connection' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_ha_test_error -and $s.runtime.buddybar_ha_test_status -match 'contattare Home Assistant') 'test connection reports network failures'
+        Invoke-Action $app 'buddybar-ha-network-fail' @{ index = 0 } | Out-Null
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha ' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_ha_snapshot_count -eq 7 -and $s.runtime.buddybar_result_count -eq 0) 'bare .ha loads states and starts without recent entities'
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha lume' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1) 'entity filter lists matching entities'
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha lume_sogg' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_completion -eq 'iorno') 'entity completion offers the missing suffix'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_query -eq '.ha lume_soggiorno ' -and $s.runtime.buddybar_result_count -eq 3 -and $s.runtime.buddybar_completion -eq 'on') 'Tab completes the entity and offers its first action'
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha lume' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_query -eq '.ha light.lume_soggiorno ' -and $s.runtime.buddybar_result_count -eq 3) 'Enter on an entity completes its id and lists available actions'
+
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha lume_soggiorno t' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_completion -eq 'oggle') 'action completion offers the missing verb suffix'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_query -eq '.ha lume_soggiorno toggle ' -and $s.runtime.buddybar_result_count -eq 1) 'Tab completes the action verb and selects one action row'
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_visible) 'executing a Home Assistant action closes Buddybar'
+        $actions = @($s.debug.ha_actions)
+        Assert-True ($actions.Count -eq 1 -and $actions[0].entity_id -eq 'light.lume_soggiorno' -and $actions[0].service -eq 'light/toggle') 'the action calls the domain service'
+        Assert-True (@($s.runtime.buddybar_ha_recent) -contains 'light.lume_soggiorno' -and !$s.runtime.notification_viewer_open) 'success is silent and records the recent entity'
+
+        Invoke-Action $app 'settings-toggle-buddybar-ha-keep-open' | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_ha_keep_open) 'the keep-open setting can be enabled'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha lume_soggiorno toggle' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_visible -and $s.runtime.buddybar_query -eq '.ha lume_soggiorno toggle' -and $s.runtime.buddybar_result_count -eq 1 -and @($s.debug.ha_actions).Count -eq 2) 'with keep-open enabled the action leaves Buddybar and its query open'
+        Assert-True ($s.runtime.buddybar_ha_feedback -eq 'Comando inviato' -and $s.runtime.buddybar_feedback -eq 'Comando inviato') 'a successful command shows a short feedback message'
+        Invoke-Action $app 'settings-toggle-buddybar-ha-keep-open' | Out-Null
+        Assert-True (!(Get-State $app).runtime.buddybar_ha_keep_open) 'the keep-open setting can be disabled'
+        Invoke-Action $app 'buddybar-close' | Out-Null
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha lume_soggiorno off' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha script.buonanotte run' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha automation.allarme trigger' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $actions = @((Get-State $app).debug.ha_actions)
+        Assert-True ($actions.Count -eq 5 -and $actions[2].service -eq 'light/turn_off' -and $actions[3].service -eq 'script/turn_on' -and $actions[4].service -eq 'automation/trigger') 'on/off, script run and automation trigger map to their services'
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha sensor.temperatura' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_heading -eq 'Temperatura' -and $s.runtime.notification_viewer_body -match '21\.5 °C') 'read-only entities open their state in the viewer'
+        Invoke-Command $app 'notification-viewer-close' | Out-Null
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha porta toggle' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'lock entities expose no action rows'
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha porta' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_heading -eq 'Porta' -and @($s.debug.ha_actions).Count -eq 5) 'lock entities are read-only'
+        Invoke-Command $app 'notification-viewer-close' | Out-Null
+
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha ' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 3) 'recent entities appear for bare .ha'
+
+        Invoke-Action $app 'buddybar-ha-network-fail' @{ index = 1 } | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha lume_soggiorno on' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_visible -and $s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_heading -eq 'Errore Home Assistant' -and $s.runtime.notification_viewer_body -match 'contattare Home Assistant') 'failed actions close Buddybar and open an error notification'
+        Invoke-Command $app 'notification-viewer-close' | Out-Null
+        Invoke-Action $app 'buddybar-ha-network-fail' @{ index = 0 } | Out-Null
+
+        $collision = Invoke-Command $app 'action' @{ name = 'settings-set-ha-prefix'; text = '.exec' }
+        Assert-True (!$collision.ok) 'Home Assistant prefix cannot collide with the script prefix'
+        $aiCollision = Invoke-Command $app 'action' @{ name = 'settings-set-ai-prefix'; text = '.ha' }
+        Assert-True (!$aiCollision.ok) 'AI prefix cannot collide with the Home Assistant prefix'
+        Invoke-Action $app 'settings-set-ha-prefix' @{ text = '.casa' } | Out-Null
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.ha lume' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'the old Home Assistant prefix no longer routes'
+        Invoke-Action $app 'buddybar-query' @{ text = '.CASA lume' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) 'the custom Home Assistant prefix routes case insensitively'
+
+        Invoke-Command $app 'quit' | Out-Null
+        Assert-True ($app.Process.WaitForExit(5000)) 'Home Assistant app exits before restart'
+        $app = Start-DebugApp $dataDir
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_ha_enabled -and $s.runtime.buddybar_ha_prefix -eq '.casa' -and $s.runtime.buddybar_ha_url_internal -eq 'http://192.168.1.20:8123' -and $s.runtime.buddybar_ha_url_external -eq 'https://casa.example.it' -and $s.runtime.buddybar_ha_token_set) 'Home Assistant settings and token survive restart'
+        Assert-True (@($s.runtime.buddybar_ha_recent) -contains 'light.lume_soggiorno') 'recent Home Assistant entities survive restart'
+        Invoke-Action $app 'settings-remove-ha-token' | Out-Null
+        $s = Get-State $app
+        Assert-True (!$s.runtime.buddybar_ha_token_set) 'the Home Assistant token can be removed'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.casa lume' } | Out-Null
+        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 0) 'removing the token requires configuration again'
+    } finally {
+        Stop-DebugApp $app
+        try { Remove-Item -Recurse -Force $dataDir -ErrorAction SilentlyContinue } catch {}
+    }
+}
+
 function Test-EnglishUi {
     Write-Host "== English UI (simulated) =="
     $dataDir = New-DebugDataDir 'en'
@@ -2492,6 +2654,7 @@ if (-not $SkipSimulated) {
     Test-AiMode
     Test-WebSearchMode
     Test-FileSearchMode
+    Test-HaMode
     Test-TextExpansionMode
     Test-ExclusionsMode
     Test-EnglishUi

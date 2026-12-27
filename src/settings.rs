@@ -30,6 +30,13 @@ pub(crate) const BUDDYBAR_FILE_SEARCH_ENABLED_KEY: &str = "buddybar_file_search_
 pub(crate) const BUDDYBAR_FILE_SEARCH_BACKEND_KEY: &str = "buddybar_file_search_backend";
 pub(crate) const BUDDYBAR_FILE_SEARCH_PREFIX_KEY: &str = "buddybar_file_search_prefix";
 pub(crate) const FILE_SEARCH_ROOTS_KEY: &str = "file_search_roots";
+pub(crate) const BUDDYBAR_HA_ENABLED_KEY: &str = "buddybar_ha_enabled";
+pub(crate) const BUDDYBAR_HA_PREFIX_KEY: &str = "buddybar_ha_prefix";
+pub(crate) const BUDDYBAR_HA_URL_INTERNAL_KEY: &str = "buddybar_ha_url_internal";
+pub(crate) const BUDDYBAR_HA_URL_EXTERNAL_KEY: &str = "buddybar_ha_url_external";
+pub(crate) const BUDDYBAR_HA_RECENT_KEY: &str = "buddybar_ha_recent";
+pub(crate) const BUDDYBAR_HA_KEEP_OPEN_KEY: &str = "buddybar_ha_keep_open";
+pub(crate) const HA_TOKEN_KEY: &str = "ha_token";
 pub(crate) const BUDDYBAR_AI_MODEL_KEY: &str = "buddybar_ai_model";
 pub(crate) const AI_PROVIDER_KEY: &str = "ai_provider";
 pub(crate) const AI_OPENCODE_MODEL_KEY: &str = "ai_opencode_model";
@@ -247,10 +254,11 @@ pub(crate) enum PrefixSlot {
     Search,
     SearchQuick,
     FileSearch,
+    Ha,
 }
 
 impl PrefixSlot {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::ShellInline,
         Self::ShellTerminal,
         Self::Script,
@@ -258,6 +266,7 @@ impl PrefixSlot {
         Self::Search,
         Self::SearchQuick,
         Self::FileSearch,
+        Self::Ha,
     ];
 
     pub(crate) fn default_prefix(self) -> &'static str {
@@ -269,6 +278,7 @@ impl PrefixSlot {
             Self::Search => ".search",
             Self::SearchQuick => "?",
             Self::FileSearch => ".find",
+            Self::Ha => ".ha",
         }
     }
 
@@ -281,6 +291,7 @@ impl PrefixSlot {
             Self::Search => BUDDYBAR_WEB_SEARCH_PREFIX_KEY,
             Self::SearchQuick => BUDDYBAR_WEB_SEARCH_QUICK_PREFIX_KEY,
             Self::FileSearch => BUDDYBAR_FILE_SEARCH_PREFIX_KEY,
+            Self::Ha => BUDDYBAR_HA_PREFIX_KEY,
         }
     }
 }
@@ -293,17 +304,17 @@ pub(crate) fn valid_buddybar_prefix(prefix: &str) -> bool {
             .any(|c| c.is_whitespace() || c.is_control() || c == '\u{feff}')
 }
 
-fn load_buddybar_prefixes(values: &HashMap<String, String>) -> [String; 7] {
-    let defaults: [String; 7] =
+fn load_buddybar_prefixes(values: &HashMap<String, String>) -> [String; 8] {
+    let defaults: [String; 8] =
         std::array::from_fn(|index| PrefixSlot::ALL[index].default_prefix().to_owned());
-    let mut result: [String; 7] = std::array::from_fn(|index| {
+    let mut result: [String; 8] = std::array::from_fn(|index| {
         values
             .get(PrefixSlot::ALL[index].preference_key())
             .filter(|prefix| valid_buddybar_prefix(prefix))
             .cloned()
             .unwrap_or_else(|| defaults[index].clone())
     });
-    let mut conflicting = [false; 7];
+    let mut conflicting = [false; 8];
     for left in 0..result.len() {
         for right in (left + 1)..result.len() {
             if result[left].eq_ignore_ascii_case(&result[right]) {
@@ -733,6 +744,12 @@ pub(crate) struct Settings {
     pub(crate) buddybar_file_search_backend: crate::fs_search::SearchBackend,
     pub(crate) buddybar_file_search_prefix: String,
     pub(crate) file_search_roots: FileSearchRoots,
+    pub(crate) buddybar_ha_enabled: bool,
+    pub(crate) buddybar_ha_prefix: String,
+    pub(crate) buddybar_ha_url_internal: String,
+    pub(crate) buddybar_ha_url_external: String,
+    pub(crate) buddybar_ha_recent: Vec<String>,
+    pub(crate) buddybar_ha_keep_open: bool,
     pub(crate) expansion_date_format: String,
     pub(crate) expansion_time_format: String,
     pub(crate) expansion_enabled: bool,
@@ -784,6 +801,12 @@ impl Default for Settings {
             buddybar_file_search_backend: crate::fs_search::SearchBackend::default(),
             buddybar_file_search_prefix: PrefixSlot::FileSearch.default_prefix().into(),
             file_search_roots: FileSearchRoots::default(),
+            buddybar_ha_enabled: false,
+            buddybar_ha_prefix: PrefixSlot::Ha.default_prefix().into(),
+            buddybar_ha_url_internal: String::new(),
+            buddybar_ha_url_external: String::new(),
+            buddybar_ha_recent: Vec::new(),
+            buddybar_ha_keep_open: false,
             expansion_date_format: "short".into(),
             expansion_time_format: "24".into(),
             expansion_enabled: true,
@@ -808,6 +831,7 @@ impl Settings {
             PrefixSlot::Search => &self.buddybar_web_search_prefix,
             PrefixSlot::SearchQuick => &self.buddybar_web_search_quick_prefix,
             PrefixSlot::FileSearch => &self.buddybar_file_search_prefix,
+            PrefixSlot::Ha => &self.buddybar_ha_prefix,
         }
     }
 
@@ -833,6 +857,7 @@ impl Settings {
             PrefixSlot::Search => self.buddybar_web_search_prefix = prefix.to_owned(),
             PrefixSlot::SearchQuick => self.buddybar_web_search_quick_prefix = prefix.to_owned(),
             PrefixSlot::FileSearch => self.buddybar_file_search_prefix = prefix.to_owned(),
+            PrefixSlot::Ha => self.buddybar_ha_prefix = prefix.to_owned(),
         }
         Ok(())
     }
@@ -875,6 +900,7 @@ impl Settings {
             search_prefix,
             search_quick,
             file_search_prefix,
+            ha_prefix,
         ] = load_buddybar_prefixes(values);
         let shell_prefixes = ShellPrefixes {
             inline: shell_inline,
@@ -976,6 +1002,14 @@ impl Settings {
             file_search_roots: FileSearchRoots::from_json(
                 values.get(FILE_SEARCH_ROOTS_KEY).map(String::as_str),
             ),
+            buddybar_ha_enabled: stored_bool(values.get(BUDDYBAR_HA_ENABLED_KEY), false),
+            buddybar_ha_prefix: ha_prefix,
+            buddybar_ha_url_internal: load_ha_url(values, BUDDYBAR_HA_URL_INTERNAL_KEY),
+            buddybar_ha_url_external: load_ha_url(values, BUDDYBAR_HA_URL_EXTERNAL_KEY),
+            buddybar_ha_recent: crate::home_assistant::recent_from_json(
+                values.get(BUDDYBAR_HA_RECENT_KEY).map(String::as_str),
+            ),
+            buddybar_ha_keep_open: stored_bool(values.get(BUDDYBAR_HA_KEEP_OPEN_KEY), false),
             expansion_date_format: values
                 .get(EXPANSION_DATE_FORMAT_KEY)
                 .filter(|value| matches!(value.as_str(), "short" | "iso" | "long"))
@@ -1254,6 +1288,17 @@ fn stored_bool(value: Option<&String>, default: bool) -> bool {
     value
         .and_then(|value| value.parse::<bool>().ok())
         .unwrap_or(default)
+}
+
+fn load_ha_url(values: &HashMap<String, String>, key: &str) -> String {
+    values
+        .get(key)
+        .and_then(|value| {
+            crate::home_assistant::normalize_base_url(value)
+                .ok()
+                .flatten()
+        })
+        .unwrap_or_default()
 }
 
 fn parse_bounded(value: &str, minimum: u32, maximum: u32) -> Option<u32> {
@@ -1738,7 +1783,9 @@ mod tests {
         let defaults = PrefixSlot::ALL.map(|slot| slot.default_prefix());
         assert_eq!(
             defaults,
-            [">", ".shell", ".exec", ".ask", ".search", "?", ".find"]
+            [
+                ">", ".shell", ".exec", ".ask", ".search", "?", ".find", ".ha"
+            ]
         );
         for slot in PrefixSlot::ALL {
             let mut same = Settings::default();
@@ -1835,6 +1882,52 @@ mod tests {
         assert_eq!(full_reset.buddybar_ai_prefix, ".ask");
         assert_eq!(full_reset.buddybar_web_search_prefix, ".search");
         assert_eq!(full_reset.buddybar_web_search_quick_prefix, "?");
+    }
+
+    #[test]
+    fn home_assistant_settings_load_validated_urls_and_recent_entities() {
+        let defaults = Settings::default();
+        assert!(!defaults.buddybar_ha_enabled);
+        assert_eq!(defaults.buddybar_ha_prefix, ".ha");
+        assert!(defaults.buddybar_ha_url_internal.is_empty());
+        assert!(defaults.buddybar_ha_url_external.is_empty());
+        assert!(defaults.buddybar_ha_recent.is_empty());
+        assert!(!defaults.buddybar_ha_keep_open);
+
+        let loaded = Settings::load(&preferences(&[
+            (BUDDYBAR_HA_ENABLED_KEY, "true"),
+            (BUDDYBAR_HA_PREFIX_KEY, ".casa"),
+            (BUDDYBAR_HA_URL_INTERNAL_KEY, "http://192.168.1.20:8123/"),
+            (BUDDYBAR_HA_URL_EXTERNAL_KEY, "https://casa.example.it"),
+            (BUDDYBAR_HA_KEEP_OPEN_KEY, "true"),
+            (
+                BUDDYBAR_HA_RECENT_KEY,
+                r#"["light.lume","light.lume","bad","sensor.temp"]"#,
+            ),
+        ]));
+        assert!(loaded.buddybar_ha_enabled);
+        assert!(loaded.buddybar_ha_keep_open);
+        assert_eq!(loaded.buddybar_ha_prefix, ".casa");
+        assert_eq!(loaded.buddybar_ha_url_internal, "http://192.168.1.20:8123");
+        assert_eq!(loaded.buddybar_ha_url_external, "https://casa.example.it");
+        assert_eq!(loaded.buddybar_ha_recent, ["light.lume", "sensor.temp"]);
+
+        let invalid = Settings::load(&preferences(&[
+            (BUDDYBAR_HA_URL_INTERNAL_KEY, "not a url"),
+            (BUDDYBAR_HA_URL_EXTERNAL_KEY, "ftp://example.org"),
+            (BUDDYBAR_HA_PREFIX_KEY, ".ask"),
+        ]));
+        assert!(invalid.buddybar_ha_url_internal.is_empty());
+        assert!(invalid.buddybar_ha_url_external.is_empty());
+        assert_eq!(invalid.buddybar_ha_prefix, ".ha");
+
+        let mut settings = Settings::default();
+        assert_eq!(
+            settings.set_prefix(PrefixSlot::Ha, ".EXEC"),
+            Err(ShellPrefixError::Duplicate)
+        );
+        settings.set_prefix(PrefixSlot::Ha, ".casa").unwrap();
+        assert_eq!(settings.prefix(PrefixSlot::FileSearch), ".find");
     }
 
     #[test]

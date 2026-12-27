@@ -23,6 +23,7 @@ pub(crate) const AI_API_KEY: &[u8] = b"shortcutbuddy.v1.ai.api_key";
 pub(crate) const AI_OPENCODE_API_KEY: &[u8] = b"shortcutbuddy.v1.ai.opencode_api_key";
 pub(crate) const AI_CLAUDE_API_KEY: &[u8] = b"shortcutbuddy.v1.ai.claude_api_key";
 pub(crate) const AI_GEMINI_API_KEY: &[u8] = b"shortcutbuddy.v1.ai.gemini_api_key";
+pub(crate) const HA_TOKEN: &[u8] = b"shortcutbuddy.v1.home_assistant.token";
 
 #[derive(Debug)]
 pub(crate) enum CryptoError {

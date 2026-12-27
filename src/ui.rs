@@ -182,6 +182,14 @@ pub(crate) struct SettingsView {
     pub(crate) buddybar_file_search_backend: i32,
     pub(crate) buddybar_file_search_prefix: String,
     pub(crate) file_search_roots: Vec<String>,
+    pub(crate) buddybar_ha_enabled: bool,
+    pub(crate) buddybar_ha_prefix: String,
+    pub(crate) buddybar_ha_url_internal: String,
+    pub(crate) buddybar_ha_url_external: String,
+    pub(crate) buddybar_ha_token_set: bool,
+    pub(crate) buddybar_ha_keep_open: bool,
+    pub(crate) buddybar_ha_test_status: String,
+    pub(crate) buddybar_ha_test_error: bool,
     pub(crate) expansion_date_format: String,
     pub(crate) expansion_time_format: String,
     pub(crate) expansion_enabled: bool,
@@ -254,6 +262,7 @@ pub(crate) struct BuddybarShellView {
     pub(crate) completion: String,
     pub(crate) running: bool,
     pub(crate) message: String,
+    pub(crate) feedback: String,
     pub(crate) status: String,
     pub(crate) output: String,
     pub(crate) error: bool,
@@ -814,6 +823,14 @@ pub(crate) fn init_settings(
     Ok(())
 }
 
+pub(crate) fn move_buddybar_cursor_to_end() {
+    BUDDYBAR.with(|buddybar| {
+        if let Some(component) = buddybar.borrow().as_ref() {
+            component.invoke_move_cursor_to_end();
+        }
+    });
+}
+
 pub(crate) fn init_buddybar(
     on_action: impl FnMut(i32, i32, slint::SharedString) + 'static,
 ) -> Result<(), slint::PlatformError> {
@@ -872,6 +889,7 @@ pub(crate) fn set_buddybar(
             component.set_completion(shell.completion.clone().into());
             component.set_shell_running(shell.running);
             component.set_message(shell.message.into());
+            component.set_feedback(shell.feedback.into());
             let listing = shell.listing && shell.status.is_empty() && shell.output.is_empty();
             if (shell.request || was_shell) && !is_headless() {
                 let window = component.window();
@@ -1056,6 +1074,14 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_buddybar_file_search_backend(view.buddybar_file_search_backend);
             component.set_buddybar_file_search_prefix(view.buddybar_file_search_prefix.into());
             component.set_file_search_roots(string_model(&view.file_search_roots));
+            component.set_buddybar_ha_enabled(view.buddybar_ha_enabled);
+            component.set_buddybar_ha_prefix(view.buddybar_ha_prefix.into());
+            component.set_buddybar_ha_url_internal(view.buddybar_ha_url_internal.into());
+            component.set_buddybar_ha_url_external(view.buddybar_ha_url_external.into());
+            component.set_buddybar_ha_token_set(view.buddybar_ha_token_set);
+            component.set_buddybar_ha_keep_open(view.buddybar_ha_keep_open);
+            component.set_buddybar_ha_test_status(view.buddybar_ha_test_status.into());
+            component.set_buddybar_ha_test_error(view.buddybar_ha_test_error);
             component.set_buddybar_scripts(ModelRc::from(Rc::new(VecModel::from(
                 view.buddybar_scripts
                     .into_iter()
@@ -2217,6 +2243,14 @@ pub(crate) fn debug_snapshot_settings() -> serde_json::Value {
             "limit_freed": component.get_limit_freed().to_string(),
             "limit_warning": component.get_limit_warning().to_string(),
             "limit_confirm_label": component.get_limit_confirm_label().to_string(),
+            "buddybar_ha_enabled": component.get_buddybar_ha_enabled(),
+            "buddybar_ha_prefix": component.get_buddybar_ha_prefix().to_string(),
+            "buddybar_ha_url_internal": component.get_buddybar_ha_url_internal().to_string(),
+            "buddybar_ha_url_external": component.get_buddybar_ha_url_external().to_string(),
+            "buddybar_ha_token_set": component.get_buddybar_ha_token_set(),
+            "buddybar_ha_keep_open": component.get_buddybar_ha_keep_open(),
+            "buddybar_ha_test_status": component.get_buddybar_ha_test_status().to_string(),
+            "buddybar_ha_test_error": component.get_buddybar_ha_test_error(),
             "version": component.get_version().to_string(),
             "data_dir": component.get_data_dir().to_string(),
             "auto_update_check": component.get_auto_update_check(),

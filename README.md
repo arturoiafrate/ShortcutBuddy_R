@@ -119,6 +119,44 @@ Everything is missing or not running, Buddybar shows an error and nothing is
 launched. Prefixes
 are unique across Shell, Script, AI, Web search and File search.
 
+**Home Assistant:** In Settings → Buddybar → Available actions, enable **Home
+Assistant** (off by default, `.ha` prefix editable), set one or both base URLs
+(internal and external) and save a long-lived access token. URLs must be
+`http://` or `https://`; trailing slashes are removed. The token is stored
+encrypted in the database and never shown or logged; over `http://` it travels
+unencrypted on the local network. **Test connection** runs
+in the background and reports the URL used plus the Home Assistant version
+when `/api/config` is accessible, or a clear error for invalid tokens, HTTP
+403 denials (for example an IP ban or an authenticating proxy), missing
+endpoints and network failures. When both URLs are set, requests try the
+internal URL first with a short timeout and fall back to the external one only
+on network or timeout errors; an HTTP auth error does not fall back. The
+working URL is remembered for five minutes. A failed authentication response
+is not retried automatically while Buddybar stays open, to avoid triggering a
+Home Assistant IP ban; reopen Buddybar to try again.
+
+Type `.ha` to list recently used entities (only entity IDs are stored), or
+`.ha <text>` to search entities by display name and `entity_id`: each row
+shows the current state and available action hints, and Enter completes the
+selected entity and moves the cursor to the end of the query. Rows use
+state-aware icons and tones (for example a bright or dim bulb for lights,
+filled or hollow switches, play/pause for media players), and typing offers
+ghost autocomplete for entity names and action verbs; Tab completes the
+suggestion. Type `.ha lume_soggiorno on` to execute an action directly:
+Enter runs it, closes Buddybar (unless **Keep Buddybar open after a command**
+is enabled in the Home Assistant options) and calls the matching service in
+the background; with keep-open enabled the query and action row stay visible,
+a short “Comando inviato” message confirms the command, and the entity states
+and icons refresh after the command completes. Errors and timeouts open the
+notification viewer with a clear message. Actions: `on`, `off`, `toggle` for lights, switches, fans,
+input_booleans, media players and humidifiers; `run` for scenes and scripts;
+`trigger` (respecting conditions) plus `on`/`off` to enable or disable
+automations; `press` for buttons. Sensors, zones, persons and other domains
+are read-only and open a state viewer on Enter (locks and alarms are never
+commanded). States are fetched on demand into memory (about 15 seconds fresh,
+no polling, no disk persistence); stale results are discarded when Buddybar
+closes, and the prefix shares the collision matrix with the other actions.
+
 **Scripts:** In Settings → Buddybar → Available actions, enable **Script**
 independently of Shell and expand its row to change the `.exec` prefix or manage
 saved JavaScript and PowerShell 7 scripts. Type `.exec ` to list scripts, then
@@ -540,6 +578,7 @@ with `cmd`:
 | `action` (Shell settings) | `name` = `settings-toggle-buddybar-shell` or `settings-set-buddybar-shell-terminal` (`index` 0 PowerShell, 1 CMD, 2 WSL) | changes the Buddybar Shell preferences |
 | `action` (simulate Shell launch failure) | `name` = `buddybar-shell-unavailable`, `index` = 1 to fail or 0 to restore | simulates a missing shell executable for both routes |
 | `action` (Shell prefixes) | `name` = `settings-set-buddybar-shell-prefix`, `index` (0 inline, 1 terminal), `text` | saves the prefix if it is valid |
+| `action` (Home Assistant settings) | `name` = `settings-toggle-buddybar-ha`, `settings-set-ha-prefix` (`text`), `settings-set-ha-url-internal` (`text`), `settings-set-ha-url-external` (`text`), `settings-set-ha-token` (`text`), `settings-remove-ha-token`, `settings-toggle-buddybar-ha-keep-open`, `settings-test-ha-connection`, or `buddybar-ha-network-fail` (`index` 1 to fail, 0 to restore) | changes the simulated Home Assistant preferences, saves the encrypted token, toggles keep-open, simulates a connection test and entity states, or forces network failures; simulated `.ha` actions are recorded in `debug.ha_actions` |
 | `action` (Script settings) | `name` = `settings-toggle-buddybar-scripts`, `settings-set-buddybar-script-prefix` (`text`), `settings-new-script`, `settings-edit-script` (`index`), `settings-save-script` (`text` name, `text2` source, `text3` alias), `settings-cancel-script`, `settings-delete-script` (`index`), `settings-confirm-script-delete`, `settings-cancel-script-delete`, `settings-edit-script-alias` (`index`), `settings-save-script-alias` (`text` alias), or `settings-cancel-script-alias` | toggles script routing, saves a non-colliding prefix, or edits, saves and deletes a synthetic script draft including its optional alias |
 | `action` (Script consent) | `name` = `buddybar-script-add-folder` (`text` path), `buddybar-script-remove-folder` (`index`), `buddybar-script-approve` (optional `text` path), `buddybar-script-refuse`, or `settings-revoke-script-permissions` (`index`) | changes pending folder permissions or revokes consent; debug mode records execution without accessing files |
 | `action` (text expansion) | `name` = `settings-toggle-expansion`, `settings-set-expansion-date-format` (`index` 0 short, 1 ISO, 2 long), `settings-set-expansion-time-format` (`index` 0 24-hour, 1 12-hour), `settings-new-expansion`, `settings-edit-expansion` (`index`), `settings-save-expansion` (`text` name, `text2` content), `settings-cancel-expansion`, `settings-delete-expansion` (`index`), `settings-confirm-expansion-delete`, or `settings-cancel-expansion-delete` | enables/disables expansions and configures formats and CRUD in the synthetic settings flow; content is not returned in `/state` |

@@ -170,6 +170,32 @@ pub(crate) struct AiRequestLog {
     pub(crate) token: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
+pub(crate) struct HaActionLog {
+    pub(crate) entity_id: String,
+    pub(crate) service: String,
+}
+
+pub(crate) fn synthetic_ha_entities() -> Vec<crate::home_assistant::Entity> {
+    let entity = |entity_id: &str, name: &str, state: &str, unit: Option<&str>| {
+        crate::home_assistant::Entity {
+            entity_id: entity_id.into(),
+            name: name.into(),
+            state: state.into(),
+            unit: unit.map(str::to_owned),
+            last_changed: None,
+        }
+    };
+    vec![
+        entity("light.lume_soggiorno", "Lume soggiorno", "on", None),
+        entity("sensor.temperatura", "Temperatura", "21.5", Some("°C")),
+        entity("script.buonanotte", "Buonanotte", "off", None),
+        entity("automation.allarme", "Allarme", "on", None),
+        entity("zone.casa", "Casa", "2", None),
+        entity("person.marco", "Marco", "Casa", None),
+        entity("lock.porta", "Porta", "locked", None),
+    ]
+}
+
 pub(crate) struct Runtime {
     pub(crate) real_io: bool,
     pub(crate) foreground: Option<WindowId>,
@@ -183,6 +209,8 @@ pub(crate) struct Runtime {
     pub(crate) inline_shell_runs: Vec<(&'static str, String)>,
     pub(crate) script_runs: Vec<(String, Vec<String>)>,
     pub(crate) ai_requests: Vec<AiRequestLog>,
+    pub(crate) ha_actions: Vec<HaActionLog>,
+    pub(crate) ha_network_fail: bool,
     pub(crate) shell_unavailable: bool,
     pub(crate) real_target: Option<isize>,
 }
@@ -202,6 +230,8 @@ impl Runtime {
             inline_shell_runs: Vec::new(),
             script_runs: Vec::new(),
             ai_requests: Vec::new(),
+            ha_actions: Vec::new(),
+            ha_network_fail: false,
             shell_unavailable: false,
             real_target: None,
         }
@@ -1107,6 +1137,35 @@ fn run_action(request: &Value) -> Result<Value, String> {
                 debug.shell_unavailable = index == 1;
             }
         }),
+        "buddybar-ha-network-fail" => with_runtime(|runtime| {
+            if let Some(debug) = runtime.debug.as_mut() {
+                debug.ha_network_fail = index == 1;
+            }
+        }),
+        "settings-toggle-buddybar-ha" => handle_settings_action(74, 0, "", ""),
+        "settings-toggle-buddybar-ha-keep-open" => handle_settings_action(76, 0, "", ""),
+        "settings-test-ha-connection" => handle_settings_action(75, 0, "", ""),
+        "settings-set-ha-prefix" => {
+            return save_ha_prefix(text)
+                .map(|()| Value::Null)
+                .map_err(str::to_owned);
+        }
+        "settings-set-ha-url-internal" => {
+            return save_ha_url(true, text)
+                .map(|()| Value::Null)
+                .map_err(str::to_owned);
+        }
+        "settings-set-ha-url-external" => {
+            return save_ha_url(false, text)
+                .map(|()| Value::Null)
+                .map_err(str::to_owned);
+        }
+        "settings-set-ha-token" => {
+            return save_ha_token(text)
+                .map(|()| Value::Null)
+                .map_err(str::to_owned);
+        }
+        "settings-remove-ha-token" => remove_ha_token(),
         "settings-toggle-buddybar-mode" => handle_settings_action(37, index, "", ""),
         "settings-toggle-buddybar" => handle_settings_action(36, 0, "", ""),
         "settings-toggle-buddybar-content" => handle_settings_action(38, 0, "", ""),
@@ -1352,6 +1411,14 @@ fn snapshot() -> Value {
             None
         };
         let completion = script_completion
+            .or_else(|| {
+                crate::command::prefix_tail(
+                    &runtime.buddybar_query,
+                    &runtime.settings.buddybar_ha_prefix,
+                )
+                .map(|tail| ha_completion(runtime, tail))
+                .filter(|suffix| !suffix.is_empty())
+            })
             .unwrap_or_else(|| reference_completion(runtime, &runtime.buddybar_query));
         json!({
             "theme_mode": runtime.settings.theme().as_str(),
@@ -1376,6 +1443,7 @@ fn snapshot() -> Value {
             "buddybar_shell_output": shell.output,
             "buddybar_shell_status": shell.status,
             "buddybar_shell_message": shell.message,
+            "buddybar_feedback": shell.feedback,
             "buddybar_scripts_enabled": runtime.settings.buddybar_scripts_enabled,
             "buddybar_script_prefix": runtime.settings.buddybar_script_prefix,
             "buddybar_completion": completion,
@@ -1528,6 +1596,28 @@ fn snapshot() -> Value {
             json!(file_search_prefix),
         );
         object.insert("file_search_roots".into(), json!(file_search_roots));
+        let ha = with_runtime(|runtime| {
+            json!({
+                "buddybar_ha_enabled": runtime.settings.buddybar_ha_enabled,
+                "buddybar_ha_prefix": runtime.settings.buddybar_ha_prefix,
+                "buddybar_ha_url_internal": runtime.settings.buddybar_ha_url_internal,
+                "buddybar_ha_url_external": runtime.settings.buddybar_ha_url_external,
+                "buddybar_ha_token_set": runtime.history.ha_token().ok().flatten().is_some(),
+                "buddybar_ha_keep_open": runtime.settings.buddybar_ha_keep_open,
+                "buddybar_ha_feedback": runtime.ha_feedback,
+                "buddybar_ha_test_status": runtime.ha_test_status,
+                "buddybar_ha_test_error": runtime.ha_test_error,
+                "buddybar_ha_fetch_inflight": runtime.ha_fetch_inflight,
+                "buddybar_ha_refresh_error": runtime.ha_refresh_error,
+                "buddybar_ha_recent": runtime.settings.buddybar_ha_recent,
+                "buddybar_ha_snapshot_count": runtime.ha_snapshot.as_ref().map(|snapshot| snapshot.entities.len()).unwrap_or(0),
+            })
+        });
+        if let Some(ha) = ha.as_object() {
+            for (key, value) in ha {
+                object.insert(key.clone(), value.clone());
+            }
+        }
     }
     let debug_state = with_runtime(|runtime| {
         runtime.debug.as_ref().map(|debug| {
@@ -1566,6 +1656,11 @@ fn snapshot() -> Value {
                     "model": request.model,
                     "question": request.question,
                 })).collect::<Vec<_>>(),
+                "ha_actions": debug.ha_actions.iter().map(|action| json!({
+                    "entity_id": action.entity_id,
+                    "service": action.service,
+                })).collect::<Vec<_>>(),
+                "ha_network_fail": debug.ha_network_fail,
                 "delivered": debug.delivered.iter().map(|delivery| json!({
                     "destination": delivery.destination.map(|window| window.0),
                     "label": delivery.label,
