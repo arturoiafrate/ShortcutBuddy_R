@@ -100,23 +100,22 @@ use windows::Win32::UI::Shell::{
     ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DestroyWindow, DispatchMessageW, EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND,
-    FindWindowW, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos,
-    GetForegroundWindow, GetIconInfo, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
-    HC_ACTION, HHOOK, HICON, HWND_MESSAGE, HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICONINFO,
-    IDI_APPLICATION, IsWindow, KBDLLHOOKSTRUCT, LoadIconW, MA_NOACTIVATE, MF_STRING, MSG,
-    MSLLHOOKSTRUCT, OBJID_WINDOW, PM_REMOVE, PeekMessageW, PostMessageW,
-    SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW, TPM_RETURNCMD,
-    TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
-    WM_COPYDATA, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-    WM_NCDESTROY, WM_NULL, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETICON, WM_SIZE,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
+    CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW,
+    EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, FindWindowW, GA_ROOT, GWL_EXSTYLE, GetAncestor,
+    GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow, GetIconInfo,
+    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HC_ACTION, HHOOK, HICON,
+    HWND_MESSAGE, HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICONINFO, IDI_APPLICATION, IsWindow,
+    KBDLLHOOKSTRUCT, LoadIconW, MA_NOACTIVATE, MSG, MSLLHOOKSTRUCT, OBJID_WINDOW, PM_REMOVE,
+    PeekMessageW, PostMessageW, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_MINIMIZE, SW_RESTORE,
+    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW,
+    TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_COPYDATA, WM_KEYDOWN,
+    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_PAINT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER,
+    WNDCLASSW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP, WindowFromPoint,
 };
 
 #[cfg(debug_assertions)]
@@ -593,6 +592,8 @@ thread_local! {
     static NOTIFICATION_VIEWER_STATE: RefCell<Option<NotificationViewerState>> =
         const { RefCell::new(None) };
     static PICKER_HOOK: RefCell<Option<HHOOK>> = const { RefCell::new(None) };
+    static TRAY_MENU_HOOK: RefCell<Option<HHOOK>> = const { RefCell::new(None) };
+    static TRAY_MENU_OPEN: Cell<bool> = const { Cell::new(false) };
     static PICKER_LEFT_DOWN: Cell<bool> = const { Cell::new(false) };
     static PICKER_RIGHT_DOWN: Cell<bool> = const { Cell::new(false) };
     static PICKER_CLICK_POINT: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
@@ -791,10 +792,6 @@ pub(crate) fn animations_enabled() -> bool {
 
 const TRAY_CALLBACK: u32 = WM_APP + 1;
 const PICKER_CALLBACK: u32 = WM_APP + 2;
-const MENU_CATALOG_EDITOR: usize = 1;
-const MENU_TOGGLE_CAPTURE: usize = 2;
-const MENU_SETTINGS: usize = 3;
-const MENU_EXIT: usize = 4;
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     let debug_config = debug::Config::from_args()?;
@@ -850,6 +847,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     ui::init_history(handle_history_action, handle_quick_action)?;
     ui::init_buddybar(handle_buddybar_action)?;
     ui::init_notification_viewer(copy_notification_viewer, close_notification_viewer)?;
+    ui::init_tray_menu(handle_tray_menu_action)?;
     ui::init_catalog_editor(
         |action, index, first, second| handle_catalog_editor_action(action, index, &first, &second),
         || {
@@ -1801,12 +1799,13 @@ fn read_clipboard_image(owner: Option<HWND>) -> Option<RawClipboardImage> {
     }
 }
 
-fn show_tray_menu(hwnd: HWND) {
-    let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
+fn show_tray_menu(_hwnd: HWND) {
+    if TRAY_MENU_OPEN.get() {
+        close_tray_menu();
         return;
-    };
-    let capture_label = with_runtime(|runtime| {
-        let mut label = crate::lang::tf(
+    }
+    let (catalog_label, capture_label, settings_label, exit_label) = with_runtime(|runtime| {
+        let capture = crate::lang::tf(
             "{} cattura · {}",
             &[
                 crate::lang::t(if runtime.capture_enabled {
@@ -1818,65 +1817,84 @@ fn show_tray_menu(hwnd: HWND) {
                 hotkey_label(runtime.settings.hotkey(HotkeyAction::Capture)),
             ],
         );
-        label.push('\0');
-        label
+        (
+            crate::lang::t("Modifica catalogo\0")
+                .trim_end_matches('\0')
+                .to_owned(),
+            capture,
+            crate::lang::t("Impostazioni…\0")
+                .trim_end_matches('\0')
+                .to_owned(),
+            crate::lang::t("Esci\0").trim_end_matches('\0').to_owned(),
+        )
     });
-    let catalog_editor: Vec<u16> = crate::lang::t("Modifica catalogo\0")
-        .encode_utf16()
-        .collect();
-    let capture: Vec<u16> = capture_label.encode_utf16().collect();
-    let settings_label: Vec<u16> = crate::lang::t("Impostazioni…\0").encode_utf16().collect();
-    let exit: Vec<u16> = crate::lang::t("Esci\0").encode_utf16().collect();
-    unsafe {
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING,
-            MENU_CATALOG_EDITOR,
-            windows::core::PCWSTR(catalog_editor.as_ptr()),
-        );
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING,
-            MENU_TOGGLE_CAPTURE,
-            windows::core::PCWSTR(capture.as_ptr()),
-        );
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING,
-            MENU_SETTINGS,
-            windows::core::PCWSTR(settings_label.as_ptr()),
-        );
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING,
-            MENU_EXIT,
-            windows::core::PCWSTR(exit.as_ptr()),
-        );
+    if !ui::show_tray_menu(&catalog_label, &capture_label, &settings_label, &exit_label) {
+        return;
     }
+    let Some(raw) = ui::tray_menu_hwnd() else {
+        close_tray_menu();
+        return;
+    };
+    let menu = HWND(raw as *mut _);
     let mut point = POINT::default();
-    if unsafe { GetCursorPos(&mut point) }.is_ok() {
-        let _ = unsafe { SetForegroundWindow(hwnd) };
-        let selected =
-            unsafe { TrackPopupMenu(menu, TPM_RETURNCMD, point.x, point.y, None, hwnd, None) };
-        let _ = unsafe {
-            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                Some(hwnd),
-                WM_NULL,
-                WPARAM(0),
-                LPARAM(0),
-            )
-        };
-        match selected.0 as usize {
-            MENU_CATALOG_EDITOR => open_catalog_editor(),
-            MENU_TOGGLE_CAPTURE => {
-                toggle_capture();
-            }
-            MENU_SETTINGS => open_settings(),
-            MENU_EXIT => exit_application(),
-            _ => {}
-        }
+    if unsafe { GetCursorPos(&mut point) }.is_err() {
+        close_tray_menu();
+        return;
     }
-    let _ = unsafe { DestroyMenu(menu) };
+    let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let work = if !monitor.0.is_null() && unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        info.rcWork
+    } else {
+        RECT {
+            left: 0,
+            top: 0,
+            right: 1280,
+            bottom: 720,
+        }
+    };
+    let mut rect = RECT::default();
+    if unsafe { GetWindowRect(menu, &mut rect) }.is_err() {
+        close_tray_menu();
+        return;
+    }
+    let width = (rect.right - rect.left).max(1);
+    let height = (rect.bottom - rect.top).max(1);
+    let mut x = point.x;
+    let mut y = point.y;
+    if x + width > work.right {
+        x = work.right - width;
+    }
+    if y + height > work.bottom {
+        y = work.bottom - height;
+    }
+    x = x.max(work.left);
+    y = y.max(work.top);
+    unsafe {
+        let ex = GetWindowLongPtrW(menu, GWL_EXSTYLE);
+        let new_ex =
+            (ex & !(WS_EX_APPWINDOW.0 as isize)) | (WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0) as isize;
+        SetWindowLongPtrW(menu, GWL_EXSTYLE, new_ex);
+        let _ = SetWindowPos(
+            menu,
+            Some(HWND_TOPMOST),
+            x,
+            y,
+            width,
+            height,
+            SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+        );
+    }
+    activate_window(menu, true);
+    ui::focus_tray_menu();
+    TRAY_MENU_OPEN.set(true);
+    if let Ok(hook) = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(tray_menu_mouse_hook), None, 0) }
+    {
+        TRAY_MENU_HOOK.with(|slot| *slot.borrow_mut() = Some(hook));
+    }
 }
 
 const EDITOR_STATUS_NORMAL: u8 = 0;
@@ -6958,11 +6976,76 @@ fn resume_monitor() {
     }
 }
 
+fn handle_tray_menu_action(action: i32) {
+    match action {
+        0 => {
+            close_tray_menu();
+            open_catalog_editor();
+        }
+        1 => {
+            close_tray_menu();
+            toggle_capture();
+        }
+        2 => {
+            close_tray_menu();
+            open_settings();
+        }
+        3 => {
+            close_tray_menu();
+            exit_application();
+        }
+        4 => close_tray_menu(),
+        _ => {}
+    }
+}
+
+fn close_tray_menu() {
+    TRAY_MENU_HOOK.with(|slot| {
+        if let Some(hook) = slot.borrow_mut().take() {
+            unsafe {
+                let _ = UnhookWindowsHookEx(hook);
+            }
+        }
+    });
+    if TRAY_MENU_OPEN.replace(false) {
+        ui::hide_tray_menu();
+    }
+}
+
+unsafe extern "system" fn tray_menu_mouse_hook(
+    code: i32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    unsafe {
+        if code != HC_ACTION as i32 || !TRAY_MENU_OPEN.get() {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+        if matches!(wparam.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+            let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
+            let inside = ui::tray_menu_hwnd().is_some_and(|raw| {
+                let hwnd = HWND(raw as *mut _);
+                let mut rect = RECT::default();
+                GetWindowRect(hwnd, &mut rect).is_ok()
+                    && info.pt.x >= rect.left
+                    && info.pt.x < rect.right
+                    && info.pt.y >= rect.top
+                    && info.pt.y < rect.bottom
+            });
+            if !inside {
+                on_ui_thread(close_tray_menu);
+            }
+        }
+        CallNextHookEx(None, code, wparam, lparam)
+    }
+}
+
 fn exit_application() {
     close_history();
     close_settings();
     hide_script_notification();
     close_notification_viewer();
+    close_tray_menu();
     if let Some(token) = with_runtime(|runtime| runtime.ai_request.take()) {
         token.store(true, Ordering::Relaxed);
     }
@@ -13114,6 +13197,9 @@ unsafe extern "system" fn win_event(
             foreground,
         ) {
             close_buddybar();
+        }
+        if TRAY_MENU_OPEN.get() && foreground != ui::tray_menu_hwnd() {
+            close_tray_menu();
         }
     }
     let foreground = if event == EVENT_SYSTEM_FOREGROUND {

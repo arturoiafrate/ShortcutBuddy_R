@@ -222,6 +222,39 @@
         }
     }
 
+    component TrayMenuItem inherits Rectangle {
+        in property<string> label;
+        in property<bool> active;
+        in property<bool> danger;
+        callback clicked();
+
+        height: 36px;
+        width: 100%;
+        background: root.active
+            ? (root.danger ? Theme.danger-soft : Theme.accent-soft)
+            : (area.has-hover
+                ? (root.danger ? Theme.danger-soft : Theme.fill-hover)
+                : transparent);
+        border-width: root.active ? 1px : 0px;
+        border-color: root.danger ? Theme.danger-border : Theme.accent-border;
+        border-radius: 7px;
+        Text {
+            x: 11px;
+            width: parent.width - 22px;
+            height: 100%;
+            text: root.label;
+            color: root.danger ? Theme.danger-text : (root.active ? Theme.accent-text : Theme.text-label);
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+
     component ManagerIconButton inherits Rectangle {
         in property<string> icon;
         in property<bool> danger;
@@ -9026,6 +9059,93 @@
                 } else if (event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta && event.text == "c") {
                     root.copied = true;
                     root.copy();
+                    accept
+                } else {
+                    reject
+                }
+            }
+        }
+    }
+
+    export component TrayMenu inherits Window {
+        title: "ShortcutBuddy";
+        default-font-family: "Segoe UI";
+        no-frame: true;
+        always-on-top: true;
+        preferred-width: 248px;
+        preferred-height: 170px;
+        min-width: 248px;
+        min-height: 170px;
+        background: Theme.bg;
+
+        in property<string> catalog-label;
+        in property<string> capture-label;
+        in property<string> settings-label;
+        in property<string> exit-label;
+        in-out property<int> selected: 0;
+        callback action(int);
+
+        public function focus-menu() {
+            key-scope.focus();
+        }
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border-raised-strong;
+            border-radius: 12px;
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 2px;
+                TrayMenuItem {
+                    label: root.catalog-label;
+                    active: root.selected == 0;
+                    clicked => { root.action(0); }
+                }
+                TrayMenuItem {
+                    label: root.capture-label;
+                    active: root.selected == 1;
+                    clicked => { root.action(1); }
+                }
+                TrayMenuItem {
+                    label: root.settings-label;
+                    active: root.selected == 2;
+                    clicked => { root.action(2); }
+                }
+                Rectangle {
+                    width: 100%;
+                    height: 1px;
+                    background: Theme.divider;
+                }
+                TrayMenuItem {
+                    label: root.exit-label;
+                    active: root.selected == 3;
+                    danger: true;
+                    clicked => { root.action(3); }
+                }
+            }
+        }
+
+        key-scope := FocusScope {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.action(4);
+                    accept
+                } else if (event.text == Key.UpArrow) {
+                    root.selected = root.selected == 0 ? 3 : root.selected - 1;
+                    accept
+                } else if (event.text == Key.DownArrow) {
+                    root.selected = root.selected == 3 ? 0 : root.selected + 1;
+                    accept
+                } else if (event.text == Key.Return || event.text == Key.Space) {
+                    root.action(root.selected);
                     accept
                 } else {
                     reject

@@ -37,6 +37,7 @@ thread_local! {
         const { RefCell::new(None) };
     static NOTIFICATION_VIEWER: RefCell<Option<NotificationViewer>> =
         const { RefCell::new(None) };
+    static TRAY_MENU: RefCell<Option<TrayMenu>> = const { RefCell::new(None) };
     static ICON_CACHE: RefCell<HashMap<(i64, i64), slint::Image>> =
         RefCell::new(HashMap::new());
     static DRAFT_ICON_CACHE: RefCell<Option<(u64, slint::Image)>> =
@@ -482,6 +483,11 @@ fn refresh_theme() {
             apply_theme!(component);
         }
     });
+    TRAY_MENU.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            apply_theme!(component);
+        }
+    });
 }
 
 pub(crate) fn refresh_motion_preferences() {
@@ -512,6 +518,11 @@ pub(crate) fn refresh_motion_preferences() {
         }
     });
     NOTIFICATION_VIEWER.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            component.global::<Motion>().set_enabled(enabled);
+        }
+    });
+    TRAY_MENU.with(|slot| {
         if let Some(component) = slot.borrow().as_ref() {
             component.global::<Motion>().set_enabled(enabled);
         }
@@ -1280,6 +1291,85 @@ pub(crate) fn hide_notification_viewer() {
 
 pub(crate) fn notification_viewer_hwnd() -> Option<isize> {
     NOTIFICATION_VIEWER.with(|slot| {
+        let borrowed = slot.borrow();
+        let component = borrowed.as_ref()?;
+        let handle = component.window().window_handle();
+        match handle.window_handle().ok()?.as_raw() {
+            raw_window_handle::RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+            _ => None,
+        }
+    })
+}
+
+pub(crate) fn init_tray_menu(
+    on_action: impl FnMut(i32) + 'static,
+) -> Result<(), slint::PlatformError> {
+    let component = TrayMenu::new()?;
+    apply_theme!(component);
+    let action = Rc::new(RefCell::new(on_action));
+    let callback = action.clone();
+    component.on_action(move |code| {
+        (callback.borrow_mut())(code);
+    });
+    component.window().on_close_requested(move || {
+        (action.borrow_mut())(4);
+        slint::CloseRequestResponse::HideWindow
+    });
+    TRAY_MENU.with(|slot| *slot.borrow_mut() = Some(component));
+    Ok(())
+}
+
+pub(crate) fn show_tray_menu(
+    catalog_label: &str,
+    capture_label: &str,
+    settings_label: &str,
+    exit_label: &str,
+) -> bool {
+    if is_headless() {
+        return false;
+    }
+    crate::platform::windows::refresh_theme_if_possible();
+    TRAY_MENU.with(|slot| {
+        slot.borrow().as_ref().is_some_and(|component| {
+            apply_motion_preferences!(component);
+            apply_theme!(component);
+            component.set_catalog_label(catalog_label.into());
+            component.set_capture_label(capture_label.into());
+            component.set_settings_label(settings_label.into());
+            component.set_exit_label(exit_label.into());
+            component.set_selected(0);
+            let window = component.window();
+            let shown = window.show().is_ok();
+            if shown {
+                watch_rounded_window(window);
+                component.invoke_focus_menu();
+            }
+            shown
+        })
+    })
+}
+
+pub(crate) fn hide_tray_menu() {
+    if is_headless() {
+        return;
+    }
+    TRAY_MENU.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            let _ = component.window().hide();
+        }
+    });
+}
+
+pub(crate) fn focus_tray_menu() {
+    TRAY_MENU.with(|slot| {
+        if let Some(component) = slot.borrow().as_ref() {
+            component.invoke_focus_menu();
+        }
+    });
+}
+
+pub(crate) fn tray_menu_hwnd() -> Option<isize> {
+    TRAY_MENU.with(|slot| {
         let borrowed = slot.borrow();
         let component = borrowed.as_ref()?;
         let handle = component.window().window_handle();

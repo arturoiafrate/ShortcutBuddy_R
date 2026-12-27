@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Replace the native tray context menu with a Slint popup in the app style
+  that follows the selected light/dark theme and Windows accent color. It
+  supports mouse hover, Up/Down, Enter/Space and Escape, closes on outside
+  clicks or focus loss, and keeps the same actions (catalog editor, capture
+  toggle, settings and exit).
+
 - Add an optional unique alias to saved Buddybar scripts. Type `.bw args` to
   run a script whose alias is `.bw` with the same argument parsing, consent,
   worker limit and output handling as `.exec`. Aliases are case-insensitive,
