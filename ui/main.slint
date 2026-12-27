@@ -3937,50 +3937,62 @@
         in property<string> icon-glyph;
         callback remove();
 
+        width: 100%;
         height: 38px;
         background: Theme.fill-subtle;
         border-width: 1px;
         border-color: Theme.divider;
         border-radius: 9px;
         HorizontalLayout {
+            width: 100%;
+            height: 100%;
             padding-left: 8px;
             padding-right: 4px;
             spacing: 9px;
-            alignment: center;
-            Rectangle {
-                width: 24px;
-                height: 24px;
-                background: Theme.accent-soft;
-                border-width: 1px;
-                border-color: Theme.accent-border-soft;
-                border-radius: 7px;
-                Text {
-                    width: 100%;
-                    height: 100%;
-                    text: root.icon-glyph;
-                    color: Theme.accent-text;
-                    font-family: "Segoe UI Symbol";
-                    font-size: 11px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    background: Theme.accent-soft;
+                    border-width: 1px;
+                    border-color: Theme.accent-border-soft;
+                    border-radius: 7px;
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: root.icon-glyph;
+                        color: Theme.accent-text;
+                        font-family: "Segoe UI Symbol";
+                        font-size: 11px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
             }
-            Text {
+            VerticalLayout {
                 horizontal-stretch: 1;
-                text: root.name;
-                color: Theme.text-label;
-                font-family: "Consolas";
-                font-size: 11px;
-                font-weight: 600;
-                vertical-alignment: center;
-                overflow: elide;
+                alignment: center;
+                Text {
+                    width: 100%;
+                    text: root.name;
+                    color: Theme.text-label;
+                    font-family: "Consolas";
+                    font-size: 11px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
             }
-            ManagerIconButton {
-                width: 28px;
-                height: 28px;
-                icon: "×";
-                danger: true;
-                clicked => { root.remove(); }
+            VerticalLayout {
+                alignment: center;
+                ManagerIconButton {
+                    width: 28px;
+                    height: 28px;
+                    icon: "×";
+                    danger: true;
+                    clicked => { root.remove(); }
+                }
             }
         }
     }
@@ -6328,6 +6340,7 @@
                                         padding-right: 14px;
                                         padding-bottom: 12px;
                                         Rectangle {
+                                            horizontal-stretch: 1;
                                             background: Theme.field-muted;
                                             border-width: 1px;
                                             border-color: Theme.border;
@@ -6337,6 +6350,7 @@
                                                 spacing: 8px;
                                                 alignment: start;
                                                 HorizontalLayout {
+                                                    width: 100%;
                                                     spacing: 14px;
                                                     alignment: start;
                                                     SettingsShellPrefixField {
