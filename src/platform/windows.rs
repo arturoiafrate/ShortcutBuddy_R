@@ -202,6 +202,8 @@ struct Runtime {
     settings_script_edit_id: Option<i64>,
     settings_script_draft: Option<(String, String, String, ScriptLanguage, String)>,
     settings_script_delete_id: Option<i64>,
+    settings_script_alias_target: Option<(i64, String, String)>,
+    settings_script_alias_error: String,
     settings_expansion_edit_id: Option<i64>,
     settings_expansion_draft: Option<(String, String)>,
     settings_expansion_delete_id: Option<i64>,
@@ -966,6 +968,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             settings_script_edit_id: None,
             settings_script_draft: None,
             settings_script_delete_id: None,
+            settings_script_alias_target: None,
+            settings_script_alias_error: String::new(),
             settings_expansion_edit_id: None,
             settings_expansion_draft: None,
             settings_expansion_delete_id: None,
@@ -1992,6 +1996,8 @@ fn open_settings() {
         runtime.settings_script_edit_id = None;
         runtime.settings_script_draft = None;
         runtime.settings_script_delete_id = None;
+        runtime.settings_script_alias_target = None;
+        runtime.settings_script_alias_error.clear();
         runtime.settings_pending_limit = None;
         runtime.settings_shortcut_exclusion_draft.clear();
         runtime.settings_clipboard_exclusion_draft.clear();
@@ -2063,7 +2069,9 @@ fn finish_settings_action() {
     if with_runtime(|runtime| runtime.settings_visible)
         && with_runtime(|runtime| runtime.settings_pending_limit.is_none())
         && !with_runtime(|runtime| {
-            runtime.settings_script_draft.is_some() || runtime.settings_script_delete_id.is_some()
+            runtime.settings_script_draft.is_some()
+                || runtime.settings_script_delete_id.is_some()
+                || runtime.settings_script_alias_target.is_some()
         })
     {
         ui::focus_settings_scope();
@@ -2436,6 +2444,18 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
             .map_or("", |draft| draft.4.as_str())
             .into(),
         script_delete_open: runtime.settings_script_delete_id.is_some(),
+        script_alias_editor_open: runtime.settings_script_alias_target.is_some(),
+        script_alias_editor_name: runtime
+            .settings_script_alias_target
+            .as_ref()
+            .map_or("", |target| target.1.as_str())
+            .into(),
+        script_alias_editor_value: runtime
+            .settings_script_alias_target
+            .as_ref()
+            .map_or("", |target| target.2.as_str())
+            .into(),
+        script_alias_editor_error: runtime.settings_script_alias_error.clone(),
         shortcut_exclusions: runtime.settings.shortcut_exclusions().names().to_vec(),
         clipboard_exclusions: runtime.settings.clipboard_exclusions().names().to_vec(),
         shortcut_exclusion_draft: runtime.settings_shortcut_exclusion_draft.clone(),
@@ -3574,6 +3594,25 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
             }
         }),
         49 => with_runtime(|runtime| runtime.settings_script_delete_id = None),
+        71 => with_runtime(|runtime| {
+            runtime.settings_script_alias_error.clear();
+            if let Ok(index) = usize::try_from(index)
+                && let Ok(Some(script)) = runtime
+                    .history
+                    .buddybar_scripts()
+                    .map(|scripts| scripts.into_iter().nth(index))
+            {
+                runtime.settings_script_alias_target =
+                    Some((script.id, script.name, script.alias.unwrap_or_default()));
+            }
+        }),
+        72 => {
+            let _ = apply_script_alias(first);
+        }
+        73 => with_runtime(|runtime| {
+            runtime.settings_script_alias_target = None;
+            runtime.settings_script_alias_error.clear();
+        }),
         60 => {
             let refresh = with_runtime(|runtime| {
                 if let Ok(index) = usize::try_from(index)
@@ -3933,6 +3972,88 @@ fn remove_ai_key() {
     }
 }
 
+fn normalize_script_alias(alias: &str) -> Option<&str> {
+    let alias = alias.trim();
+    (!alias.is_empty()).then_some(alias)
+}
+
+fn validate_script_alias_syntax(alias: &str) -> Result<(), &'static str> {
+    if alias.starts_with(':') {
+        return Err(crate::lang::t(
+            "Il prefisso : è riservato alle espansioni di testo.",
+        ));
+    }
+    if !settings::valid_buddybar_prefix(alias) {
+        return Err(crate::lang::t("Inserisci un alias senza spazi."));
+    }
+    Ok(())
+}
+
+fn validate_script_alias(
+    runtime: &Runtime,
+    id: Option<i64>,
+    alias: Option<&str>,
+) -> Result<(), &'static str> {
+    let Some(alias) = alias else {
+        return Ok(());
+    };
+    validate_script_alias_syntax(alias)?;
+    let conflicts_builtin = settings::PrefixSlot::ALL
+        .iter()
+        .any(|slot| runtime.settings.prefix(*slot).eq_ignore_ascii_case(alias));
+    let aliases = runtime
+        .history
+        .buddybar_script_aliases()
+        .map_err(|_| settings_save_error())?;
+    let conflicts_alias = aliases.iter().any(|(existing_id, existing)| {
+        Some(*existing_id) != id && existing.eq_ignore_ascii_case(alias)
+    });
+    if conflicts_builtin || conflicts_alias {
+        return Err(crate::lang::t("Questo alias è già in uso."));
+    }
+    Ok(())
+}
+
+fn save_script_alias(alias: &str) -> Result<(), &'static str> {
+    let alias = normalize_script_alias(alias);
+    if let Some(alias) = alias {
+        validate_script_alias_syntax(alias)?;
+    }
+    with_runtime(|runtime| {
+        let Some(id) = runtime
+            .settings_script_alias_target
+            .as_ref()
+            .map(|target| target.0)
+        else {
+            return Err(settings_save_error());
+        };
+        validate_script_alias(runtime, Some(id), alias)?;
+        if !runtime
+            .history
+            .set_script_alias(id, alias)
+            .map_err(|_| settings_save_error())?
+        {
+            return Err(settings_save_error());
+        }
+        Ok(())
+    })
+}
+
+fn apply_script_alias(alias: &str) -> Result<(), &'static str> {
+    let result = save_script_alias(alias);
+    with_runtime(|runtime| {
+        if result.is_ok() {
+            runtime.settings_script_alias_target = None;
+            runtime.settings_script_alias_error.clear();
+        } else {
+            runtime.settings_script_alias_error =
+                result.err().unwrap_or(settings_save_error()).into();
+        }
+    });
+    refresh_settings_view();
+    result
+}
+
 fn save_script(
     name: &str,
     description: &str,
@@ -3941,8 +4062,7 @@ fn save_script(
     alias: &str,
 ) -> Result<(), &'static str> {
     let name = name.trim();
-    let alias = alias.trim();
-    let alias = (!alias.is_empty()).then_some(alias);
+    let alias = normalize_script_alias(alias);
     if name.is_empty()
         || !name.is_ascii()
         || !name
@@ -3954,14 +4074,7 @@ fn save_script(
         ));
     }
     if let Some(alias) = alias {
-        if alias.starts_with(':') {
-            return Err(crate::lang::t(
-                "Il prefisso : è riservato alle espansioni di testo.",
-            ));
-        }
-        if !settings::valid_buddybar_prefix(alias) {
-            return Err(crate::lang::t("Inserisci un alias senza spazi."));
-        }
+        validate_script_alias_syntax(alias)?;
     }
     if source.trim().is_empty() || source.len() > 256 * 1024 || description.len() > 1024 {
         return Err(crate::lang::t("Script o descrizione non validi."));
@@ -3978,21 +4091,7 @@ fn save_script(
     }
     let result = with_runtime(|runtime| {
         let id = runtime.settings_script_edit_id;
-        if let Some(alias) = alias {
-            let conflicts_builtin = settings::PrefixSlot::ALL
-                .iter()
-                .any(|slot| runtime.settings.prefix(*slot).eq_ignore_ascii_case(alias));
-            let aliases = runtime
-                .history
-                .buddybar_script_aliases()
-                .map_err(|_| settings_save_error())?;
-            let conflicts_alias = aliases.iter().any(|(existing_id, existing)| {
-                Some(*existing_id) != id && existing.eq_ignore_ascii_case(alias)
-            });
-            if conflicts_builtin || conflicts_alias {
-                return Err(crate::lang::t("Questo alias è già in uso."));
-            }
-        }
+        validate_script_alias(runtime, id, alias)?;
         runtime
             .history
             .save_typed_script(id, name, description.trim(), source, language, alias)

@@ -8,7 +8,8 @@
   reject collisions with built-in prefixes and other aliases (including
   collisions introduced by editing a built-in prefix), are removed with the
   script and do not revoke consent when only the alias changes. The script
-  editor and list show the alias; existing databases migrate without changing
+  editor and list show the alias, and it can be changed directly from the list
+  without opening the editor; existing databases migrate without changing
   saved scripts. Prefix validation and documentation are updated.
 
 - Add the optional File search module to Buddybar in Settings → Buddybar →

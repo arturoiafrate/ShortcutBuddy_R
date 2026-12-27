@@ -11,10 +11,11 @@ authorization; changing the code or language asks again. Scripts have a
 or other API does not consume that budget. Press Esc or **Annulla esecuzione**
 during an interactive prompt to stop the script.
 
-Assign an optional **Alias** in the script editor, for example `.bw`, to call
-the same script with `.bw [arguments.]` instead of `.exec bw [arguments.]`.
-Aliases are unique across built-in prefixes and other aliases; a bare alias
-shows the script row and Enter runs it without arguments.
+Assign an optional **Alias** in the script editor or directly from the alias
+badge in the saved script list (select **Alias** on a script without one), for
+example `.bw`, to call the same script with `.bw [arguments.]` instead of
+`.exec bw [arguments.]`. Aliases are unique across built-in prefixes and other
+aliases; a bare alias shows the script row and Enter runs it without arguments.
 
 Personal script source is encrypted at rest. Never print passwords or private
 data unless you intend to place it in the script output.

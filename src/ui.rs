@@ -196,6 +196,10 @@ pub(crate) struct SettingsView {
     pub(crate) script_editor_language: i32,
     pub(crate) script_editor_alias: String,
     pub(crate) script_delete_open: bool,
+    pub(crate) script_alias_editor_open: bool,
+    pub(crate) script_alias_editor_name: String,
+    pub(crate) script_alias_editor_value: String,
+    pub(crate) script_alias_editor_error: String,
     pub(crate) shortcut_exclusions: Vec<String>,
     pub(crate) clipboard_exclusions: Vec<String>,
     pub(crate) shortcut_exclusion_draft: String,
@@ -1075,6 +1079,10 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_script_editor_alias(view.script_editor_alias.into());
             component.set_script_editor_open(view.script_editor_open);
             component.set_script_delete_open(view.script_delete_open);
+            component.set_script_alias_editor_open(view.script_alias_editor_open);
+            component.set_script_alias_editor_name(view.script_alias_editor_name.into());
+            component.set_script_alias_editor_value(view.script_alias_editor_value.into());
+            component.set_script_alias_editor_error(view.script_alias_editor_error.into());
             component.set_shortcut_exclusions(string_model(&view.shortcut_exclusions));
             component.set_clipboard_exclusions(string_model(&view.clipboard_exclusions));
             component.set_shortcut_exclusion_draft(view.shortcut_exclusion_draft.into());
@@ -2076,6 +2084,10 @@ pub(crate) fn debug_snapshot_settings() -> serde_json::Value {
             "script_editor_open": component.get_script_editor_open(),
             "script_source_draft": component.invoke_script_source().to_string(),
             "script_alias_draft": component.invoke_script_alias().to_string(),
+            "script_alias_editor_open": component.get_script_alias_editor_open(),
+            "script_alias_editor_name": component.get_script_alias_editor_name().to_string(),
+            "script_alias_editor_error": component.get_script_alias_editor_error().to_string(),
+            "script_alias_dialog_draft": component.invoke_script_alias_dialog().to_string(),
             "hold_delay": component.get_hold_delay(),
             "hold_delay_text": component.get_hold_delay_text().to_string(),
             "overlay_scale": component.get_overlay_scale(),

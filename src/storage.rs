@@ -1768,6 +1768,13 @@ impl History {
         }
     }
 
+    pub(crate) fn set_script_alias(&self, id: i64, alias: Option<&str>) -> rusqlite::Result<bool> {
+        Ok(self.connection.execute(
+            "UPDATE buddybar_scripts SET alias = ?1 WHERE id = ?2",
+            params![alias, id],
+        )? != 0)
+    }
+
     pub(crate) fn delete_buddybar_script(&self, id: i64) -> rusqlite::Result<bool> {
         Ok(self
             .connection
@@ -2884,6 +2891,8 @@ mod tests {
             .unwrap();
         assert_eq!(script.alias.as_deref(), Some(".BW"));
         assert!(script.approved);
+        assert!(history.set_script_alias(id, Some(".vault")).unwrap());
+        assert!(history.set_script_alias(id, Some(".BW")).unwrap());
         assert!(
             history
                 .save_typed_script(
@@ -2908,6 +2917,15 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_ne!(other, id);
+        assert!(history.set_script_alias(id, None).unwrap());
+        let script = history
+            .buddybar_scripts()
+            .unwrap()
+            .into_iter()
+            .find(|script| script.id == id)
+            .unwrap();
+        assert_eq!(script.alias, None);
+        assert!(script.approved);
         assert!(history.delete_buddybar_script(id).unwrap());
         assert!(history.buddybar_script_aliases().unwrap().is_empty());
     }

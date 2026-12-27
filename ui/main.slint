@@ -4109,12 +4109,17 @@
         in property<int> script-editor-language;
         in property<string> script-editor-alias;
         in property<bool> script-delete-open;
+        in property<bool> script-alias-editor-open;
+        in property<string> script-alias-editor-name;
+        in property<string> script-alias-editor-value;
+        in property<string> script-alias-editor-error;
         property<bool> scripts-open;
         property<string> script-name-draft: root.script-editor-name;
         property<string> script-description-draft: root.script-editor-description;
         property<string> script-source-draft: root.script-editor-source;
         property<int> script-language-draft: root.script-editor-language;
         property<string> script-alias-draft: root.script-editor-alias;
+        property<string> script-alias-dialog-draft: root.script-alias-editor-value;
         property<string> script-error;
         property<bool> script-discard-open;
         property<bool> script-help-open;
@@ -4227,6 +4232,13 @@
                 settings-key-scope.focus();
             }
         }
+        changed script-alias-editor-open => {
+            if (root.script-alias-editor-open) {
+                root.script-alias-dialog-draft = root.script-alias-editor-value;
+            } else {
+                settings-key-scope.focus();
+            }
+        }
         changed script-help-open => {
             if (root.script-help-open) {
                 settings-script-help-scope.focus();
@@ -4262,6 +4274,10 @@
         }
 
         public function request-close() -> bool {
+            if (root.script-alias-editor-open) {
+                root.action(73, 0, "", "");
+                return false;
+            }
             if (root.expansion-delete-open) {
                 root.action(57, 0, "", "");
                 return false;
@@ -4302,6 +4318,9 @@
         }
         public function script-alias() -> string {
             return root.script-alias-draft;
+        }
+        public function script-alias-dialog() -> string {
+            return root.script-alias-dialog-draft;
         }
 
         function toggle-shell-prefixes() {
@@ -4380,7 +4399,7 @@
                 }
             }
             key-pressed(event) => {
-                if (root.limit-open || root.script-editor-open || root.script-delete-open || root.script-help-open || root.expansion-editor-open || root.expansion-delete-open) {
+                if (root.limit-open || root.script-editor-open || root.script-delete-open || root.script-help-open || root.script-alias-editor-open || root.expansion-editor-open || root.expansion-delete-open) {
                     reject
                 } else if (root.recording >= 0) {
                     reject
@@ -6655,8 +6674,25 @@
                                                                 width: alias-badge-text.preferred-width + 14px;
                                                                 background: Theme.accent-soft;
                                                                 border-width: 1px;
-                                                                border-color: Theme.border;
+                                                                border-color: alias-badge-focus.has-focus ? Theme.accent-focus : Theme.border;
                                                                 border-radius: 6px;
+                                                                accessible-role: button;
+                                                                accessible-label: @tr("Modifica alias");
+                                                                accessible-action-default => { root.action(71, index, "", ""); }
+                                                                alias-badge-focus := FocusScope {
+                                                                    key-pressed(event) => {
+                                                                        if (event.text == Key.Return || event.text == Key.Space) {
+                                                                            if (!event.repeat) { root.action(71, index, "", ""); }
+                                                                            accept
+                                                                        } else {
+                                                                            reject
+                                                                        }
+                                                                    }
+                                                                }
+                                                                TouchArea {
+                                                                    mouse-cursor: pointer;
+                                                                    clicked => { alias-badge-focus.focus(); root.action(71, index, "", ""); }
+                                                                }
                                                                 alias-badge-text := Text {
                                                                     x: 7px;
                                                                     height: 100%;
@@ -6666,6 +6702,16 @@
                                                                     font-size: 10px;
                                                                     vertical-alignment: center;
                                                                 }
+                                                            }
+                                                        }
+                                                        if script.alias == "": VerticalLayout {
+                                                            alignment: center;
+                                                            ManagerButton {
+                                                                width: 65px;
+                                                                height: 26px;
+                                                                label: @tr("Alias");
+                                                                quiet: true;
+                                                                clicked => { root.action(71, index, "", ""); }
                                                             }
                                                         }
                                                         VerticalLayout {
@@ -7530,6 +7576,92 @@
                             clicked => {
                                 root.script-error = root.save-script(root.script-name-draft, root.script-description-draft, root.script-source-draft, root.script-language-draft, root.script-alias-draft);
                             }
+                        }
+                    }
+                }
+            }
+        }
+        if root.script-alias-editor-open: Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: Theme.backdrop;
+            TouchArea { width: 100%; height: 100%; }
+            Rectangle {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: min(420px, root.width - 28px);
+                height: min(root.script-alias-editor-error != "" ? 255px : 232px, root.height - 28px);
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border-raised;
+                border-radius: 16px;
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 9px;
+                    Text {
+                        text: @tr("Alias script");
+                        color: Theme.text-strong;
+                        font-size: 17px;
+                        font-weight: 650;
+                    }
+                    Text {
+                        text: @tr("Imposta un alias per \"%1\". Vuoto per rimuoverlo.", root.script-alias-editor-name);
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                    }
+                    Text { text: @tr("Alias (facoltativo)"); color: Theme.text-label; font-size: 11px; }
+                    Rectangle {
+                        height: 36px;
+                        background: Theme.field;
+                        border-width: 1px;
+                        border-color: script-alias-dialog-field.has-focus ? Theme.accent-focus : Theme.border;
+                        border-radius: 8px;
+                        script-alias-dialog-field := TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: 100%;
+                            text <=> root.script-alias-dialog-draft;
+                            color: Theme.text-strong;
+                            vertical-alignment: center;
+                            key-pressed(event) => {
+                                if (event.text == Key.Escape) {
+                                    root.action(73, 0, "", "");
+                                    accept
+                                } else if (event.text == Key.Return) {
+                                    root.action(72, 0, root.script-alias-dialog-draft, "");
+                                    accept
+                                } else {
+                                    reject
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: @tr("Per esempio .bw. Deve essere unico e diverso dai prefissi interni.");
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                    }
+                    if root.script-alias-editor-error != "": Text {
+                        text: root.script-alias-editor-error;
+                        color: Theme.danger-text;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        ManagerButton {
+                            width: 85px;
+                            label: @tr("Annulla");
+                            quiet: true;
+                            clicked => { root.action(73, 0, "", ""); }
+                        }
+                        ManagerButton {
+                            width: 110px;
+                            label: @tr("Salva alias");
+                            clicked => { root.action(72, 0, root.script-alias-dialog-draft, ""); }
                         }
                     }
                 }

@@ -1162,6 +1162,13 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "settings-delete-script" => handle_settings_action(47, index, "", ""),
         "settings-confirm-script-delete" => handle_settings_action(48, 0, "", ""),
         "settings-cancel-script-delete" => handle_settings_action(49, 0, "", ""),
+        "settings-edit-script-alias" => handle_settings_action(71, index, "", ""),
+        "settings-save-script-alias" => {
+            return apply_script_alias(text)
+                .map(|()| Value::Null)
+                .map_err(str::to_owned);
+        }
+        "settings-cancel-script-alias" => handle_settings_action(73, 0, "", ""),
         "settings-save-script" => {
             return save_script(
                 text,

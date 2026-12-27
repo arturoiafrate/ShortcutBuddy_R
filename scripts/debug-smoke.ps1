@@ -1173,6 +1173,22 @@ function Test-SettingsMode {
         Assert-True ($s.settings.script_source_draft.Length -gt $before.Length + 4 -and $s.settings.script_source_draft.Contains("`n")) 'script editor Enter keeps indentation'
         Invoke-Action $app 'settings-cancel-script' | Out-Null
         Assert-True (!(Get-State $app).settings.script_editor_open) 'cancelling script editor keeps settings open'
+        Invoke-Action $app 'settings-edit-script-alias' @{ index = 0 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.settings.script_alias_editor_open -and $s.settings.script_alias_editor_name -eq 'sample' -and $s.settings.script_alias_dialog_draft -eq '') 'alias dialog opens from the script list'
+        Invoke-Action $app 'settings-save-script-alias' @{ text = '.test' } | Out-Null
+        Assert-True (!(Get-State $app).settings.script_alias_editor_open) 'saving an alias closes the dialog'
+        Invoke-Action $app 'settings-edit-script-alias' @{ index = 0 } | Out-Null
+        Assert-True ((Get-State $app).settings.script_alias_dialog_draft -eq '.test') 'alias dialog prefills the saved alias'
+        $aliasAttempt = Invoke-Command $app 'action' @{ name = 'settings-save-script-alias'; text = '.exec' }
+        Assert-True (!$aliasAttempt.ok -and (Get-State $app).settings.script_alias_editor_open) 'alias dialog rejects a built-in prefix collision'
+        Invoke-Action $app 'settings-cancel-script-alias' | Out-Null
+        Assert-True (!(Get-State $app).settings.script_alias_editor_open) 'cancel closes the alias dialog'
+        Invoke-Action $app 'settings-edit-script-alias' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'settings-save-script-alias' @{ text = '' } | Out-Null
+        Invoke-Action $app 'settings-edit-script-alias' @{ index = 0 } | Out-Null
+        Assert-True ((Get-State $app).settings.script_alias_dialog_draft -eq '') 'empty alias removes it from the list'
+        Invoke-Action $app 'settings-cancel-script-alias' | Out-Null
         Invoke-Action $app 'settings-tab' @{ index = 3 } | Out-Null
         Invoke-Action $app 'settings-check-updates' | Out-Null
         $s = Get-State $app

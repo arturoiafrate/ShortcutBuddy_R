@@ -52,6 +52,24 @@ msgstr "Save a JavaScript or PowerShell 7 script to invoke from Buddybar."
 msgid "Alias (facoltativo)"
 msgstr "Alias (optional)"
 
+msgid "Alias"
+msgstr "Alias"
+
+msgid "Alias script"
+msgstr "Script alias"
+
+msgid "Imposta un alias per \"%1\". Vuoto per rimuoverlo."
+msgstr "Set an alias for \"%1\". Leave empty to remove it."
+
+msgid "Per esempio .bw. Deve essere unico e diverso dai prefissi interni."
+msgstr "For example .bw. It must be unique and different from built-in prefixes."
+
+msgid "Salva alias"
+msgstr "Save alias"
+
+msgid "Modifica alias"
+msgstr "Edit alias"
+
 msgid "Prefisso per richiamare lo script, per esempio .bw. Deve essere unico."
 msgstr "Prefix to invoke the script, for example .bw. It must be unique."
 
