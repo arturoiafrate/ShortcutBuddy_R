@@ -930,6 +930,42 @@ function Test-SimulatedMode {
         Assert-True ($snippetRows[0].detail -eq 'Persisted content') 'persisted snippet content matches'
         Assert-True (($snippetRows[0].tags -join ',') -eq '#keep') 'persisted snippet tags match'
         Tap-Key $app 'Esc'
+
+        Invoke-Action $app 'open-history' | Out-Null
+        $s = Get-State $app
+        $totalHistory = $s.history.entries.Count
+        for ($i = 0; $i -lt $totalHistory; $i++) {
+            $label = $s.history.entries[$s.history.current].label
+            if ($s.history.pinned_entries -notcontains $label) {
+                Tap-Key $app 'F3'
+                break
+            }
+            Tap-Key $app 'Down'
+            $s = Get-State $app
+        }
+        $s = Get-State $app
+        $pinnedHistory = $s.history.pinned_entries.Count
+        Assert-True ($pinnedHistory -ge 1 -and $pinnedHistory -lt $totalHistory) 'history has pinned and unpinned entries before clearing'
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Send-Key $app 'Shift' 'down' | Out-Null
+        Tap-Key $app 'Delete'
+        Send-Key $app 'Shift' 'up' | Out-Null
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.history_visible -and $s.history.pinned_entries.Count -eq $pinnedHistory -and $s.history.quick_status -like 'Premi Invio per svuotare*') 'Ctrl+Shift+Delete asks before clearing history'
+        Tap-Key $app 'Esc'
+        $s = Get-State $app
+        Assert-True ($s.history.entries.Count -eq ($totalHistory - $pinnedHistory) -and $s.history.quick_status -eq '') 'Esc cancels clearing history'
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Send-Key $app 'Shift' 'down' | Out-Null
+        Tap-Key $app 'Delete'
+        Send-Key $app 'Shift' 'up' | Out-Null
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        Tap-Key $app 'Enter'
+        $s = Get-State $app
+        Assert-True ($s.history.entries.Count -eq 0 -and $s.history.pinned_entries.Count -eq $pinnedHistory) 'clearing history keeps only pinned entries'
+        Tap-Key $app 'Esc'
+
         Invoke-Action $app 'open-catalog-editor' | Out-Null
         $s = Get-State $app
         $iconProfileIndex = [Array]::IndexOf($s.catalog_editor.profiles, 'Icon App (iconapp.exe)')
@@ -979,6 +1015,22 @@ function Test-ImageClipboardMode {
         Assert-True ($s.history.has_preview_image -eq $true -and (($s.history.preview_image_size -join ',') -eq '320,200')) 'selected image is decoded for preview'
         Assert-True ($s.history.preview_content -like '320×200 · *') 'image preview caption shows dimensions and size'
         Assert-True ($s.history.quick_primary_label -eq '') 'images offer no quick actions'
+
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Tap-Key $app 'T'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.entries.Count -eq 1 -and $s.history.entries[0].label -eq 'before image' -and $s.history.quick_status -eq 'Filtro: testo') 'Ctrl+T filters history to text entries'
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Tap-Key $app 'T'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.entries.Count -eq 1 -and $s.history.entries[0].label -eq 'Immagine 320×200' -and $s.history.quick_status -eq 'Filtro: immagini') 'Ctrl+T filters history to image entries'
+        Send-Key $app 'Ctrl' 'down' | Out-Null
+        Tap-Key $app 'T'
+        Send-Key $app 'Ctrl' 'up' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.history.entries.Count -eq 2 -and $s.history.quick_status -eq 'Filtro: tutte') 'Ctrl+T cycles back to all entries'
 
         Tap-Key $app 'Down'
         $s = Get-State $app

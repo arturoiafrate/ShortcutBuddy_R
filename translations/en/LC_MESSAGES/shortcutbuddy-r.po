@@ -1193,3 +1193,16 @@ msgstr "The work continues even after closing Buddybar. Press Cancel to stop it.
 
 msgid "Script in background annullato."
 msgstr "Background script cancelled."
+msgid "Filtro: tutte"
+msgstr "Filter: all"
+
+msgid "Filtro: testo"
+msgstr "Filter: text"
+
+msgid "Filtro: immagini"
+msgstr "Filter: images"
+msgid "Premi Invio per svuotare la cronologia (le voci fissate restano) · Esc annulla"
+msgstr "Press Enter to clear the history (pinned entries stay) · Esc cancels"
+
+msgid "Impossibile svuotare la cronologia."
+msgstr "Could not clear the history."

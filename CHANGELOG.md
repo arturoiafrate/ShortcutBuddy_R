@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add clipboard history tools in the manager: **Ctrl+T** cycles the list
+  between all entries, text only and images only, showing the active filter
+  as a status message; **Ctrl+Shift+Delete** asks for confirmation and then
+  clears all unpinned clipboard entries while keeping pinned ones.
+
 - Add a background mode for Buddybar scripts. Scripts call
   `buddy.background(label?)` (JavaScript) or `Buddy-Background label`
   (PowerShell) to detach from Buddybar: closing Buddybar keeps them running,

@@ -1696,6 +1696,16 @@ impl History {
         transaction.commit()
     }
 
+    pub(crate) fn clear_unpinned_history(&self) -> rusqlite::Result<usize> {
+        Self::prune_expired_at(
+            &self.connection,
+            unix_time_seconds()?,
+            self.rules.retention_seconds,
+        )?;
+        self.connection
+            .execute("DELETE FROM clipboard_history WHERE is_pinned = 0", [])
+    }
+
     pub(crate) fn remove(&self, id: i64) -> rusqlite::Result<bool> {
         Ok(self
             .connection

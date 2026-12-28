@@ -358,7 +358,11 @@ ShortcutBuddy instead of being passed through as “paste as plain text.” In t
 history window, use the arrows to select, **F2** to edit the
 selected text entry in a modal editor, **F3** to pin or unpin it, Enter to
 paste into the app that opened the history, Delete to remove an entry, and Esc
-to close. Image entries show their dimensions and size in the list, render in
+to close. **Ctrl+T** cycles the history filter between all entries, text only
+and images only; the active filter appears as a status message.
+**Ctrl+Shift+Delete** asks for confirmation and then clears the clipboard
+history while keeping pinned entries. Image entries
+show their dimensions and size in the list, render in
 the preview panel, and cannot be edited with F2 or used with quick actions;
 Enter copies the PNG snapshot and a 24-bit `CF_DIB` fallback back to the
 clipboard before the same paste-or-keep-copied flow. In the editor, **Ctrl+S** or **Salva modifiche** saves and **Esc** or

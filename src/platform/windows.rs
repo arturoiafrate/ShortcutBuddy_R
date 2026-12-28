@@ -279,6 +279,7 @@ struct Runtime {
     preview_image_inflight: Option<i64>,
     preview_image_seq: u64,
     history_query: String,
+    history_kind_filter: crate::history_cache::KindFilter,
     history_selected: usize,
     history_matches: Vec<usize>,
     history_window: HistoryWindowState,
@@ -291,6 +292,7 @@ struct Runtime {
     snippet_saving: bool,
     delete_confirmation: bool,
     pending_snippet_delete: Option<i64>,
+    clear_history_confirmation: bool,
     delete_title: String,
     history_destination: Option<WindowId>,
     pending_history_paste: Option<(WindowId, Instant)>,
@@ -1179,6 +1181,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             preview_image_inflight: None,
             preview_image_seq: 0,
             history_query: String::new(),
+            history_kind_filter: crate::history_cache::KindFilter::All,
             history_selected: 0,
             history_matches: Vec::new(),
             history_window: HistoryWindowState::default(),
@@ -1191,6 +1194,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             snippet_saving: false,
             delete_confirmation: false,
             pending_snippet_delete: None,
+            clear_history_confirmation: false,
             delete_title: String::new(),
             history_destination: None,
             pending_history_paste: None,
@@ -7904,6 +7908,7 @@ fn open_history() {
                 .prune_expired(clipboard::expiration_cutoff(now, retention));
         }
         runtime.history_query.clear();
+        runtime.history_kind_filter = crate::history_cache::KindFilter::All;
         runtime.snippet_query.clear();
         runtime.history_selected = if runtime.cache_loaded {
             runtime.cache.first_unpinned_entry()
@@ -7920,6 +7925,7 @@ fn open_history() {
         runtime.snippet_editor_mode = SnippetEditorMode::Closed;
         runtime.delete_confirmation = false;
         runtime.pending_snippet_delete = None;
+        runtime.clear_history_confirmation = false;
         reset_quick_state(runtime);
         runtime.history_visible = true;
         runtime.history_activating = true;
@@ -11894,7 +11900,9 @@ fn finish_inline_shell(token: &Arc<AtomicBool>, result: Result<shell::Output, ()
 }
 
 fn refresh_history_filters(runtime: &mut Runtime) {
-    runtime.history_matches = runtime.cache.filter_entries(&runtime.history_query);
+    runtime.history_matches = runtime
+        .cache
+        .filter_entries_by_kind(&runtime.history_query, runtime.history_kind_filter);
     runtime.snippet_matches = runtime.cache.filter_snippets(&runtime.snippet_query);
 }
 
@@ -12839,6 +12847,7 @@ fn close_history() {
         runtime.snippet_editor_mode = SnippetEditorMode::Closed;
         runtime.delete_confirmation = false;
         runtime.pending_snippet_delete = None;
+        runtime.clear_history_confirmation = false;
         reset_quick_state(runtime);
         cancel_preview_image(runtime);
     });
@@ -13471,6 +13480,7 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
                 runtime.history_search_focused = false;
                 runtime.delete_confirmation = false;
                 runtime.pending_snippet_delete = None;
+                runtime.clear_history_confirmation = false;
                 reset_quick_state(runtime);
             }
             (swallow, toggle)
@@ -13500,6 +13510,20 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
     if !down {
         return true;
     }
+    if with_runtime(|runtime| runtime.clear_history_confirmation) {
+        if vk == VK_RETURN.0 as u32 {
+            with_runtime(|runtime| runtime.history_key_up_to_swallow = Some(vk));
+            confirm_clear_history();
+        } else if vk == VK_ESCAPE.0 as u32 {
+            with_runtime(|runtime| {
+                runtime.history_key_up_to_swallow = Some(vk);
+                runtime.clear_history_confirmation = false;
+                runtime.quick_status.clear();
+            });
+            update_history_view();
+        }
+        return true;
+    }
     if with_runtime(|runtime| runtime.delete_confirmation)
         && vk != VK_RETURN.0 as u32
         && vk != VK_ESCAPE.0 as u32
@@ -13514,6 +13538,38 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
     if control_down && vk == VK_RETURN.0 as u32 {
         with_runtime(|runtime| runtime.history_key_up_to_swallow = Some(vk));
         handle_quick_action(0, -1);
+        return true;
+    }
+    if control_down
+        && vk == VK_DELETE.0 as u32
+        && app_key_down(VK_SHIFT.0 as u32)
+        && !with_runtime(|runtime| runtime.snippet_mode)
+    {
+        with_runtime(|runtime| {
+            reset_quick_state(runtime);
+            runtime.clear_history_confirmation = true;
+            runtime.quick_status = crate::lang::t(
+                "Premi Invio per svuotare la cronologia (le voci fissate restano) · Esc annulla",
+            )
+            .into();
+        });
+        update_history_view();
+        return true;
+    }
+    if control_down
+        && vk == 0x54
+        && !with_runtime(|runtime| runtime.snippet_mode || runtime.delete_confirmation)
+    {
+        with_runtime(|runtime| {
+            runtime.history_kind_filter = runtime.history_kind_filter.next();
+            reset_quick_state(runtime);
+            refresh_history_filters(runtime);
+            runtime.history_selected = runtime
+                .history_selected
+                .min(runtime.history_matches.len().saturating_sub(1));
+            runtime.quick_status = runtime.history_kind_filter.label().to_owned();
+        });
+        update_history_view();
         return true;
     }
     if with_runtime(|runtime| runtime.quick_menu_open) {
@@ -13765,6 +13821,38 @@ fn toggle_history_pin() {
     } else {
         eprintln!("[clipboard] could not enqueue history pin");
         complete_write_failure(crate::lang::t("Impossibile aggiornare il fissaggio."));
+    }
+}
+
+fn confirm_clear_history() {
+    let queued = with_runtime(|runtime| {
+        runtime.clear_history_confirmation = false;
+        runtime.quick_status.clear();
+        if runtime.writer.is_none() {
+            return false;
+        }
+        runtime.cache.remove_unpinned_entries();
+        refresh_history_filters(runtime);
+        runtime.history_selected = runtime
+            .history_selected
+            .min(runtime.history_matches.len().saturating_sub(1));
+        runtime.writer.as_ref().is_some_and(|writer| {
+            writer.enqueue(move |history| {
+                if history.clear_unpinned_history().is_err() {
+                    queue_writer_completion(|| {
+                        complete_write_failure(crate::lang::t(
+                            "Impossibile svuotare la cronologia.",
+                        ));
+                    });
+                }
+            })
+        })
+    });
+    if queued {
+        schedule_writer_drain();
+        update_history_view();
+    } else {
+        complete_write_failure(crate::lang::t("Impossibile svuotare la cronologia."));
     }
 }
 

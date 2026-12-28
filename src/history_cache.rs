@@ -4,6 +4,32 @@ use crate::clipboard;
 use crate::snippets;
 use crate::storage::{Entry, SavedCapture, Snippet};
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum KindFilter {
+    #[default]
+    All,
+    Text,
+    Image,
+}
+
+impl KindFilter {
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::All => Self::Text,
+            Self::Text => Self::Image,
+            Self::Image => Self::All,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::All => crate::lang::t("Filtro: tutte"),
+            Self::Text => crate::lang::t("Filtro: testo"),
+            Self::Image => crate::lang::t("Filtro: immagini"),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct HistoryCache {
     entries: Vec<CachedEntry>,
@@ -66,11 +92,22 @@ impl HistoryCache {
     }
 
     pub(crate) fn filter_entries(&self, query: &str) -> Vec<usize> {
+        self.filter_entries_by_kind(query, KindFilter::All)
+    }
+
+    pub(crate) fn filter_entries_by_kind(&self, query: &str, kind: KindFilter) -> Vec<usize> {
         let query = clipboard::normalized_query(query);
         self.entries
             .iter()
             .enumerate()
-            .filter(|(_, cached)| clipboard::matches_normalized(&cached.lower_text, &query))
+            .filter(|(_, cached)| {
+                let kind_matches = match kind {
+                    KindFilter::All => true,
+                    KindFilter::Text => cached.entry.image.is_none(),
+                    KindFilter::Image => cached.entry.image.is_some(),
+                };
+                kind_matches && clipboard::matches_normalized(&cached.lower_text, &query)
+            })
             .map(|(index, _)| index)
             .collect()
     }
@@ -119,6 +156,10 @@ impl HistoryCache {
             .retain(|cached| !removed.contains(&cached.entry.id));
         self.entries.push(CachedEntry::new(saved.entry));
         self.sort_entries();
+    }
+
+    pub(crate) fn remove_unpinned_entries(&mut self) {
+        self.entries.retain(|cached| cached.entry.pinned);
     }
 
     pub(crate) fn remove_entry(&mut self, id: i64) -> bool {
