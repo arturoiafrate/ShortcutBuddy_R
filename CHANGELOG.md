@@ -25,7 +25,9 @@
   Foreground application profiles are cached in memory and invalidated on
   catalog edits, icon updates and recorded shortcut usage. AI, Home Assistant
   and update-check requests reuse one HTTP agent per timeout instead of
-  rebuilding the TLS configuration on every call.
+  rebuilding the TLS configuration on every call. The internal file search
+  caches directory listings in memory and refreshes them when a folder
+  changes, avoiding a full disk walk on every keystroke.
 
 ## 1.1.0 - 2026-12-27
 

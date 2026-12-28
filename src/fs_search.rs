@@ -1,10 +1,99 @@
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::SystemTime,
+};
 
 pub(crate) const MAX_RESULTS: usize = 50;
 // shortcut: stop after this many name matches per query; upgrade to a persistent index if it caps results.
 const MAX_CANDIDATES: usize = 4_000;
 const MAX_DEPTH: usize = 24;
+const MAX_CACHED_DIRECTORIES: usize = 4_096;
+
+struct CachedEntry {
+    path: PathBuf,
+    name: String,
+    is_dir: bool,
+}
+
+struct CachedDirectory {
+    modified: Option<SystemTime>,
+    entries: Vec<CachedEntry>,
+}
+
+fn directory_cache() -> &'static Mutex<HashMap<PathBuf, CachedDirectory>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedDirectory>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn read_directory(directory: &Path) -> Vec<CachedEntry> {
+    let modified = std::fs::metadata(directory)
+        .and_then(|metadata| metadata.modified())
+        .ok();
+    {
+        let cache = directory_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(cached) = cache.get(directory)
+            && cached.modified == modified
+            && modified.is_some()
+        {
+            return cached
+                .entries
+                .iter()
+                .map(|entry| CachedEntry {
+                    path: entry.path.clone(),
+                    name: entry.name.clone(),
+                    is_dir: entry.is_dir,
+                })
+                .collect();
+        }
+    }
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let entries = entries
+        .flatten()
+        .filter_map(|entry| {
+            let kind = entry.file_type().ok()?;
+            if kind.is_symlink() {
+                return None;
+            }
+            Some(CachedEntry {
+                path: entry.path(),
+                name: entry.file_name().to_string_lossy().into_owned(),
+                is_dir: kind.is_dir(),
+            })
+        })
+        .collect::<Vec<_>>();
+    if modified.is_some() {
+        let mut cache = directory_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if cache.len() >= MAX_CACHED_DIRECTORIES {
+            cache.clear();
+        }
+        cache.insert(
+            directory.to_path_buf(),
+            CachedDirectory {
+                modified,
+                entries: entries
+                    .iter()
+                    .map(|entry| CachedEntry {
+                        path: entry.path.clone(),
+                        name: entry.name.clone(),
+                        is_dir: entry.is_dir,
+                    })
+                    .collect(),
+            },
+        );
+    }
+    entries
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum SearchBackend {
@@ -131,26 +220,14 @@ pub(crate) fn search_live(roots: &[String], query: &str, cancelled: &AtomicBool)
         if depth > MAX_DEPTH {
             continue;
         }
-        let Ok(entries) = std::fs::read_dir(&directory) else {
-            continue;
-        };
-        for entry in entries.flatten() {
+        for entry in read_directory(&directory) {
             if cancelled.load(Ordering::Relaxed) {
                 return Vec::new();
             }
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_symlink() {
-                continue;
-            }
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let is_dir = kind.is_dir();
             let hit = FsHit {
-                path: path.clone(),
-                name,
-                is_dir,
+                path: entry.path.clone(),
+                name: entry.name,
+                is_dir: entry.is_dir,
             };
             if matches(&hit, &query_tokens) {
                 candidates.push(hit);
@@ -158,8 +235,8 @@ pub(crate) fn search_live(roots: &[String], query: &str, cancelled: &AtomicBool)
                     return rank(candidates, query, MAX_RESULTS);
                 }
             }
-            if is_dir {
-                stack.push((path, depth + 1));
+            if entry.is_dir {
+                stack.push((entry.path, depth + 1));
             }
         }
     }
@@ -269,6 +346,27 @@ mod tests {
 
         cancelled.store(true, Ordering::Relaxed);
         assert!(search_live(&roots, "main", &cancelled).is_empty());
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn cached_directory_listings_follow_file_changes() {
+        let root = temp_dir("cache");
+        let cancelled = AtomicBool::new(false);
+        let roots = vec![root.to_string_lossy().into_owned()];
+        assert!(search_live(&roots, "alpha", &cancelled).is_empty());
+
+        std::fs::write(root.join("alpha.txt"), "a").unwrap();
+        assert_eq!(search_live(&roots, "alpha", &cancelled).len(), 1);
+
+        std::fs::write(root.join("alpha-two.txt"), "b").unwrap();
+        assert_eq!(search_live(&roots, "alpha", &cancelled).len(), 2);
+
+        std::fs::remove_file(root.join("alpha.txt")).unwrap();
+        let hits = search_live(&roots, "alpha", &cancelled);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "alpha-two.txt");
 
         std::fs::remove_dir_all(&root).unwrap();
     }
