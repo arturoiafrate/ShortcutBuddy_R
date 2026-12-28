@@ -2274,3 +2274,186 @@ pub(super) fn normalize_capture_token(token: &str) -> Option<String> {
 pub(super) fn is_modifier_token(token: &str) -> bool {
     matches!(token, "Ctrl" | "Shift" | "Alt" | "Win")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_and_normalizes_an_icon_from_a_windows_executable() {
+        let path = Path::new(r"C:\Windows\System32\notepad.exe");
+        if !path.is_file() {
+            return;
+        }
+        let (rgba, width, height) =
+            extract_executable_icon(path).expect("notepad should expose an icon");
+        assert!(width > 0 && height > 0);
+        assert_eq!(rgba.len(), width as usize * height as usize * 4);
+        let png = icons::normalize_rgba(rgba, width, height).unwrap();
+        let (_, normalized_width, normalized_height) = icons::decode_icon_png(&png).unwrap();
+        assert!(normalized_width <= 128 && normalized_height <= 128);
+    }
+
+    #[test]
+    fn editor_key_capture_normalizes_slint_key_names_and_symbols() {
+        assert_eq!(normalize_capture_token("Control").as_deref(), Some("Ctrl"));
+        assert_eq!(normalize_capture_token("Return").as_deref(), Some("Enter"));
+        assert_eq!(normalize_capture_token("F12").as_deref(), Some("F12"));
+        assert_eq!(normalize_capture_token("k").as_deref(), Some("K"));
+        assert_eq!(normalize_capture_token("?").as_deref(), Some("?"));
+        assert_eq!(normalize_capture_token("MouseWheel"), None);
+    }
+
+    #[test]
+    fn editor_key_capture_records_modifiers_and_cancels_only_unmodified_escape() {
+        let mut capture = ShortcutCapture::default();
+        assert_eq!(
+            update_shortcut_capture(&mut capture, "Ctrl", true),
+            ShortcutCaptureUpdate::Continue
+        );
+        assert_eq!(
+            update_shortcut_capture(&mut capture, "Shift", true),
+            ShortcutCaptureUpdate::Continue
+        );
+        assert_eq!(
+            update_shortcut_capture(&mut capture, "K", true),
+            ShortcutCaptureUpdate::Continue
+        );
+        assert_eq!(
+            update_shortcut_capture(&mut capture, "K", false),
+            ShortcutCaptureUpdate::Continue
+        );
+        assert_eq!(
+            update_shortcut_capture(&mut capture, "Shift", false),
+            ShortcutCaptureUpdate::Continue
+        );
+        assert_eq!(
+            update_shortcut_capture(&mut capture, "Ctrl", false),
+            ShortcutCaptureUpdate::Complete(vec!["Ctrl".into(), "Shift".into(), "K".into()])
+        );
+
+        assert_eq!(
+            update_shortcut_capture(&mut ShortcutCapture::default(), "Escape", true),
+            ShortcutCaptureUpdate::Cancel
+        );
+
+        let mut modified_escape = ShortcutCapture::default();
+        update_shortcut_capture(&mut modified_escape, "Ctrl", true);
+        assert_eq!(
+            update_shortcut_capture(&mut modified_escape, "Escape", true),
+            ShortcutCaptureUpdate::Continue
+        );
+    }
+
+    #[test]
+    fn catalog_profile_validation_rejects_empty_paths_and_duplicate_executables() {
+        let profiles = vec![CatalogProfile {
+            id: 1,
+            app_name: "chrome.exe".into(),
+            name: "Google Chrome".into(),
+            user_defined: false,
+            icon_revision: None,
+            shortcuts: Vec::new(),
+        }];
+        assert_eq!(
+            validate_editor_profile_fields("", "", &profiles, None),
+            (
+                crate::lang::t("Inserisci un nome visualizzato.").into(),
+                crate::lang::t("Inserisci il nome del file eseguibile.").into()
+            )
+        );
+        let (name_error, app_error) =
+            validate_editor_profile_fields("cartella/app.exe", "App", &profiles, None);
+        assert!(name_error.is_empty());
+        assert_eq!(
+            app_error,
+            crate::lang::t("Usa solo il nome del file, senza cartelle.")
+        );
+        let (name_error, app_error) =
+            validate_editor_profile_fields("CHROME.EXE", "Altro", &profiles, None);
+        assert!(name_error.is_empty());
+        assert_eq!(
+            app_error,
+            crate::lang::t("Esiste già un profilo con questo eseguibile.")
+        );
+        assert_eq!(
+            validate_editor_profile_fields("chrome.exe", "Google Chrome", &profiles, Some(1)),
+            (String::new(), String::new())
+        );
+    }
+
+    #[test]
+    fn catalog_shortcut_filter_matches_descriptions_and_key_tokens() {
+        let profile = CatalogProfile {
+            id: 1,
+            app_name: "chrome.exe".into(),
+            name: "Google Chrome".into(),
+            user_defined: false,
+            icon_revision: None,
+            shortcuts: vec![
+                CatalogShortcut {
+                    id: 1,
+                    keys_storage: r#"["Ctrl","Shift","T"]"#.into(),
+                    description: "Reopen closed tab".into(),
+                    starred: false,
+                    user_defined: false,
+                    default_keys: "[]".into(),
+                    usage_count: 0,
+                },
+                CatalogShortcut {
+                    id: 2,
+                    keys_storage: r#"["Ctrl","L"]"#.into(),
+                    description: "Focus address bar".into(),
+                    starred: false,
+                    user_defined: false,
+                    default_keys: "[]".into(),
+                    usage_count: 0,
+                },
+            ],
+        };
+        assert_eq!(editor_matching_shortcuts(&profile, ""), vec![0, 1]);
+        assert_eq!(editor_matching_shortcuts(&profile, "REOPEN"), vec![0]);
+        assert_eq!(editor_matching_shortcuts(&profile, "ctrl shift"), vec![0]);
+        assert_eq!(editor_matching_shortcuts(&profile, "ctrl+l"), vec![1]);
+        assert!(editor_matching_shortcuts(&profile, "missing").is_empty());
+    }
+
+    #[test]
+    fn catalog_shortcut_dirty_state_tracks_only_editor_drafts() {
+        let shortcut = CatalogShortcut {
+            id: 1,
+            keys_storage: r#"["Ctrl","T"]"#.into(),
+            description: "New tab".into(),
+            starred: false,
+            user_defined: false,
+            default_keys: r#"["Ctrl","T"]"#.into(),
+            usage_count: 0,
+        };
+        assert!(!editor_shortcut_dirty_state(
+            false,
+            None,
+            &shortcut.keys_storage,
+            Some(&shortcut)
+        ));
+        assert!(editor_shortcut_dirty_state(
+            false,
+            Some("Changed"),
+            &shortcut.keys_storage,
+            Some(&shortcut)
+        ));
+        assert!(editor_shortcut_dirty_state(
+            false,
+            None,
+            r#"["Ctrl","Y"]"#,
+            Some(&shortcut)
+        ));
+        assert!(!editor_shortcut_dirty_state(true, Some(""), "", None));
+        assert!(editor_shortcut_dirty_state(true, Some("New"), "", None));
+        assert!(editor_shortcut_dirty_state(
+            true,
+            Some(""),
+            r#"["Ctrl","K"]"#,
+            None
+        ));
+    }
+}

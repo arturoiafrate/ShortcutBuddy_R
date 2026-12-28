@@ -2738,3 +2738,30 @@ pub(super) fn start_ha_action(entity_id: String, verb: crate::home_assistant::Ac
         finish_ha_action(Err(crate::home_assistant::HaError::Network));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buddybar_closes_when_foreground_leaves_it() {
+        assert!(!buddybar_foreground_closes(true, true, Some(10), Some(20)));
+        assert!(!buddybar_foreground_closes(false, true, Some(10), Some(10)));
+        assert!(!buddybar_foreground_closes(
+            false,
+            false,
+            Some(10),
+            Some(20)
+        ));
+        assert!(buddybar_foreground_closes(false, true, Some(10), Some(20)));
+        assert!(buddybar_foreground_closes(false, true, Some(10), None));
+    }
+
+    #[test]
+    fn kill_prefix_lists_only_after_a_separator() {
+        assert_eq!(buddybar_kill_tail(".kill", ".kill"), None);
+        assert_eq!(buddybar_kill_tail(".kill ", ".kill"), Some(" "));
+        assert_eq!(buddybar_kill_tail(".KILL note", ".kill"), Some(" note"));
+        assert_eq!(buddybar_kill_tail(".killnote", ".kill"), None);
+    }
+}

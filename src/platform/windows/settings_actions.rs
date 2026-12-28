@@ -2655,3 +2655,56 @@ pub(super) fn temporary_export_path(path: &Path) -> Option<PathBuf> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timed_out_update_check_ignores_late_results() {
+        assert!(update_check_is_current(true, 4, 4));
+        assert!(!update_check_is_current(false, 4, 4));
+        assert!(!update_check_is_current(true, 5, 4));
+    }
+
+    #[test]
+    fn atomic_export_replaces_target_and_cleans_partial_files() {
+        use std::io::Write as _;
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "shortcutbuddy-exporttest-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("snippet.json");
+        std::fs::write(&target, b"old").unwrap();
+
+        write_file_atomically(&target, |file| {
+            file.write_all(b"new")
+                .map_err(|_| TransferError::WriteFailed)
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+
+        let result = write_file_atomically(&target, |file| {
+            file.write_all(b"partial")
+                .map_err(|_| TransferError::WriteFailed)?;
+            Err(TransferError::ArchiveFailed)
+        });
+        assert_eq!(result, Err(TransferError::ArchiveFailed));
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        assert_eq!(read_file_limited(&target, 2), Err(TransferError::TooLarge));
+        assert_eq!(read_file_limited(&target, 3).unwrap(), b"new");
+        assert_eq!(
+            read_file_limited(&dir.join("missing.json"), 3),
+            Err(TransferError::ReadFailed)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
