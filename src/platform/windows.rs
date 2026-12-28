@@ -177,6 +177,7 @@ struct Runtime {
     monitor: MonitorState,
     history: History,
     metadata: MetadataCache,
+    catalog_cache: std::collections::HashMap<String, Option<CatalogProfile>>,
     writer: Option<Writer>,
     capture_enabled: bool,
     capture_paused: bool,
@@ -459,6 +460,27 @@ fn invalidate_ha_cache(runtime: &mut Runtime) {
     runtime.ha_test_inflight = false;
     runtime.ha_test_status.clear();
     runtime.ha_test_error = false;
+}
+
+fn catalog_profile_cached(runtime: &mut Runtime, executable: &str) -> Option<CatalogProfile> {
+    let key = executable.to_lowercase();
+    if let Some(cached) = runtime.catalog_cache.get(&key) {
+        return cached.clone();
+    }
+    match runtime.history.catalog_profile(executable) {
+        Ok(profile) => {
+            runtime.catalog_cache.insert(key, profile.clone());
+            profile
+        }
+        Err(error) => {
+            eprintln!("[catalog] could not load app profile: {error}");
+            None
+        }
+    }
+}
+
+fn invalidate_catalog_cache(runtime: &mut Runtime) {
+    runtime.catalog_cache.clear();
 }
 
 fn ha_urls(runtime: &Runtime) -> Vec<crate::home_assistant::Endpoint> {
@@ -1047,6 +1069,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             monitor: MonitorState::default(),
             history,
             metadata,
+            catalog_cache: std::collections::HashMap::new(),
             writer: Some(writer),
             capture_enabled,
             capture_paused: false,
@@ -5736,6 +5759,7 @@ fn save_editor_profile(app_name: &str, display_name: &str) {
                             crate::lang::t("Impossibile salvare l'icona del profilo.").into();
                         return;
                     }
+                    invalidate_catalog_cache(runtime);
                     runtime.editor_profile_dialog = None;
                     runtime.editor_profile_draft = None;
                     runtime.editor_profile_dirty = false;
@@ -5779,6 +5803,7 @@ fn save_editor_profile(app_name: &str, display_name: &str) {
                                 crate::lang::t("Impossibile salvare l'icona del profilo.").into();
                             return;
                         }
+                        invalidate_catalog_cache(runtime);
                         runtime.editor_profile_dialog = None;
                         runtime.editor_profile_draft = None;
                         runtime.editor_profile_dirty = false;
@@ -5918,6 +5943,7 @@ fn finish_auto_icon_extraction(
 }
 
 fn on_auto_icon_stored(profile_id: i64, revision: i64) {
+    with_runtime(invalidate_catalog_cache);
     let overlay_profiles = with_runtime(|runtime| {
         runtime
             .session
@@ -6020,6 +6046,7 @@ fn confirm_delete_editor_profile() {
             .map(|profile| profile.id);
         match runtime.history.remove_catalog_profile(profile_id) {
             Ok(true) => {
+                invalidate_catalog_cache(runtime);
                 runtime.editor_delete_profile = false;
                 runtime.editor_profile_dialog = None;
                 runtime.editor_profile_draft = None;
@@ -6247,6 +6274,7 @@ fn save_editor_shortcut(description: &str) {
                 .create_catalog_shortcut(profile_id, &keys_storage, trimmed)
             {
                 Ok(id) => {
+                    invalidate_catalog_cache(runtime);
                     runtime.editor_new_shortcut = false;
                     runtime.editor_shortcut_id = Some(id);
                     runtime.editor_description_draft = None;
@@ -6280,6 +6308,7 @@ fn save_editor_shortcut(description: &str) {
                 trimmed,
             ) {
                 Ok(true) => {
+                    invalidate_catalog_cache(runtime);
                     runtime.editor_description_draft = None;
                     runtime.editor_shortcut_dirty = false;
                     runtime.editor_description_error.clear();
@@ -6378,6 +6407,7 @@ fn confirm_delete_editor_shortcut() {
             .remove_catalog_shortcut(profile_id, shortcut_id)
         {
             Ok(true) => {
+                invalidate_catalog_cache(runtime);
                 runtime.editor_delete_shortcut = false;
                 runtime.editor_shortcut_id = None;
                 runtime.editor_new_shortcut = false;
@@ -6484,6 +6514,7 @@ fn toggle_editor_favorite(shortcut_id: i64) {
         else {
             return Ok(None);
         };
+        invalidate_catalog_cache(runtime);
         let description = runtime
             .history
             .catalog_profile_by_id(profile_id)?
@@ -13919,6 +13950,7 @@ fn toggle_catalog_favorite() {
         with_runtime(|runtime| runtime.history.toggle_catalog_favorite(app_id, shortcut.id));
     match changed {
         Ok(Some(starred)) => {
+            with_runtime(invalidate_catalog_cache);
             refresh_catalog_view(shortcut.id);
             ui::set_status(if starred {
                 crate::lang::t("Preferita aggiunta · F2 alterna · F3 ripristina i predefiniti")
@@ -13946,6 +13978,7 @@ fn restore_catalog_default_keys() {
     });
     match restored {
         Ok(Some(changed)) => {
+            with_runtime(invalidate_catalog_cache);
             refresh_catalog_view(pending.shortcut_id);
             ui::set_status(if changed {
                 crate::lang::t("Tasti predefiniti ripristinati · F2 preferita · F3 ripristina")
@@ -14519,13 +14552,7 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
                 .as_deref()
                 .and_then(|path| path.rsplit(['\\', '/']).next())
                 .and_then(|executable| {
-                    with_runtime(|runtime| runtime.history.catalog_profile(executable))
-                        .map_err(|error| {
-                            eprintln!("[catalog] could not load app profile: {error}");
-                            error
-                        })
-                        .ok()
-                        .flatten()
+                    with_runtime(|runtime| catalog_profile_cached(runtime, executable))
                 });
             let overlay_icon = catalog.as_ref().and_then(|catalog| {
                 catalog.icon_revision.and_then(|revision| {
@@ -14734,6 +14761,10 @@ fn attempt_catalog_delivery() {
                     writer.enqueue(move |history| {
                         if let Err(error) = history.record_catalog_usage(app_id, shortcut_id) {
                             eprintln!("[catalog] could not record shortcut use: {error}");
+                        } else {
+                            queue_writer_completion(|| {
+                                with_runtime(invalidate_catalog_cache);
+                            });
                         }
                     })
                 })
