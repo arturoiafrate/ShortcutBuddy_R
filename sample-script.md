@@ -186,8 +186,12 @@ this warning when PowerShell 7 is selected.
 Limits: prompts 500 characters, choices 2–20 options of up to 120 characters,
 text and password answers 4096 characters, notification text 1–250 characters,
 file content 256 KiB (text or decoded binary), snippet initial query 200
-characters. Clipboard and text file content is UTF-8; binary files are passed
-as base64 strings.
+characters, storage keys 1-64 ASCII characters (`A-Z`, `a-z`, `0-9`, `.`, `_`,
+`-`), storage values 64 KiB, storage quota 50 keys and 256 KiB per script.
+Clipboard and text file content is UTF-8; binary files are passed as base64
+strings. Stored values are encrypted at rest, persist across restarts and
+alias edits, are deleted with the script, and require API approval; editing the
+script source asks for approval again but keeps the values.
 
 | Capability | JavaScript | PowerShell 7 |
 | --- | --- | --- |
@@ -210,6 +214,9 @@ as base64 strings.
 | Text input | `buddy.dialogs.text(text, initial?)` | `Buddy-ReadInput text initial` |
 | Masked password | `buddy.dialogs.password(text)` | `Buddy-ReadPassword text` |
 | Choice dialog | `buddy.dialogs.choice(text, options)` | `Buddy-Choose text @("A", "B")` |
+| Read stored value | `buddy.storage.get(key)` | `Buddy-StorageGet key` |
+| Write stored value | `buddy.storage.set(key, value)` | `Buddy-StorageSet key value` |
+| Remove stored value | `buddy.storage.remove(key)` | `Buddy-StorageRemove key` |
 
 Confirmed dialogs continue the script (`No` returns `false` and continues).
 Esc or **Annulla esecuzione** stops the script. Revoke stored API permissions

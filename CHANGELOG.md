@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Add persistent, encrypted per-script key-value storage with
+  `buddy.storage.get(key)`, `buddy.storage.set(key, value)` and
+  `buddy.storage.remove(key)` (PowerShell helpers `Buddy-StorageGet`,
+  `Buddy-StorageSet` and `Buddy-StorageRemove`). Keys accept 1-64 ASCII
+  letters, digits, `.`, `_` and `-`; values are UTF-8 strings up to 64 KiB,
+  with at most 50 keys and 256 KiB per script. Values survive restarts and
+  alias edits, are removed when the script is deleted, and require API approval
+  like the other script APIs.
+
 - Fix the clipboard manager when it has focus: **Ctrl+T**, **Ctrl+C** (copies
   the selected entry or snippet) and **Ctrl+Shift+Delete** now work through the
   Slint key handler as well as the global hook; the footer documents Ctrl+T;

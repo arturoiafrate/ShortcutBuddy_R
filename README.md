@@ -241,6 +241,17 @@ reaches the time limit, a notification appears; click it to see the full
 output and exit status in the viewer. Interactive dialogs and the snippet picker are unavailable in
 background mode and return an error, while clipboard, file, notification and
 snippet APIs keep working. Exiting ShortcutBuddy stops all background scripts.
+An approved script can also keep small persistent values across runs with
+`buddy.storage.get(key)`, `buddy.storage.set(key, value)` and
+`buddy.storage.remove(key)` (PowerShell helpers `Buddy-StorageGet key`,
+`Buddy-StorageSet key value` and `Buddy-StorageRemove key`). Keys are 1-64
+ASCII letters, digits, `.`, `_` or `-`; values are UTF-8 strings up to 64 KiB;
+each script can store at most 50 keys and 256 KiB in total. Values are
+encrypted at rest, survive restarts and alias-only edits, and are deleted with
+the script. Editing the source or language asks for approval again but keeps
+stored values; after **Revoca permessi**, storage access stays blocked until
+the script is approved again. Values are never written to logs; the script
+decides whether to include them in its output.
 PowerShell scripts require PowerShell 7 (`pwsh`) and run separately from the
 JavaScript engine. The script editor switches between JavaScript and PowerShell
 7, updates the starter template and shows the trusted-code warning. PowerShell
@@ -250,7 +261,8 @@ functions `Buddy-ReadClipboard`, `Buddy-WriteClipboard`, `Buddy-Notify`,
 `Buddy-RemoveFile`, `Buddy-CreateFolder`, `Buddy-RemoveFolder`,
 `Buddy-RenameFile`, `Buddy-ReadFileBase64`, `Buddy-WriteFileBase64`,
 `Buddy-ShowMessage`, `Buddy-Confirm`, `Buddy-ReadInput`,
-`Buddy-ReadPassword` and `Buddy-Choose`. If `pwsh` is missing, Buddybar reports
+`Buddy-ReadPassword`, `Buddy-Choose`, `Buddy-StorageGet`, `Buddy-StorageSet`
+and `Buddy-StorageRemove`. If `pwsh` is missing, Buddybar reports
 that PowerShell 7 is unavailable while JavaScript scripts continue to work.
 PowerShell is trusted code: it can access files and the system outside the
 authorized folders, which limit only the Buddybar API helpers. The saved script
