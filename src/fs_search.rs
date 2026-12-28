@@ -356,14 +356,20 @@ mod tests {
         let cancelled = AtomicBool::new(false);
         let roots = vec![root.to_string_lossy().into_owned()];
         assert!(search_live(&roots, "alpha", &cancelled).is_empty());
+        // Directory timestamps use the system clock tick; wait for a distinct value.
+        let tick = std::time::Duration::from_millis(40);
+        std::thread::sleep(tick);
 
         std::fs::write(root.join("alpha.txt"), "a").unwrap();
+        std::thread::sleep(tick);
         assert_eq!(search_live(&roots, "alpha", &cancelled).len(), 1);
 
         std::fs::write(root.join("alpha-two.txt"), "b").unwrap();
+        std::thread::sleep(tick);
         assert_eq!(search_live(&roots, "alpha", &cancelled).len(), 2);
 
         std::fs::remove_file(root.join("alpha.txt")).unwrap();
+        std::thread::sleep(tick);
         let hits = search_live(&roots, "alpha", &cancelled);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].name, "alpha-two.txt");
