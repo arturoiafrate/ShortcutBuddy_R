@@ -18,6 +18,7 @@ pub(crate) const SNIPPET_CONTENT: &[u8] = b"shortcutbuddy.v1.snippets.content";
 pub(crate) const SNIPPET_TAG: &[u8] = b"shortcutbuddy.v1.snippet_tags.tag";
 pub(crate) const SNIPPET_TAG_NORMALIZED: &[u8] = b"shortcutbuddy.v1.snippet_tags.normalized";
 pub(crate) const SCRIPT_SOURCE: &[u8] = b"shortcutbuddy.v1.buddybar_scripts.source";
+pub(crate) const SCRIPT_STORAGE_VALUE: &[u8] = b"shortcutbuddy.v1.script_storage.value";
 pub(crate) const EXPANSION_CONTENT: &[u8] = b"shortcutbuddy.v1.text_expansions.content";
 pub(crate) const AI_API_KEY: &[u8] = b"shortcutbuddy.v1.ai.api_key";
 pub(crate) const AI_OPENCODE_API_KEY: &[u8] = b"shortcutbuddy.v1.ai.opencode_api_key";

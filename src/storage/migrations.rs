@@ -189,6 +189,17 @@ impl History {
                      WHERE alias IS NOT NULL;",
             )?;
         }
+        if schema_version < SCRIPT_STORAGE_SCHEMA_VERSION {
+            connection.execute_batch(
+                "CREATE TABLE IF NOT EXISTS script_storage (
+                    script_id INTEGER NOT NULL REFERENCES buddybar_scripts(id) ON DELETE CASCADE,
+                    key TEXT NOT NULL,
+                    value_cipher BLOB NOT NULL,
+                    byte_len INTEGER NOT NULL,
+                    PRIMARY KEY (script_id, key)
+                 );",
+            )?;
+        }
         connection.execute_batch(&format!(
             "PRAGMA user_version = {SCHEMA_VERSION};
              COMMIT;"

@@ -18,6 +18,7 @@ mod catalog;
 mod clipboard;
 mod migrations;
 mod preferences;
+mod script_storage;
 mod scripts;
 mod snippets;
 use clipboard::*;
@@ -36,7 +37,8 @@ const SCRIPTS_SCHEMA_VERSION: i64 = 12;
 const EXPANSIONS_SCHEMA_VERSION: i64 = 13;
 const SCRIPT_LANGUAGES_SCHEMA_VERSION: i64 = 14;
 const SCRIPT_ALIAS_SCHEMA_VERSION: i64 = 15;
-const SCHEMA_VERSION: i64 = SCRIPT_ALIAS_SCHEMA_VERSION;
+const SCRIPT_STORAGE_SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = SCRIPT_STORAGE_SCHEMA_VERSION;
 const SCRUB_PENDING_KEY: &str = "encryption_scrub_pending";
 
 pub(crate) const fn encrypted_schema_version() -> i64 {

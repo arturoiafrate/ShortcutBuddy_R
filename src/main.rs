@@ -35,6 +35,8 @@ mod script_editor;
 #[cfg(windows)]
 mod script_files;
 #[cfg(any(windows, test))]
+mod script_storage;
+#[cfg(any(windows, test))]
 mod search;
 #[cfg(any(windows, test))]
 mod settings;

@@ -323,6 +323,13 @@ pub(super) fn start_buddybar_script(id: i64, args: Vec<String>) {
                             return Err("Authorize this script's Buddybar APIs before using them."
                                 .into());
                         }
+                        if operation.starts_with("storage.") {
+                            return with_runtime(|runtime| {
+                                runtime
+                                    .history
+                                    .script_storage_call(id, operation, data)
+                            });
+                        }
                         if operation == "background" {
                             let label = data.unwrap_or("").trim();
                             if label.chars().count() > 80
