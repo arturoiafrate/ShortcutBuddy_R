@@ -15,7 +15,7 @@ const BODY_LIMIT: u64 = 1024 * 1024;
 const DETAIL_LIMIT: usize = 300;
 const SYSTEM_PROMPT: &str = "Answer the user's question directly in the same language as the question. Give a complete, self-contained answer without asking follow-up questions; if the question is ambiguous, state reasonable assumptions and answer. Return only a JSON object with a short title (at most six words) and the answer, without markdown fences.";
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub(crate) enum AiProvider {
     #[default]
     OpenAi,

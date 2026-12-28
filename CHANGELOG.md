@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Improve Buddybar typing responsiveness: saved scripts, aliases, text
+  expansions and AI key state are kept in memory and refreshed after each
+  edit instead of being read from the database on every keystroke.
+
 ## 1.1.0 - 2026-12-27
 
 - Add the optional Kill processes module to Buddybar under File search in

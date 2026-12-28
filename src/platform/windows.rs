@@ -142,6 +142,31 @@ struct HistoryWindowState {
     entries_len: usize,
 }
 
+struct MetadataCache {
+    scripts: Option<Vec<crate::storage::BuddybarScript>>,
+    expansions: Option<Vec<crate::storage::TextExpansion>>,
+    ai_keys: HashSet<crate::ai::AiProvider>,
+    ha_token_set: bool,
+}
+
+impl MetadataCache {
+    fn load(history: &History) -> Self {
+        Self {
+            scripts: history.buddybar_scripts().ok(),
+            expansions: history.text_expansions().ok(),
+            ai_keys: crate::ai::AiProvider::ALL
+                .into_iter()
+                .filter(|provider| matches!(history.ai_api_key(*provider), Ok(Some(_))))
+                .collect(),
+            ha_token_set: matches!(history.ha_token(), Ok(Some(_))),
+        }
+    }
+}
+
+fn refresh_metadata(runtime: &mut Runtime) {
+    runtime.metadata = MetadataCache::load(&runtime.history);
+}
+
 struct Runtime {
     session: Session,
     started: Instant,
@@ -151,6 +176,7 @@ struct Runtime {
     pending_catalog_delivery: Option<CatalogDelivery>,
     monitor: MonitorState,
     history: History,
+    metadata: MetadataCache,
     writer: Option<Writer>,
     capture_enabled: bool,
     capture_paused: bool,
@@ -1006,6 +1032,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         ui::show_splash()?;
     }
     RUNTIME.get_or_init(|| {
+        let metadata = MetadataCache::load(&history);
         Mutex::new(Runtime {
             session: Session::default(),
             started: Instant::now(),
@@ -1015,6 +1042,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             pending_catalog_delivery: None,
             monitor: MonitorState::default(),
             history,
+            metadata,
             writer: Some(writer),
             capture_enabled,
             capture_paused: false,
@@ -2296,8 +2324,8 @@ fn settings_hotkey_error_message(error: settings::HotkeyError) -> String {
 }
 
 fn settings_view(runtime: &Runtime) -> SettingsView {
-    let scripts = runtime.history.buddybar_scripts();
-    let expansions = runtime.history.text_expansions();
+    let scripts = runtime.metadata.scripts.clone();
+    let expansions = runtime.metadata.expansions.clone();
     let stats = runtime.history.history_stats().unwrap_or_default();
     let recording = runtime
         .settings_recording
@@ -2398,9 +2426,9 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
     };
     SettingsView {
         tab: runtime.settings_tab,
-        error_text: if scripts.is_err() {
+        error_text: if scripts.is_none() {
             crate::lang::t("Impossibile leggere gli script salvati.").into()
-        } else if expansions.is_err() {
+        } else if expansions.is_none() {
             crate::lang::t("Impossibile leggere le espansioni salvate.").into()
         } else {
             runtime.settings_error.clone()
@@ -2486,11 +2514,9 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
             &[runtime.settings.buddybar_ai_provider.label().to_owned()],
         ),
         ai_api_key_set: runtime
-            .history
-            .ai_api_key(runtime.settings.buddybar_ai_provider)
-            .ok()
-            .flatten()
-            .is_some(),
+            .metadata
+            .ai_keys
+            .contains(&runtime.settings.buddybar_ai_provider),
         buddybar_web_search_enabled: runtime.settings.buddybar_web_search_enabled,
         buddybar_web_search_engines: crate::search::SearchEngine::ALL
             .iter()
@@ -2513,47 +2539,41 @@ fn settings_view(runtime: &Runtime) -> SettingsView {
         buddybar_ha_prefix: runtime.settings.buddybar_ha_prefix.clone(),
         buddybar_ha_url_internal: runtime.settings.buddybar_ha_url_internal.clone(),
         buddybar_ha_url_external: runtime.settings.buddybar_ha_url_external.clone(),
-        buddybar_ha_token_set: runtime.history.ha_token().ok().flatten().is_some(),
+        buddybar_ha_token_set: runtime.metadata.ha_token_set,
         buddybar_ha_keep_open: runtime.settings.buddybar_ha_keep_open,
         buddybar_ha_test_status: runtime.ha_test_status.clone(),
         buddybar_ha_test_error: runtime.ha_test_error,
-        buddybar_scripts: scripts.map_or_else(
-            |_| Vec::new(),
-            |scripts| {
-                scripts
-                    .into_iter()
-                    .map(|script| {
-                        let language = match script.language {
-                            ScriptLanguage::PowerShell => 1,
-                            ScriptLanguage::JavaScript => 0,
-                        };
-                        (
-                            script.name,
-                            script.description,
-                            language,
-                            script.alias.unwrap_or_default(),
-                        )
-                    })
-                    .collect()
-            },
-        ),
+        buddybar_scripts: scripts.map_or_else(Vec::new, |scripts| {
+            scripts
+                .into_iter()
+                .map(|script| {
+                    let language = match script.language {
+                        ScriptLanguage::PowerShell => 1,
+                        ScriptLanguage::JavaScript => 0,
+                    };
+                    (
+                        script.name,
+                        script.description,
+                        language,
+                        script.alias.unwrap_or_default(),
+                    )
+                })
+                .collect()
+        }),
         expansion_date_format: runtime.settings.expansion_date_format.clone(),
         expansion_time_format: runtime.settings.expansion_time_format.clone(),
         expansion_enabled: runtime.settings.expansion_enabled,
-        expansions: expansions.map_or_else(
-            |_| Vec::new(),
-            |items| {
-                items
-                    .into_iter()
-                    .map(|item| {
-                        (
-                            item.name,
-                            item.content.lines().next().unwrap_or("").to_owned(),
-                        )
-                    })
-                    .collect()
-            },
-        ),
+        expansions: expansions.map_or_else(Vec::new, |items| {
+            items
+                .into_iter()
+                .map(|item| {
+                    (
+                        item.name,
+                        item.content.lines().next().unwrap_or("").to_owned(),
+                    )
+                })
+                .collect()
+        }),
         expansion_editor_open: runtime.settings_expansion_draft.is_some(),
         expansion_editor_name: runtime
             .settings_expansion_draft
@@ -3706,18 +3726,19 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         }),
         45 => with_runtime(|runtime| {
             if let Ok(index) = usize::try_from(index)
-                && let Ok(Some(script)) = runtime
-                    .history
-                    .buddybar_scripts()
-                    .map(|scripts| scripts.into_iter().nth(index))
+                && let Some(script) = runtime
+                    .metadata
+                    .scripts
+                    .as_deref()
+                    .and_then(|scripts| scripts.get(index))
             {
                 runtime.settings_script_edit_id = Some(script.id);
                 runtime.settings_script_draft = Some((
-                    script.name,
-                    script.description,
-                    script.source,
+                    script.name.clone(),
+                    script.description.clone(),
+                    script.source.clone(),
                     script.language,
-                    script.alias.unwrap_or_default(),
+                    script.alias.clone().unwrap_or_default(),
                 ));
             }
         }),
@@ -3727,20 +3748,24 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         }),
         47 => with_runtime(|runtime| {
             if let Ok(index) = usize::try_from(index)
-                && let Ok(Some(script)) = runtime
-                    .history
-                    .buddybar_scripts()
-                    .map(|scripts| scripts.into_iter().nth(index))
+                && let Some(script) = runtime
+                    .metadata
+                    .scripts
+                    .as_deref()
+                    .and_then(|scripts| scripts.get(index))
             {
                 runtime.settings_script_delete_id = Some(script.id);
             }
         }),
         48 => with_runtime(|runtime| {
             if let Some(id) = runtime.settings_script_delete_id {
-                if runtime.history.delete_buddybar_script(id).is_ok() {
-                    runtime.settings_script_delete_id = None;
-                } else {
-                    runtime.settings_error = settings_save_error().into();
+                match runtime.history.delete_buddybar_script(id) {
+                    Ok(true) => {
+                        runtime.settings_script_delete_id = None;
+                        refresh_metadata(runtime);
+                    }
+                    Ok(false) => runtime.settings_script_delete_id = None,
+                    Err(_) => runtime.settings_error = settings_save_error().into(),
                 }
             }
         }),
@@ -3748,13 +3773,17 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         71 => with_runtime(|runtime| {
             runtime.settings_script_alias_error.clear();
             if let Ok(index) = usize::try_from(index)
-                && let Ok(Some(script)) = runtime
-                    .history
-                    .buddybar_scripts()
-                    .map(|scripts| scripts.into_iter().nth(index))
+                && let Some(script) = runtime
+                    .metadata
+                    .scripts
+                    .as_deref()
+                    .and_then(|scripts| scripts.get(index))
             {
-                runtime.settings_script_alias_target =
-                    Some((script.id, script.name, script.alias.unwrap_or_default()));
+                runtime.settings_script_alias_target = Some((
+                    script.id,
+                    script.name.clone(),
+                    script.alias.clone().unwrap_or_default(),
+                ));
             }
         }),
         72 => {
@@ -3767,20 +3796,23 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         60 => {
             let refresh = with_runtime(|runtime| {
                 if let Ok(index) = usize::try_from(index)
-                    && let Ok(Some(script)) = runtime
-                        .history
-                        .buddybar_scripts()
-                        .map(|scripts| scripts.into_iter().nth(index))
+                    && let Some(script_id) = runtime
+                        .metadata
+                        .scripts
+                        .as_deref()
+                        .and_then(|scripts| scripts.get(index))
+                        .map(|script| script.id)
                 {
-                    match runtime.history.revoke_script_apis(script.id) {
+                    match runtime.history.revoke_script_apis(script_id) {
                         Ok(true) => {
-                            if runtime.buddybar_running_script_id == Some(script.id) {
+                            refresh_metadata(runtime);
+                            if runtime.buddybar_running_script_id == Some(script_id) {
                                 cancel_inline_shell(runtime);
                             }
                             if runtime
                                 .buddybar_pending_script
                                 .as_ref()
-                                .is_some_and(|pending| pending.id == script.id)
+                                .is_some_and(|pending| pending.id == script_id)
                             {
                                 runtime.buddybar_pending_script = None;
                             }
@@ -3843,14 +3875,16 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         }),
         53 | 55 => with_runtime(|runtime| {
             if let Ok(index) = usize::try_from(index)
-                && let Ok(Some(item)) = runtime
-                    .history
-                    .text_expansions()
-                    .map(|items| items.into_iter().nth(index))
+                && let Some(item) = runtime
+                    .metadata
+                    .expansions
+                    .as_deref()
+                    .and_then(|items| items.get(index))
             {
                 if action == 53 {
                     runtime.settings_expansion_edit_id = Some(item.id);
-                    runtime.settings_expansion_draft = Some((item.name, item.content));
+                    runtime.settings_expansion_draft =
+                        Some((item.name.clone(), item.content.clone()));
                 } else {
                     runtime.settings_expansion_delete_id = Some(item.id);
                 }
@@ -3863,8 +3897,12 @@ fn handle_settings_action(action: i32, index: i32, first: &str, second: &str) {
         56 => with_runtime(|runtime| {
             if let Some(id) = runtime.settings_expansion_delete_id {
                 match runtime.history.delete_text_expansion(id) {
-                    Ok(true) => runtime.settings_expansion_delete_id = None,
-                    _ => runtime.settings_error = settings_save_error().into(),
+                    Ok(true) => {
+                        runtime.settings_expansion_delete_id = None;
+                        refresh_metadata(runtime);
+                    }
+                    Ok(false) => runtime.settings_expansion_delete_id = None,
+                    Err(_) => runtime.settings_error = settings_save_error().into(),
                 }
             }
         }),
@@ -4140,6 +4178,7 @@ fn save_ai_key(key: &str) -> Result<(), &'static str> {
         let provider = runtime.settings.buddybar_ai_provider;
         if runtime.history.set_ai_api_key(provider, Some(key)).is_ok() {
             runtime.settings_error.clear();
+            refresh_metadata(runtime);
             true
         } else {
             runtime.settings_error = settings_save_error().into();
@@ -4158,6 +4197,7 @@ fn remove_ai_key() {
         let provider = runtime.settings.buddybar_ai_provider;
         if runtime.history.set_ai_api_key(provider, None).is_ok() {
             runtime.settings_error.clear();
+            refresh_metadata(runtime);
             true
         } else {
             runtime.settings_error = settings_save_error().into();
@@ -4221,6 +4261,7 @@ fn save_ha_token(token: &str) -> Result<(), &'static str> {
     let saved = with_runtime(|runtime| {
         if runtime.history.set_ha_token(Some(token)).is_ok() {
             runtime.settings_error.clear();
+            refresh_metadata(runtime);
             invalidate_ha_cache(runtime);
             true
         } else {
@@ -4240,6 +4281,7 @@ fn remove_ha_token() {
     let removed = with_runtime(|runtime| {
         if runtime.history.set_ha_token(None).is_ok() {
             runtime.settings_error.clear();
+            refresh_metadata(runtime);
             invalidate_ha_cache(runtime);
             true
         } else {
@@ -4420,6 +4462,7 @@ fn save_script_alias(alias: &str) -> Result<(), &'static str> {
         {
             return Err(settings_save_error());
         }
+        refresh_metadata(runtime);
         Ok(())
     })
 }
@@ -4487,6 +4530,7 @@ fn save_script(
             with_runtime(|runtime| {
                 runtime.settings_script_draft = None;
                 runtime.settings_script_edit_id = None;
+                refresh_metadata(runtime);
             });
             refresh_settings_view();
             Ok(())
@@ -4524,6 +4568,7 @@ fn save_expansion(name: &str, content: &str) -> Result<(), &'static str> {
             with_runtime(|runtime| {
                 runtime.settings_expansion_draft = None;
                 runtime.settings_expansion_edit_id = None;
+                refresh_metadata(runtime);
             });
             refresh_settings_view();
             Ok(())
@@ -8689,16 +8734,9 @@ fn ha_query_results(
         .into();
         return (rows, targets, message, completion);
     }
-    let token = match runtime.history.ha_token() {
-        Ok(token) => token,
-        Err(_) => {
-            message = crate::lang::t("Impossibile leggere il token di Home Assistant.").into();
-            return (rows, targets, message, completion);
-        }
-    };
     let has_url = !runtime.settings.buddybar_ha_url_internal.is_empty()
         || !runtime.settings.buddybar_ha_url_external.is_empty();
-    let has_token = token.is_some();
+    let has_token = runtime.metadata.ha_token_set;
     if !has_url && !has_token {
         message = crate::lang::t(
             "Configura URL e token di Home Assistant in Impostazioni → Buddybar → Azioni disponibili.",
@@ -8909,10 +8947,10 @@ fn refresh_buddybar_view() {
                     });
                 }
             }
-            match runtime.history.text_expansions() {
-                Ok(items) => {
+            match runtime.metadata.expansions.as_deref() {
+                Some(items) => {
                     for item in items
-                        .into_iter()
+                        .iter()
                         .filter(|item| text_expansion::matches(&item.name, name_query))
                     {
                         targets.push(BuddybarTarget::Expansion(item.id));
@@ -8935,7 +8973,7 @@ fn refresh_buddybar_view() {
                         });
                     }
                 }
-                Err(_) => {
+                None => {
                     runtime.buddybar_targets.clear();
                     let view = buddybar_shell_view(
                         runtime,
@@ -8974,14 +9012,14 @@ fn refresh_buddybar_view() {
             }
             let tokens = script_tokens.expect("validated script tokens");
             let name_query = tokens.first().map_or("", String::as_str);
-            match runtime.history.buddybar_scripts() {
-                Ok(scripts) => {
+            match runtime.metadata.scripts.as_deref() {
+                Some(scripts) => {
                     let completion = buddybar_script::completion(
                         &query,
                         &runtime.settings.buddybar_script_prefix,
                         scripts.iter().map(|script| script.name.as_str()),
                     );
-                    for script in scripts.into_iter().filter(|script| {
+                    for script in scripts.iter().filter(|script| {
                         script
                             .name
                             .to_lowercase()
@@ -8990,7 +9028,7 @@ fn refresh_buddybar_view() {
                         let args = tokens.iter().skip(1).cloned().collect::<Vec<_>>();
                         let target = targets.len() as i32;
                         targets.push(BuddybarTarget::Script(script.id, args));
-                        rows.push(buddybar_script_row(&script, target, rows.is_empty()));
+                        rows.push(buddybar_script_row(script, target, rows.is_empty()));
                     }
                     runtime.buddybar_targets = targets;
                     runtime.buddybar_selected =
@@ -9015,7 +9053,7 @@ fn refresh_buddybar_view() {
                     view.listing = true;
                     return (query, selected, compact, rows, view);
                 }
-                Err(_) => {
+                None => {
                     let mut view = buddybar_shell_view(
                         runtime,
                         crate::lang::t("Impossibile leggere gli script salvati."),
@@ -9395,12 +9433,7 @@ fn refresh_buddybar_view() {
                     for (index, provider) in crate::ai::AiProvider::ALL
                         .into_iter()
                         .filter(|provider| {
-                            runtime
-                                .history
-                                .ai_api_key(*provider)
-                                .ok()
-                                .flatten()
-                                .is_some()
+                            runtime.metadata.ai_keys.contains(provider)
                                 && provider.reference_matches(partial)
                         })
                         .enumerate()
@@ -9472,35 +9505,26 @@ fn refresh_buddybar_view() {
                                 "Configura il modello AI in Impostazioni → Buddybar → Azioni disponibili.",
                             )
                             .to_owned();
+                        } else if runtime.metadata.ai_keys.contains(&provider) {
+                            targets.push(BuddybarTarget::Ask(provider, rest.to_owned()));
+                            rows.push(BuddybarRowView {
+                                title: rest.to_owned(),
+                                detail: crate::lang::tf(
+                                    "Chiedi a {} con il modello {}",
+                                    &[provider.label().to_owned(), model],
+                                ),
+                                target: 0,
+                                kind: 6,
+                                section: "AI".into(),
+                                section_start: true,
+                                icon: None,
+                                glyph: "AI".into(),
+                            });
                         } else {
-                            match runtime.history.ai_api_key(provider) {
-                                Ok(Some(_)) => {
-                                    targets.push(BuddybarTarget::Ask(provider, rest.to_owned()));
-                                    rows.push(BuddybarRowView {
-                                        title: rest.to_owned(),
-                                        detail: crate::lang::tf(
-                                            "Chiedi a {} con il modello {}",
-                                            &[provider.label().to_owned(), model],
-                                        ),
-                                        target: 0,
-                                        kind: 6,
-                                        section: "AI".into(),
-                                        section_start: true,
-                                        icon: None,
-                                        glyph: "AI".into(),
-                                    });
-                                }
-                                Ok(None) => {
-                                    message = crate::lang::tf(
-                                        "Inserisci la chiave API {} in Impostazioni → Buddybar → Azioni disponibili.",
-                                        &[provider.label().to_owned()],
-                                    );
-                                }
-                                Err(_) => {
-                                    message = crate::lang::t("Impossibile leggere la chiave API.")
-                                        .to_owned();
-                                }
-                            }
+                            message = crate::lang::tf(
+                                "Inserisci la chiave API {} in Impostazioni → Buddybar → Azioni disponibili.",
+                                &[provider.label().to_owned()],
+                            );
                         }
                     } else {
                         message =
@@ -9521,35 +9545,26 @@ fn refresh_buddybar_view() {
                             "Configura il modello AI in Impostazioni → Buddybar → Azioni disponibili.",
                         )
                         .to_owned();
+                    } else if runtime.metadata.ai_keys.contains(&provider) {
+                        targets.push(BuddybarTarget::Ask(provider, question.to_owned()));
+                        rows.push(BuddybarRowView {
+                            title: question.to_owned(),
+                            detail: crate::lang::tf(
+                                "Chiedi a {} con il modello {}",
+                                &[provider.label().to_owned(), model],
+                            ),
+                            target: 0,
+                            kind: 6,
+                            section: "AI".into(),
+                            section_start: true,
+                            icon: None,
+                            glyph: "AI".into(),
+                        });
                     } else {
-                        match runtime.history.ai_api_key(provider) {
-                            Ok(Some(_)) => {
-                                targets.push(BuddybarTarget::Ask(provider, question.to_owned()));
-                                rows.push(BuddybarRowView {
-                                    title: question.to_owned(),
-                                    detail: crate::lang::tf(
-                                        "Chiedi a {} con il modello {}",
-                                        &[provider.label().to_owned(), model],
-                                    ),
-                                    target: 0,
-                                    kind: 6,
-                                    section: "AI".into(),
-                                    section_start: true,
-                                    icon: None,
-                                    glyph: "AI".into(),
-                                });
-                            }
-                            Ok(None) => {
-                                message = crate::lang::tf(
-                                    "Inserisci la chiave API {} in Impostazioni → Buddybar → Azioni disponibili.",
-                                    &[provider.label().to_owned()],
-                                );
-                            }
-                            Err(_) => {
-                                message =
-                                    crate::lang::t("Impossibile leggere la chiave API.").to_owned();
-                            }
-                        }
+                        message = crate::lang::tf(
+                            "Inserisci la chiave API {} in Impostazioni → Buddybar → Azioni disponibili.",
+                            &[provider.label().to_owned()],
+                        );
                     }
                 }
             }
@@ -9569,15 +9584,12 @@ fn refresh_buddybar_view() {
             view.listing = listing;
             return (query, selected, compact, rows, view);
         }
-        let alias_match = runtime
-            .history
-            .buddybar_script_aliases()
-            .ok()
-            .and_then(|aliases| {
-                aliases.into_iter().find_map(|(id, alias)| {
-                    buddybar_script::parse_command(&query, &alias).map(|tokens| (id, tokens))
-                })
-            });
+        let alias_match = runtime.metadata.scripts.as_deref().and_then(|scripts| {
+            scripts.iter().find_map(|script| {
+                let alias = script.alias.as_deref().filter(|alias| !alias.is_empty())?;
+                buddybar_script::parse_command(&query, alias).map(|tokens| (script.id, tokens))
+            })
+        });
         if let Some((id, tokens)) = alias_match {
             let message = if !runtime.settings.buddybar_scripts_enabled {
                 crate::lang::t("Attiva Script in Impostazioni  Buddybar  Azioni disponibili.")
@@ -9596,11 +9608,11 @@ fn refresh_buddybar_view() {
                 return (query, 0, compact, rows, view);
             }
             let args = tokens.expect("validated alias tokens");
-            match runtime.history.buddybar_scripts() {
-                Ok(scripts) => {
-                    if let Some(script) = scripts.into_iter().find(|script| script.id == id) {
+            match runtime.metadata.scripts.as_deref() {
+                Some(scripts) => {
+                    if let Some(script) = scripts.iter().find(|script| script.id == id) {
                         targets.push(BuddybarTarget::Script(id, args));
-                        rows.push(buddybar_script_row(&script, 0, true));
+                        rows.push(buddybar_script_row(script, 0, true));
                         runtime.buddybar_targets = targets;
                         runtime.buddybar_selected = 0;
                         let mut view = buddybar_shell_view(runtime, "");
@@ -9610,7 +9622,7 @@ fn refresh_buddybar_view() {
                         return (query, 0, compact, rows, view);
                     }
                 }
-                Err(_) => {
+                None => {
                     let mut view = buddybar_shell_view(
                         runtime,
                         crate::lang::t("Impossibile leggere gli script salvati."),
@@ -15114,6 +15126,58 @@ fn global_hotkey_modifiers_match(wants_ctrl: bool, wants_shift: bool, wants_alt:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_cache_loads_scripts_expansions_keys_and_token_state() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "shortcutbuddy-metadata-test-{}-{unique}.sqlite",
+            std::process::id()
+        ));
+        let history =
+            History::open(&path, Cipher::from_key(&[9; crate::crypto::KEY_BYTES])).unwrap();
+        history
+            .save_typed_script(
+                None,
+                "demo",
+                "",
+                "export function main() { return 0; }",
+                ScriptLanguage::JavaScript,
+                Some(".dm"),
+            )
+            .unwrap();
+        history.save_text_expansion(None, "sig", "ciao").unwrap();
+        history
+            .set_ai_api_key(crate::ai::AiProvider::OpenAi, Some("k"))
+            .unwrap();
+        history.set_ha_token(Some("t")).unwrap();
+
+        let metadata = MetadataCache::load(&history);
+        let demo = metadata
+            .scripts
+            .unwrap()
+            .into_iter()
+            .find(|script| script.name == "demo")
+            .unwrap();
+        assert_eq!(demo.alias.as_deref(), Some(".dm"));
+        assert!(
+            metadata
+                .expansions
+                .unwrap()
+                .iter()
+                .any(|item| item.name == "sig" && item.content == "ciao")
+        );
+        assert!(metadata.ai_keys.contains(&crate::ai::AiProvider::OpenAi));
+        assert!(!metadata.ai_keys.contains(&crate::ai::AiProvider::Claude));
+        assert!(metadata.ha_token_set);
+        drop(history);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(path.with_extension("sqlite-shm"));
+    }
 
     #[test]
     fn timed_out_update_check_ignores_late_results() {
