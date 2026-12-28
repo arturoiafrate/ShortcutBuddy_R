@@ -506,6 +506,9 @@ fn approved_script_can_manage_only_authorized_folder_files() {
             buddy.files.writeText(0, "test.txt", "hello");
             console.log(buddy.files.readText(0, "test.txt"));
             console.log(buddy.files.list(0).includes("test.txt"));
+            buddy.files.writeBase64(0, "bin.dat", "AAH+/w==");
+            console.log(buddy.files.readBase64(0, "bin.dat"));
+            buddy.files.removeFile(0, "bin.dat");
             try { buddy.files.readText(0, "../outside.txt"); return 1; } catch (_) {}
             buddy.files.removeFile(0, "test.txt");
             return 0;
@@ -517,7 +520,7 @@ fn approved_script_can_manage_only_authorized_folder_files() {
     )
     .unwrap();
     assert_eq!(output.exit_code, Some(0), "{}", output.text);
-    assert_eq!(output.text, "hello\ntrue\n");
+    assert_eq!(output.text, "hello\ntrue\nAAH+/w==\n");
     assert!(!root.join("test.txt").exists());
     std::fs::remove_dir(&root).unwrap();
     let denied = bridge::invoke_worker_with_binary(

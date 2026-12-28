@@ -210,9 +210,12 @@ script's file APIs: `buddy.files.readText(0, "notes.txt")`,
 `buddy.files.list(0, "subfolder")` (or `buddy.files.list(0)` for the root),
 `buddy.files.createDir(0, "subfolder")`, `buddy.files.removeFile(0, "notes.txt")`,
 `buddy.files.removeDir(0, "subfolder")`, and
-`buddy.files.rename(0, "old.txt", "new.txt")`. Paths are relative to the selected
-folder; attempts to escape it, including through links, are rejected. Text
-files and writes are limited to 256 KiB. **Revoca permessi** in script settings
+`buddy.files.rename(0, "old.txt", "new.txt")`. Binary files use
+`buddy.files.readBase64(0, "image.png")` and
+`buddy.files.writeBase64(0, "copy.png", base64Text)` (PowerShell helpers
+`Buddy-ReadFileBase64` and `Buddy-WriteFileBase64`). Paths are relative to the
+selected folder; attempts to escape it, including through links, are rejected.
+Text and binary files and writes are limited to 256 KiB. **Revoca permessi** in script settings
 removes the approved folders and prompts again on the next run.
 `buddy.snippets.pick()` opens a searchable picker over saved snippets and returns
 only the chosen snippet's content as a string. An optional string argument sets

@@ -18,6 +18,12 @@
   interactive dialogs and the snippet picker are rejected in background mode,
   and exiting ShortcutBuddy stops all background scripts.
 
+- Add binary file access for Buddybar scripts with
+  `buddy.files.readBase64(folder, path)` and
+  `buddy.files.writeBase64(folder, path, base64Text)` plus the PowerShell
+  helpers `Buddy-ReadFileBase64` and `Buddy-WriteFileBase64`. Authorized folder
+  boundaries and the 256 KiB limit apply to the decoded bytes.
+
 - Improve Buddybar typing responsiveness: saved scripts, aliases, text
   expansions and AI key state are kept in memory and refreshed after each
   edit instead of being read from the database on every keystroke.

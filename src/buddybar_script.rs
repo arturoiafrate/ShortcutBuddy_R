@@ -565,6 +565,16 @@ fn execute(
                 js_string!("rename"),
                 3,
             )
+            .function(
+                NativeFunction::from_fn_ptr(read_file_base64),
+                js_string!("readBase64"),
+                2,
+            )
+            .function(
+                NativeFunction::from_fn_ptr(write_file_base64),
+                js_string!("writeBase64"),
+                3,
+            )
             .build();
         let snippets = ObjectInitializer::new(&mut context)
             .function(
@@ -961,13 +971,18 @@ fn file_call(operation: &str, args: &[JsValue], context: &mut Context) -> JsResu
             .with_message("File path is too long.")
             .into());
     }
-    let text = if operation == "files.writeText" {
+    let text = if operation == "files.writeText" || operation == "files.writeBase64" {
         let text = args
             .get(2)
             .ok_or_else(|| JsNativeError::typ().with_message("File text is required."))?
             .to_string(context)?
             .to_std_string_escaped();
-        if text.len() > 256 * 1024 {
+        let limit = if operation == "files.writeBase64" {
+            400 * 1024
+        } else {
+            256 * 1024
+        };
+        if text.len() > limit {
             return Err(JsNativeError::range()
                 .with_message("File text is too large.")
                 .into());
@@ -1028,6 +1043,12 @@ fn remove_dir(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<
 }
 fn rename_file(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     file_call("files.rename", args, context)
+}
+fn read_file_base64(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    file_call("files.readBase64", args, context)
+}
+fn write_file_base64(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    file_call("files.writeBase64", args, context)
 }
 
 fn write_output(context: &Context, output: &mut impl Write, text: &str) -> JsResult<()> {
@@ -1154,6 +1175,12 @@ function Buddy-RemoveFolder([int]$Folder, [string]$Path) {
 }
 function Buddy-RenameFile([int]$Folder, [string]$Path, [string]$NewPath) {
   Invoke-BuddyBridge 'files.rename' (@{ folder = $Folder; path = $Path; destination = $NewPath } | ConvertTo-Json -Compress) | Out-Null
+}
+function Buddy-ReadFileBase64([int]$Folder, [string]$Path) {
+  return Invoke-BuddyBridge 'files.readBase64' (@{ folder = $Folder; path = $Path } | ConvertTo-Json -Compress)
+}
+function Buddy-WriteFileBase64([int]$Folder, [string]$Path, [string]$Data) {
+  Invoke-BuddyBridge 'files.writeBase64' (@{ folder = $Folder; path = $Path; text = $Data } | ConvertTo-Json -Compress) | Out-Null
 }
 function Buddy-ShowMessage([string]$Text) {
   Invoke-BuddyBridge 'dialogs.message' (@{ prompt = $Text } | ConvertTo-Json -Compress) | Out-Null

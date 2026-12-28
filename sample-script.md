@@ -185,8 +185,9 @@ this warning when PowerShell 7 is selected.
 
 Limits: prompts 500 characters, choices 2–20 options of up to 120 characters,
 text and password answers 4096 characters, notification text 1–250 characters,
-file content 256 KiB, snippet initial query 200 characters. Clipboard and file
-text is UTF-8.
+file content 256 KiB (text or decoded binary), snippet initial query 200
+characters. Clipboard and text file content is UTF-8; binary files are passed
+as base64 strings.
 
 | Capability | JavaScript | PowerShell 7 |
 | --- | --- | --- |
@@ -202,6 +203,8 @@ text is UTF-8.
 | Remove file | `buddy.files.removeFile(folder, path)` | `Buddy-RemoveFile folder path` |
 | Remove folder | `buddy.files.removeDir(folder, path)` | `Buddy-RemoveFolder folder path` |
 | Rename file or folder | `buddy.files.rename(folder, path, newPath)` | `Buddy-RenameFile folder path newPath` |
+| Read binary file as base64 | `buddy.files.readBase64(folder, path)` | `Buddy-ReadFileBase64 folder path` |
+| Write base64 as binary file | `buddy.files.writeBase64(folder, path, base64)` | `Buddy-WriteFileBase64 folder path base64` |
 | Message dialog | `buddy.dialogs.message(text)` | `Buddy-ShowMessage text` |
 | Yes/No dialog | `buddy.dialogs.confirm(text)` → boolean | `Buddy-Confirm text` → boolean |
 | Text input | `buddy.dialogs.text(text, initial?)` | `Buddy-ReadInput text initial` |

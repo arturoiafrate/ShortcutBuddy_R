@@ -13,9 +13,111 @@ use windows::Win32::{
     Storage::FileSystem::{GETFINALPATHNAMEBYHANDLE_FLAGS, GetFinalPathNameByHandleW},
 };
 
-// shortcut: file content APIs handle UTF-8 text only, add binary support when scripts need it.
 const FILE_LIMIT: u64 = 256 * 1024;
 const LIST_LIMIT: usize = 1_000;
+
+const BASE64_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+pub(crate) fn base64_encode(bytes: &[u8]) -> String {
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let value = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        encoded.push(BASE64_ALPHABET[((value >> 18) & 63) as usize] as char);
+        encoded.push(BASE64_ALPHABET[((value >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            encoded.push(BASE64_ALPHABET[((value >> 6) & 63) as usize] as char);
+        } else {
+            encoded.push('=');
+        }
+        if chunk.len() > 2 {
+            encoded.push(BASE64_ALPHABET[(value & 63) as usize] as char);
+        } else {
+            encoded.push('=');
+        }
+    }
+    encoded
+}
+
+pub(crate) fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() {
+        return Some(Vec::new());
+    }
+    if !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let value_of = |byte: u8| -> Option<u32> {
+        match byte {
+            b'A'..=b'Z' => Some(u32::from(byte - b'A')),
+            b'a'..=b'z' => Some(u32::from(byte - b'a') + 26),
+            b'0'..=b'9' => Some(u32::from(byte - b'0') + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let mut decoded = Vec::with_capacity(bytes.len() / 4 * 3);
+    for (index, chunk) in bytes.chunks(4).enumerate() {
+        let last = index + 1 == bytes.len() / 4;
+        let padding = chunk.iter().rev().take_while(|byte| **byte == b'=').count();
+        if padding > 2 || (!last && padding > 0) {
+            return None;
+        }
+        let mut value = 0u32;
+        for (position, byte) in chunk.iter().enumerate() {
+            let digit = if *byte == b'=' {
+                if position < 4 - padding {
+                    return None;
+                }
+                0
+            } else {
+                value_of(*byte)?
+            };
+            value = (value << 6) | digit;
+        }
+        decoded.push((value >> 16) as u8);
+        if padding < 2 {
+            decoded.push((value >> 8) as u8);
+        }
+        if padding < 1 {
+            decoded.push(value as u8);
+        }
+    }
+    Some(decoded)
+}
+
+fn write_file_bytes(
+    dir: &Dir,
+    path: &Path,
+    bytes: &[u8],
+    too_large: &str,
+) -> Result<Option<String>, String> {
+    if bytes.len() as u64 > FILE_LIMIT {
+        return Err(too_large.to_owned());
+    }
+    let parent = dir
+        .open_dir(
+            path.parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
+        )
+        .map_err(|_| "Could not write file.")?;
+    let mut nonce = [0u8; 8];
+    getrandom::fill(&mut nonce).map_err(|_| "Could not write file.")?;
+    let temporary = format!(".shortcutbuddy-{:016x}.tmp", u64::from_le_bytes(nonce));
+    let result = parent
+        .open_with(&temporary, OpenOptions::new().write(true).create_new(true))
+        .and_then(|mut file| file.write_all(bytes))
+        .and_then(|()| parent.rename(&temporary, &parent, path.file_name().unwrap()));
+    if result.is_err() {
+        let _ = parent.remove_file(&temporary);
+        return Err("Could not write file.".into());
+    }
+    Ok(None)
+}
 
 #[derive(Deserialize, Serialize)]
 pub(crate) struct FileRequest {
@@ -114,30 +216,26 @@ pub(crate) fn handle(
                 .map(Some)
                 .map_err(|_| "File is not UTF-8 text.".into())
         }
+        "files.readBase64" => {
+            let mut file = dir.open(path).map_err(|_| "Could not read file.")?;
+            let mut bytes = Vec::new();
+            Read::by_ref(&mut file)
+                .take(FILE_LIMIT + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| "Could not read file.")?;
+            if bytes.len() as u64 > FILE_LIMIT {
+                return Err("File is too large.".into());
+            }
+            Ok(Some(base64_encode(&bytes)))
+        }
         "files.writeText" => {
             let text = request.text.ok_or("File text is required.")?;
-            if text.len() as u64 > FILE_LIMIT {
-                return Err("File text is too large.".into());
-            }
-            let parent = dir
-                .open_dir(
-                    path.parent()
-                        .filter(|parent| !parent.as_os_str().is_empty())
-                        .unwrap_or(Path::new(".")),
-                )
-                .map_err(|_| "Could not write file.")?;
-            let mut nonce = [0u8; 8];
-            getrandom::fill(&mut nonce).map_err(|_| "Could not write file.")?;
-            let temporary = format!(".shortcutbuddy-{:016x}.tmp", u64::from_le_bytes(nonce));
-            let result = parent
-                .open_with(&temporary, OpenOptions::new().write(true).create_new(true))
-                .and_then(|mut file| file.write_all(text.as_bytes()))
-                .and_then(|()| parent.rename(&temporary, &parent, path.file_name().unwrap()));
-            if result.is_err() {
-                let _ = parent.remove_file(&temporary);
-                return Err("Could not write file.".into());
-            }
-            Ok(None)
+            write_file_bytes(&dir, path, text.as_bytes(), "File text is too large.")
+        }
+        "files.writeBase64" => {
+            let text = request.text.ok_or("File text is required.")?;
+            let bytes = base64_decode(&text).ok_or("Invalid base64 data.")?;
+            write_file_bytes(&dir, path, &bytes, "File is too large.")
         }
         "files.list" => {
             let mut names = Vec::new();
@@ -238,6 +336,25 @@ mod tests {
         call("files.createDir", "sub", None).unwrap();
         call("files.writeText", "sub/note.txt", Some("hello")).unwrap();
         call("files.writeText", "sub/note.txt", Some("hello")).unwrap();
+        call("files.writeBase64", "sub/bin.dat", Some("AAH+/w==")).unwrap();
+        assert_eq!(
+            call("files.readBase64", "sub/bin.dat", None).unwrap(),
+            Some("AAH+/w==".into())
+        );
+        assert_eq!(
+            std::fs::read(allowed.join("sub").join("bin.dat")).unwrap(),
+            [0u8, 1, 254, 255]
+        );
+        assert_eq!(
+            call("files.writeBase64", "sub/bad.dat", Some("not base64!")),
+            Err("Invalid base64 data.".into())
+        );
+        let oversized = base64_encode(&vec![0u8; FILE_LIMIT as usize + 1]);
+        assert_eq!(
+            call("files.writeBase64", "sub/large.dat", Some(&oversized)),
+            Err("File is too large.".into())
+        );
+        call("files.removeFile", "sub/bin.dat", None).unwrap();
         assert_eq!(
             call("files.readText", "sub/note.txt", None).unwrap(),
             Some("hello".into())
