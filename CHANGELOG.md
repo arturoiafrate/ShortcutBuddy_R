@@ -5,6 +5,8 @@
 - Improve Buddybar typing responsiveness: saved scripts, aliases, text
   expansions and AI key state are kept in memory and refreshed after each
   edit instead of being read from the database on every keystroke.
+  Application icons are extracted by the background app-discovery worker
+  instead of during typing.
 
 ## 1.1.0 - 2026-12-27
 

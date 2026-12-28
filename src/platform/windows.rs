@@ -493,7 +493,6 @@ struct InstalledApp {
     launch: String,
     source: String,
     icon: Option<(Vec<u8>, u32, u32)>,
-    icon_loaded: bool,
 }
 
 #[derive(Default)]
@@ -7904,7 +7903,6 @@ fn open_buddybar() {
                 launch: "debug-app:notepad".into(),
                 source: "App di test".into(),
                 icon: None,
-                icon_loaded: true,
             }];
             runtime.buddybar_apps_loaded = true;
         });
@@ -7921,7 +7919,8 @@ fn open_buddybar() {
         && std::thread::Builder::new()
             .name("buddybar-app-discovery".into())
             .spawn(|| {
-                let apps = installed_apps();
+                let mut apps = installed_apps();
+                load_app_icons(&mut apps);
                 let _ = slint::invoke_from_event_loop(move || {
                     let visible = with_runtime(|runtime| {
                         runtime.buddybar_apps = apps;
@@ -9739,14 +9738,10 @@ fn refresh_buddybar_view() {
             let query = query.trim().to_lowercase();
             for app in runtime
                 .buddybar_apps
-                .iter_mut()
+                .iter()
                 .filter(|app| app.name.to_lowercase().contains(&query))
                 .take(18)
             {
-                if !app.icon_loaded {
-                    app.icon = shell_icon(&app.launch);
-                    app.icon_loaded = true;
-                }
                 targets.push(BuddybarTarget::Application(app.launch.clone()));
                 let icon = app.icon.as_ref().map(|(rgba, width, height)| {
                     let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
@@ -10759,7 +10754,6 @@ fn installed_apps() -> Vec<InstalledApp> {
                 launch,
                 source: "Microsoft Store".into(),
                 icon: None,
-                icon_loaded: false,
             });
         }
     }
@@ -10806,9 +10800,21 @@ fn collect_start_menu_apps(directory: &Path, depth: u8, apps: &mut Vec<Installed
                 launch: path.to_string_lossy().into_owned(),
                 source: "Menu Start".into(),
                 icon: None,
-                icon_loaded: false,
             });
         }
+    }
+}
+
+fn load_app_icons(apps: &mut [InstalledApp]) {
+    let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let owned = init.is_ok();
+    for app in apps {
+        if app.icon.is_none() {
+            app.icon = shell_icon(&app.launch);
+        }
+    }
+    if owned {
+        unsafe { CoUninitialize() };
     }
 }
 
