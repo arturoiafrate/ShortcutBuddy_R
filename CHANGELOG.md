@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Add a background mode for Buddybar scripts. Scripts call
+  `buddy.background(label?)` (JavaScript) or `Buddy-Background label`
+  (PowerShell) to detach from Buddybar: closing Buddybar keeps them running,
+  the execution limit becomes ten minutes instead of fifteen seconds, and up
+  to three scripts can run at once. Completion, errors and timeouts show a
+  notification whose viewer contains the full output and exit status;
+  interactive dialogs and the snippet picker are rejected in background mode,
+  and exiting ShortcutBuddy stops all background scripts.
+
 - Improve Buddybar typing responsiveness: saved scripts, aliases, text
   expansions and AI key state are kept in memory and refreshed after each
   edit instead of being read from the database on every keystroke.

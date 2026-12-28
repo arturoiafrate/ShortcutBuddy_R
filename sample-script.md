@@ -193,6 +193,7 @@ text is UTF-8.
 | Read clipboard text | `buddy.clipboard.readText()` | `Buddy-ReadClipboard` |
 | Write clipboard text | `buddy.clipboard.writeText(text)` | `Buddy-WriteClipboard text` |
 | Notification bubble | `buddy.notify(text)` | `Buddy-Notify text` |
+| Run in background | `buddy.background(label?)` | `Buddy-Background label` |
 | Pick snippet content | `buddy.snippets.pick(query?)` | `Buddy-PickSnippet "query"` |
 | Read text file | `buddy.files.readText(folder, path)` | `Buddy-ReadFile folder path` |
 | Write text file | `buddy.files.writeText(folder, path, text)` | `Buddy-WriteFile folder path text` |
@@ -210,3 +211,13 @@ text is UTF-8.
 Confirmed dialogs continue the script (`No` returns `false` and continues).
 Esc or **Annulla esecuzione** stops the script. Revoke stored API permissions
 from the script list in Settings with **Revoca permessi**.
+
+## Background work
+
+Call `buddy.background("label")` (or `Buddy-Background "label"` in PowerShell)
+before long work to detach the script. Buddybar returns immediately, the script
+keeps running when Buddybar closes, and the execution limit becomes ten
+minutes. When it finishes, fails or times out, a notification opens the full
+output and exit status in the viewer. Up to three background scripts run at
+once; dialogs and the snippet picker are rejected in background mode, and
+exiting ShortcutBuddy stops every background script.

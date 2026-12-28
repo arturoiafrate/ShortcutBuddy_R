@@ -120,6 +120,61 @@ fn synchronous_and_asynchronous_runaways_are_stopped() {
 }
 
 #[test]
+fn background_mode_switches_to_the_background_timeout_and_requires_approval() {
+    let host = |operation: &str, _: Option<&str>| -> Result<Option<String>, String> {
+        if operation == "background" {
+            Ok(None)
+        } else {
+            Err("unexpected host call".into())
+        }
+    };
+    let binary = Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r"));
+    let cancelled = AtomicBool::new(false);
+    let timeout = Some(Duration::from_millis(700));
+    let slow_background = bridge::invoke_worker_with_options(
+        binary,
+        "export async function main() { buddy.background('job'); function repeat() { Promise.resolve().then(repeat); } repeat(); await new Promise(() => {}); }",
+        &[],
+        &cancelled,
+        true,
+        "js",
+        timeout,
+        host,
+    )
+    .unwrap();
+    assert!(slow_background.timed_out, "{:?}", slow_background.text);
+    assert_eq!(slow_background.exit_code, None);
+
+    let short_inline = bridge::invoke_worker_with_options(
+        binary,
+        "export function main() { let total = 0; for (let i = 0; i < 50000; i += 1) { total += i; } return 0; }",
+        &[],
+        &cancelled,
+        true,
+        "js",
+        Some(Duration::from_millis(1)),
+        host,
+    )
+    .unwrap();
+    assert!(!short_inline.timed_out, "{:?}", short_inline.text);
+    assert_eq!(short_inline.exit_code, Some(0));
+
+    let unapproved = bridge::invoke_worker_with_options(
+        binary,
+        "export function main() { buddy.background(); return 0; }",
+        &[],
+        &cancelled,
+        false,
+        "js",
+        None,
+        host,
+    )
+    .unwrap();
+    assert_eq!(unapproved.exit_code, Some(1));
+    assert!(unapproved.text.contains("Authorize"), "{}", unapproved.text);
+}
+
+#[test]
 fn bridge_serializes_output_and_only_approved_scripts_can_call_the_host() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_shortcutbuddy-r"))
         .arg("--buddybar-script-worker")

@@ -226,6 +226,16 @@ entered text; `buddy.dialogs.password(text)` masks the input and returns it
 without logging or storing it; `buddy.dialogs.choice(text, options)` returns the
 chosen option. Prompts allow up to 500 characters, choices 2–20 options, and
 text or password answers up to 4096 characters.
+A script can detach itself into the background by calling
+`buddy.background(label?)` (JavaScript) or `Buddy-Background label` (PowerShell)
+before doing long work. Buddybar shows that the script is running in the
+background; closing Buddybar no longer cancels it, and the execution limit
+becomes ten minutes instead of fifteen seconds. Up to three background scripts
+can run at once. When a background script finishes, fails or reaches the time
+limit, a notification appears; click it to see the full output and exit status
+in the viewer. Interactive dialogs and the snippet picker are unavailable in
+background mode and return an error, while clipboard, file, notification and
+snippet APIs keep working. Exiting ShortcutBuddy stops all background scripts.
 PowerShell scripts require PowerShell 7 (`pwsh`) and run separately from the
 JavaScript engine. The script editor switches between JavaScript and PowerShell
 7, updates the starter template and shows the trusted-code warning. PowerShell

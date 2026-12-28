@@ -672,6 +672,33 @@ fn run_command(request: Value) -> Value {
             close_notification_viewer();
             ok_with(Value::Null)
         }
+        "background-complete" => {
+            let token = with_runtime(|runtime| {
+                runtime.background_jobs.last().map(|job| job.cancel.clone())
+            });
+            match token {
+                Some(token) => {
+                    let exit_code = request["exit_code"]
+                        .as_u64()
+                        .map(|code| code as u32)
+                        .unwrap_or(0);
+                    let text = request["text"]
+                        .as_str()
+                        .unwrap_or("background done")
+                        .to_owned();
+                    finish_script_run(
+                        &token,
+                        Ok(shell::Output {
+                            text,
+                            exit_code: Some(exit_code),
+                            truncated: false,
+                        }),
+                    );
+                    ok_with(Value::Null)
+                }
+                None => json!({"ok": false, "error": "no background job"}),
+            }
+        }
         "ai-respond" => {
             let requested = request["index"].as_u64().map(|value| value as usize);
             let token = with_runtime(|runtime| {
@@ -1545,6 +1572,7 @@ fn snapshot() -> Value {
             "buddybar_scripts_enabled": runtime.settings.buddybar_scripts_enabled,
             "buddybar_script_prefix": runtime.settings.buddybar_script_prefix,
             "buddybar_completion": completion,
+            "background_jobs": runtime.background_jobs.iter().map(|job| if job.label.is_empty() { job.name.clone() } else { job.label.clone() }).collect::<Vec<_>>(),
             "buddybar_script_consent": runtime.buddybar_pending_script.as_ref().map(|pending| pending.name.as_str()),
             "buddybar_script_folders": runtime.buddybar_pending_script.as_ref().map(|pending| &pending.folders),
             "notification_visible": notification.is_some(),

@@ -1765,6 +1765,24 @@ function Test-BuddybarMode {
         Invoke-Action $app 'buddybar-query' @{ text = '.bw arg' } | Out-Null
         $s = Get-State $app
         Assert-True ($s.runtime.buddybar_result_count -eq 0 -and $s.debug.script_runs.Count -eq ($aliasRuns + 2)) 'deleting a script removes its alias'
+
+        Invoke-Action $app 'settings-new-script' | Out-Null
+        Invoke-Action $app 'settings-save-script' @{ text = 'bg'; text2 = "export function main() { buddy.background('debug job'); return 0; }" } | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.run bg' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        Invoke-Action $app 'buddybar-script-approve' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.background_jobs -contains 'debug job' -and $s.runtime.buddybar_shell_output -eq 'debug job in esecuzione in background.') 'background API detaches the script from the inline slot'
+        Invoke-Action $app 'buddybar-close' | Out-Null
+        Assert-True ((Get-State $app).runtime.background_jobs -contains 'debug job') 'closing Buddybar keeps the background job running'
+        Invoke-Command $app 'background-complete' @{ exit_code = 0; text = 'lavoro finito' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.background_jobs.Count -eq 0) 'completed background job leaves the registry'
+        Assert-True ($s.runtime.notification_visible -and $s.runtime.notification_text -eq 'Script debug job completato.') 'background completion shows a notification'
+        Invoke-Command $app 'notification-click' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_body -like "*lavoro finito*Completato.*") 'clicking the notification opens the full result'
+        Invoke-Command $app 'notification-viewer-close' | Out-Null
         Invoke-Action $app 'buddybar-close' | Out-Null
 
         Invoke-Action $app 'open-buddybar' | Out-Null

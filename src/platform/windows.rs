@@ -142,6 +142,14 @@ struct HistoryWindowState {
     entries_len: usize,
 }
 
+const BACKGROUND_JOB_LIMIT: usize = 3;
+
+struct BackgroundJob {
+    name: String,
+    label: String,
+    cancel: Arc<AtomicBool>,
+}
+
 struct MetadataCache {
     scripts: Option<Vec<crate::storage::BuddybarScript>>,
     expansions: Option<Vec<crate::storage::TextExpansion>>,
@@ -191,6 +199,7 @@ struct Runtime {
     buddybar_shell_launch_failed: bool,
     buddybar_inline_shell: Option<InlineShell>,
     buddybar_running_script_id: Option<i64>,
+    background_jobs: Vec<BackgroundJob>,
     buddybar_pending_script: Option<PendingScriptConsent>,
     buddybar_snippet_pick: Option<PendingSnippetPicker>,
     buddybar_dialog: Option<PendingDialog>,
@@ -708,6 +717,7 @@ struct Tray {
 struct ScriptNotification {
     hwnd: Option<HWND>,
     text: String,
+    detail: Option<(String, String)>,
     dpi: u32,
 }
 
@@ -1083,6 +1093,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             buddybar_shell_launch_failed: false,
             buddybar_inline_shell: None,
             buddybar_running_script_id: None,
+            background_jobs: Vec::new(),
             buddybar_pending_script: None,
             buddybar_snippet_pick: None,
             buddybar_dialog: None,
@@ -7520,6 +7531,16 @@ fn exit_application() {
     if let Some(token) = with_runtime(|runtime| runtime.ai_request.take()) {
         token.store(true, Ordering::Relaxed);
     }
+    let background = with_runtime(|runtime| {
+        runtime
+            .background_jobs
+            .drain(..)
+            .map(|job| job.cancel)
+            .collect::<Vec<_>>()
+    });
+    for token in background {
+        token.store(true, Ordering::Relaxed);
+    }
     pause_monitor();
     with_runtime(|runtime| runtime.monitor.exit());
     remove_tray();
@@ -8356,11 +8377,23 @@ fn hide_script_notification_if_text(expected: &str) {
 }
 
 fn show_script_notification(text: &str) -> Result<(), ()> {
+    show_script_notification_with_detail(text, None)
+}
+
+fn show_detailed_script_notification(summary: &str, heading: &str, body: &str) -> Result<(), ()> {
+    show_script_notification_with_detail(summary, Some((heading.to_owned(), body.to_owned())))
+}
+
+fn show_script_notification_with_detail(
+    text: &str,
+    detail: Option<(String, String)>,
+) -> Result<(), ()> {
     if ui::is_headless() {
         SCRIPT_NOTIFICATION.with(|slot| {
             *slot.borrow_mut() = Some(ScriptNotification {
                 hwnd: None,
                 text: text.to_owned(),
+                detail,
                 dpi: 96,
             });
         });
@@ -8398,6 +8431,7 @@ fn show_script_notification(text: &str) -> Result<(), ()> {
                 && unsafe { IsWindow(Some(existing)) }.as_bool()
             {
                 notification.text = text.to_owned();
+                notification.detail = detail;
                 notification.dpi = dpi;
                 return Ok(existing);
             }
@@ -8435,6 +8469,7 @@ fn show_script_notification(text: &str) -> Result<(), ()> {
             *slot = Some(ScriptNotification {
                 hwnd: Some(hwnd),
                 text: text.to_owned(),
+                detail: detail.clone(),
                 dpi,
             });
             Ok::<HWND, ()>(hwnd)
@@ -8485,7 +8520,7 @@ fn show_script_notification(text: &str) -> Result<(), ()> {
 
 fn activate_script_notification() {
     SCRIPT_NOTIFICATION_TIMER.with(|timer| timer.borrow().stop());
-    let text = SCRIPT_NOTIFICATION.with(|slot| {
+    let detail = SCRIPT_NOTIFICATION.with(|slot| {
         let mut slot = slot.borrow_mut();
         let notification = slot.as_mut()?;
         if notification.text.trim().is_empty() {
@@ -8497,12 +8532,17 @@ fn activate_script_notification() {
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
         }
-        Some(text)
+        Some(
+            notification
+                .detail
+                .take()
+                .unwrap_or_else(|| (crate::lang::t("Notifica").to_owned(), text)),
+        )
     });
-    let Some(text) = text else {
+    let Some((heading, body)) = detail else {
         return;
     };
-    open_notification_viewer(crate::lang::t("Notifica"), &text);
+    open_notification_viewer(&heading, &body);
 }
 
 fn open_notification_viewer(heading: &str, body: &str) {
@@ -11396,7 +11436,7 @@ fn start_ha_action(entity_id: String, verb: crate::home_assistant::ActionVerb) {
 }
 
 fn start_buddybar_script(id: i64, args: Vec<String>) {
-    let Some((_name, source, api_approved, language, folders, token)) = with_runtime(|runtime| {
+    let Some((name, source, api_approved, language, folders, token)) = with_runtime(|runtime| {
         if !runtime.settings.buddybar_scripts_enabled
             || matches!(runtime.buddybar_inline_shell, Some(InlineShell::Running(_)))
         {
@@ -11441,14 +11481,32 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
         runtime
             .debug
             .as_mut()
-            .map(|debug| debug.run_script(_name.clone(), args.clone()))
+            .map(|debug| debug.run_script(name.clone(), args.clone()))
     }) {
+        if source.contains("buddy.background") {
+            with_runtime(|runtime| {
+                runtime.background_jobs.push(BackgroundJob {
+                    name: name.clone(),
+                    label: "debug job".into(),
+                    cancel: token.clone(),
+                });
+                runtime.buddybar_inline_shell = Some(InlineShell::Finished(Ok(shell::Output {
+                    text: "debug job in esecuzione in background.".into(),
+                    exit_code: None,
+                    truncated: false,
+                })));
+                runtime.buddybar_running_script_id = None;
+            });
+            refresh_buddybar_view();
+            return;
+        }
         finish_inline_shell(&token, Ok(output));
         return;
     }
 
     refresh_buddybar_view();
     let worker_token = token.clone();
+    let script_name = name;
     if std::thread::Builder::new()
         .name("buddybar-script".into())
         .spawn(move || {
@@ -11467,6 +11525,61 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
                         if !api_approved {
                             return Err("Authorize this script's Buddybar APIs before using them."
                                 .into());
+                        }
+                        if operation == "background" {
+                            let label = data.unwrap_or("").trim();
+                            if label.chars().count() > 80
+                                || label.chars().any(char::is_control)
+                            {
+                                return Err("Invalid background label.".into());
+                            }
+                            let label = label.to_owned();
+                            with_runtime(|runtime| -> Result<(), String> {
+                                if runtime
+                                    .background_jobs
+                                    .iter()
+                                    .any(|job| Arc::ptr_eq(&job.cancel, &host_token))
+                                {
+                                    return Ok(());
+                                }
+                                if runtime.background_jobs.len() >= BACKGROUND_JOB_LIMIT {
+                                    return Err(crate::lang::t(
+                                        "Troppi script in esecuzione in background.",
+                                    )
+                                    .to_owned());
+                                }
+                                runtime.background_jobs.push(BackgroundJob {
+                                    name: script_name.clone(),
+                                    label: label.clone(),
+                                    cancel: host_token.clone(),
+                                });
+                                let message = if label.is_empty() {
+                                    crate::lang::tf(
+                                        "Script {} in esecuzione in background.",
+                                        std::slice::from_ref(&script_name),
+                                    )
+                                } else {
+                                    crate::lang::tf(
+                                        "{} in esecuzione in background.",
+                                        std::slice::from_ref(&label),
+                                    )
+                                };
+                                if let Some(InlineShell::Running(current)) =
+                                    &runtime.buddybar_inline_shell
+                                    && Arc::ptr_eq(current, &host_token)
+                                {
+                                    runtime.buddybar_inline_shell =
+                                        Some(InlineShell::Finished(Ok(shell::Output {
+                                            text: message,
+                                            exit_code: None,
+                                            truncated: false,
+                                        })));
+                                    runtime.buddybar_running_script_id = None;
+                                }
+                                Ok(())
+                            })?;
+                            on_ui_thread(refresh_buddybar_view);
+                            return Ok(None);
                         }
                         if operation.starts_with("files.") {
                             return script_files::handle(&folders, operation, data);
@@ -11572,18 +11685,30 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
                         await_host_response(&host_token, &receiver)
                     },
                 ) {
-                    Ok(output) => shell::Output {
-                        text: if output.missing_pwsh {
+                    Ok(output) => {
+                        let text = if output.missing_pwsh {
                             crate::lang::t(
                                 "PowerShell 7 non disponibile. Installa pwsh per eseguire questo script.",
                             )
                             .to_owned()
+                        } else if output.timed_out {
+                            let mut text = output.text;
+                            if !text.trim().is_empty() && !text.ends_with('\n') {
+                                text.push('\n');
+                            }
+                            text.push_str(crate::lang::t(
+                                "Tempo massimo di esecuzione superato.",
+                            ));
+                            text
                         } else {
                             output.text
-                        },
-                        exit_code: output.exit_code,
-                        truncated: false,
-                    },
+                        };
+                        shell::Output {
+                            text,
+                            exit_code: output.exit_code,
+                            truncated: false,
+                        }
+                    }
                     Err(_) => shell::Output {
                         text: crate::lang::t("Impossibile avviare lo script.").into(),
                         exit_code: Some(1),
@@ -11591,7 +11716,7 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
                     },
                 },
             );
-            on_ui_thread(move || finish_inline_shell(&worker_token, result));
+            on_ui_thread(move || finish_script_run(&worker_token, result));
         })
         .is_err()
     {
@@ -11604,6 +11729,56 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
             }),
         );
     }
+}
+
+fn finish_script_run(token: &Arc<AtomicBool>, result: Result<shell::Output, ()>) {
+    let job = with_runtime(|runtime| {
+        runtime
+            .background_jobs
+            .iter()
+            .position(|job| Arc::ptr_eq(&job.cancel, token))
+            .map(|index| runtime.background_jobs.remove(index))
+    });
+    let Some(job) = job else {
+        finish_inline_shell(token, result);
+        return;
+    };
+    let display = if job.label.is_empty() {
+        job.name.clone()
+    } else {
+        job.label.clone()
+    };
+    let (heading, body, summary) = match &result {
+        Ok(output) => {
+            let mut details = String::new();
+            if !output.text.trim().is_empty() {
+                details.push_str(output.text.trim_end());
+                details.push('\n');
+            }
+            let status = match output.exit_code {
+                Some(0) => crate::lang::t("Completato.").to_owned(),
+                Some(code) => crate::lang::tf("Terminato con codice {}.", &[code.to_string()]),
+                None => crate::lang::t("Tempo massimo di esecuzione superato.").to_owned(),
+            };
+            details.push_str(&status);
+            let summary = if output.exit_code == Some(0) {
+                crate::lang::tf("Script {} completato.", std::slice::from_ref(&display))
+            } else {
+                crate::lang::tf(
+                    "Script {} terminato: {}",
+                    &[display.clone(), status.clone()],
+                )
+            };
+            (display.clone(), details, summary)
+        }
+        Err(_) => (
+            display.clone(),
+            crate::lang::t("Impossibile avviare lo script.").to_owned(),
+            crate::lang::tf("Script {} non avviato.", std::slice::from_ref(&display)),
+        ),
+    };
+    let summary: String = summary.chars().take(250).collect();
+    let _ = show_detailed_script_notification(&summary, &heading, &body);
 }
 
 fn finish_inline_shell(token: &Arc<AtomicBool>, result: Result<shell::Output, ()>) {

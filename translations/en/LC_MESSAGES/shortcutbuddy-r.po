@@ -1159,3 +1159,32 @@ msgstr "Permission denied: the process requires higher privileges."
 
 msgid "Impossibile terminare il processo."
 msgstr "Could not terminate the process."
+msgid "Troppi script in esecuzione in background."
+msgstr "Too many scripts are running in the background."
+
+msgid "Script {} in esecuzione in background."
+msgstr "Script {} is running in the background."
+
+msgid "{} in esecuzione in background."
+msgstr "{} is running in the background."
+
+msgid "Tempo massimo di esecuzione superato."
+msgstr "Maximum execution time exceeded."
+
+msgid "Completato."
+msgstr "Completed."
+
+msgid "Terminato con codice {}."
+msgstr "Exited with code {}."
+
+msgid "Script {} completato."
+msgstr "Script {} completed."
+
+msgid "Script {} terminato: {}"
+msgstr "Script {} finished: {}"
+
+msgid "Script {} non avviato."
+msgstr "Script {} could not start."
+
+msgid "Script {}"
+msgstr "Script {}"

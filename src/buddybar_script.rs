@@ -45,6 +45,7 @@ const REQUEST_LIMIT: u64 = 256 * 1024;
 const BRIDGE_LIMIT: u64 = 8 * 1024 * 1024;
 const OUTPUT_LIMIT: usize = 64 * 1024;
 const WORKER_TIMEOUT: Duration = Duration::from_secs(15);
+const BACKGROUND_TIMEOUT: Duration = Duration::from_secs(600);
 // Outside main(args)'s exit-code range, for the future console to recognize.
 const WORKER_TIMEOUT_EXIT_CODE: u32 = 256;
 const PWSH_MISSING_MARKER: &str = "__BUDDYBAR_PWSH_MISSING__";
@@ -59,6 +60,8 @@ struct Request {
     api_approved: bool,
     #[serde(default)]
     language: String,
+    #[serde(default)]
+    background_timeout_ms: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -68,6 +71,7 @@ struct WorkerRequest<'a> {
     bridge: bool,
     api_approved: bool,
     language: &'a str,
+    background_timeout_ms: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -91,12 +95,14 @@ struct BridgeResponse {
 struct BridgeState {
     approved: bool,
     waiting_for_host: Arc<AtomicBool>,
+    background: Arc<AtomicBool>,
 }
 
 pub(crate) struct WorkerOutput {
     pub(crate) text: String,
     pub(crate) exit_code: Option<u32>,
     pub(crate) missing_pwsh: bool,
+    pub(crate) timed_out: bool,
 }
 
 pub(crate) fn parse_command(query: &str, prefix: &str) -> Option<Result<Vec<String>, ()>> {
@@ -234,6 +240,29 @@ pub(crate) fn invoke_worker_language_with_binary(
     cancelled: &AtomicBool,
     api_approved: bool,
     language: &str,
+    host: impl FnMut(&str, Option<&str>) -> Result<Option<String>, String> + Send + 'static,
+) -> io::Result<WorkerOutput> {
+    invoke_worker_with_options(
+        binary,
+        source,
+        args,
+        cancelled,
+        api_approved,
+        language,
+        None,
+        host,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn invoke_worker_with_options(
+    binary: &Path,
+    source: &str,
+    args: &[String],
+    cancelled: &AtomicBool,
+    api_approved: bool,
+    language: &str,
+    background_timeout: Option<Duration>,
     mut host: impl FnMut(&str, Option<&str>) -> Result<Option<String>, String> + Send + 'static,
 ) -> io::Result<WorkerOutput> {
     let mut request = serde_json::to_vec(&WorkerRequest {
@@ -242,6 +271,7 @@ pub(crate) fn invoke_worker_language_with_binary(
         bridge: true,
         api_approved,
         language,
+        background_timeout_ms: background_timeout.map(|timeout| timeout.as_millis() as u64),
     })
     .map_err(io::Error::other)?;
     if request.len() as u64 > REQUEST_LIMIT {
@@ -256,6 +286,31 @@ pub(crate) fn invoke_worker_language_with_binary(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    // Closing this handle (including on host exit) terminates the worker process.
+    let _job = unsafe { CreateJobObjectW(None, PCWSTR::null()) }
+        .ok()
+        .and_then(|handle| {
+            let job = unsafe { OwnedHandle::from_raw_handle(handle.0) };
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ready = unsafe {
+                SetInformationJobObject(
+                    HANDLE(job.as_raw_handle()),
+                    JobObjectExtendedLimitInformation,
+                    std::ptr::from_ref(&limits).cast(),
+                    std::mem::size_of_val(&limits) as u32,
+                )
+            }
+            .is_ok()
+                && unsafe {
+                    AssignProcessToJobObject(
+                        HANDLE(job.as_raw_handle()),
+                        HANDLE(child.as_raw_handle()),
+                    )
+                }
+                .is_ok();
+            ready.then_some(job)
+        });
     request.push(b'\n');
     let mut stdin = child
         .stdin
@@ -342,6 +397,7 @@ pub(crate) fn invoke_worker_language_with_binary(
             text: String::new(),
             exit_code: Some(1),
             missing_pwsh: true,
+            timed_out: false,
         });
     }
     let mut text = String::from_utf8_lossy(&stdout).into_owned();
@@ -355,15 +411,29 @@ pub(crate) fn invoke_worker_language_with_binary(
         text,
         exit_code: if timed_out { None } else { exit_code },
         missing_pwsh: false,
+        timed_out,
     })
 }
 
 pub(crate) fn run_worker() -> u8 {
+    let request = match read_request(io::stdin().lock()) {
+        Ok(request) => request,
+        Err(error) => {
+            let _ = writeln!(io::stderr(), "{error}");
+            return 1;
+        }
+    };
     // The engine cannot interrupt every native builtin or continuously queued promise job.
     // The deadline applies to this worker process, never the desktop process.
+    let background_timeout = request
+        .background_timeout_ms
+        .map(Duration::from_millis)
+        .unwrap_or(BACKGROUND_TIMEOUT);
     let (finished, deadline) = mpsc::channel::<()>();
     let waiting_for_host = Arc::new(AtomicBool::new(false));
+    let background = Arc::new(AtomicBool::new(false));
     let waiting = waiting_for_host.clone();
+    let background_flag = background.clone();
     let watchdog = thread::spawn(move || {
         let mut active = Duration::ZERO;
         let mut last = Instant::now();
@@ -375,7 +445,12 @@ pub(crate) fn run_worker() -> u8 {
                 active += now.duration_since(last);
             }
             last = now;
-            if active >= WORKER_TIMEOUT {
+            let timeout = if background_flag.load(Ordering::Relaxed) {
+                background_timeout
+            } else {
+                WORKER_TIMEOUT
+            };
+            if active >= timeout {
                 // Do not wait on stdout/stderr locks or pipes when terminating a stalled worker.
                 unsafe {
                     let _ = TerminateProcess(GetCurrentProcess(), WORKER_TIMEOUT_EXIT_CODE);
@@ -385,25 +460,19 @@ pub(crate) fn run_worker() -> u8 {
         }
     });
 
-    let exit_code = match read_request(io::stdin().lock()) {
-        Ok(request) => {
-            let result = if request.language == "ps" {
-                execute_pwsh(&request, waiting_for_host).map_err(truncate_error)
-            } else {
-                execute(&request, waiting_for_host)
-                    .map_err(|error| truncate_error(error.to_string()))
-            };
-            match result {
-                Ok(exit_code) => exit_code,
-                Err(error) => {
-                    let _ = writeln!(io::stderr(), "{error}");
-                    1
-                }
+    let exit_code = {
+        let result = if request.language == "ps" {
+            execute_pwsh(&request, waiting_for_host, background).map_err(truncate_error)
+        } else {
+            execute(&request, waiting_for_host, background)
+                .map_err(|error| truncate_error(error.to_string()))
+        };
+        match result {
+            Ok(exit_code) => exit_code,
+            Err(error) => {
+                let _ = writeln!(io::stderr(), "{error}");
+                1
             }
-        }
-        Err(error) => {
-            let _ = writeln!(io::stderr(), "{error}");
-            1
         }
     };
     let _ = io::stdout().flush();
@@ -430,7 +499,11 @@ fn truncate_error(mut message: String) -> String {
     message
 }
 
-fn execute(request: &Request, waiting_for_host: Arc<AtomicBool>) -> JsResult<u8> {
+fn execute(
+    request: &Request,
+    waiting_for_host: Arc<AtomicBool>,
+    background: Arc<AtomicBool>,
+) -> JsResult<u8> {
     let mut context = Context::builder()
         .module_loader(Rc::new(IdleModuleLoader))
         .build()?;
@@ -442,6 +515,7 @@ fn execute(request: &Request, waiting_for_host: Arc<AtomicBool>) -> JsResult<u8>
         context.insert_data(BridgeState {
             approved: request.api_approved,
             waiting_for_host,
+            background,
         });
         let clipboard = ObjectInitializer::new(&mut context)
             .function(
@@ -548,6 +622,11 @@ fn execute(request: &Request, waiting_for_host: Arc<AtomicBool>) -> JsResult<u8>
                 boa_engine::property::Attribute::empty(),
             )
             .function(NativeFunction::from_fn_ptr(notify), js_string!("notify"), 1)
+            .function(
+                NativeFunction::from_fn_ptr(background_api),
+                js_string!("background"),
+                1,
+            )
             .build();
         context.register_global_property(
             js_string!("buddy"),
@@ -660,6 +739,7 @@ fn call_host(operation: &str, data: Option<String>, context: &mut Context) -> Js
             .into());
     };
     let waiting = state.waiting_for_host.clone();
+    let background = state.background.clone();
     waiting.store(true, Ordering::Relaxed);
     send_event(&BridgeEvent::Call {
         operation: operation.into(),
@@ -682,6 +762,9 @@ fn call_host(operation: &str, data: Option<String>, context: &mut Context) -> Js
         .map_err(|_| JsNativeError::error().with_message("Invalid Buddybar response."))?;
     if let Some(error) = response.error {
         return Err(JsNativeError::error().with_message(error).into());
+    }
+    if operation == "background" {
+        background.store(true, Ordering::Relaxed);
     }
     Ok(response.value.map_or(JsValue::null(), |value| {
         JsValue::from(JsString::from(value.as_str()))
@@ -716,6 +799,27 @@ fn notify(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsVa
             .into());
     }
     call_host("notify", Some(text), context)
+}
+
+fn background_api(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let label = match args.first() {
+        None => String::new(),
+        Some(value) if value.is_null_or_undefined() => String::new(),
+        Some(value) if value.is_string() => value.to_string(context)?.to_std_string_escaped(),
+        Some(_) => {
+            return Err(JsNativeError::typ()
+                .with_message("Background label must be a string.")
+                .into());
+        }
+    };
+    if label.chars().count() > 80 || label.chars().any(char::is_control) {
+        return Err(JsNativeError::range()
+            .with_message(
+                "Background label must be at most 80 characters without control characters.",
+            )
+            .into());
+    }
+    call_host("background", Some(label), context)
 }
 
 fn pick_snippet(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
@@ -1023,6 +1127,7 @@ function Invoke-BuddyBridge([string]$Operation, $Data) {
 function Buddy-ReadClipboard { return Invoke-BuddyBridge 'clipboard.readText' $null }
 function Buddy-WriteClipboard([string]$Text) { Invoke-BuddyBridge 'clipboard.writeText' $Text | Out-Null }
 function Buddy-Notify([string]$Text) { Invoke-BuddyBridge 'notify' $Text | Out-Null }
+function Buddy-Background([string]$Label = '') { Invoke-BuddyBridge 'background' $Label | Out-Null }
 function Buddy-PickSnippet([string]$Query) {
   if ($PSBoundParameters.ContainsKey('Query')) { return Invoke-BuddyBridge 'snippets.pick' $Query }
   return Invoke-BuddyBridge 'snippets.pick' $null
@@ -1111,6 +1216,7 @@ fn handle_pwsh_bridge(
     stream: TcpStream,
     token: &str,
     waiting_for_host: &Arc<AtomicBool>,
+    background: &Arc<AtomicBool>,
 ) -> io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
@@ -1134,6 +1240,7 @@ fn handle_pwsh_bridge(
                 error: Some("Invalid bridge token.".into()),
             },
             Ok(request) => {
+                let is_background = request.operation == "background";
                 let data = match request.data {
                     None | Some(serde_json::Value::Null) => Ok(None),
                     Some(serde_json::Value::String(text)) => Ok(Some(text)),
@@ -1169,7 +1276,12 @@ fn handle_pwsh_bridge(
                     result
                 });
                 match result {
-                    Ok(value) => BridgeResponse { value, error: None },
+                    Ok(value) => {
+                        if is_background {
+                            background.store(true, Ordering::Relaxed);
+                        }
+                        BridgeResponse { value, error: None }
+                    }
                     Err(error) => BridgeResponse {
                         value: None,
                         error: Some(error),
@@ -1187,7 +1299,11 @@ fn handle_pwsh_bridge(
     writer.flush()
 }
 
-fn execute_pwsh(request: &Request, waiting_for_host: Arc<AtomicBool>) -> Result<u8, String> {
+fn execute_pwsh(
+    request: &Request,
+    waiting_for_host: Arc<AtomicBool>,
+    background: Arc<AtomicBool>,
+) -> Result<u8, String> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|error| error.to_string())?;
     listener
         .set_nonblocking(true)
@@ -1284,7 +1400,7 @@ fn execute_pwsh(request: &Request, waiting_for_host: Arc<AtomicBool>) -> Result<
         }
         match listener.accept() {
             Ok((stream, _)) => {
-                let _ = handle_pwsh_bridge(stream, &token, &waiting_for_host);
+                let _ = handle_pwsh_bridge(stream, &token, &waiting_for_host, &background);
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(10));
