@@ -263,6 +263,9 @@ struct Runtime {
     history_search_focused: bool,
     cache: HistoryCache,
     cache_loaded: bool,
+    cache_loading: bool,
+    cache_load_seq: u64,
+    cache_reload_after_load: bool,
     history_query: String,
     history_selected: usize,
     history_matches: Vec<usize>,
@@ -1128,6 +1131,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             history_search_focused: false,
             cache: HistoryCache::default(),
             cache_loaded: false,
+            cache_loading: false,
+            cache_load_seq: 0,
+            cache_reload_after_load: false,
             history_query: String::new(),
             history_selected: 0,
             history_matches: Vec::new(),
@@ -1192,6 +1198,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         })
     });
 
+    if !debug_active {
+        with_runtime(ensure_history_cache);
+    }
     if debug_active {
         #[cfg(debug_assertions)]
         if let Some(config) = debug_config {
@@ -2859,7 +2868,7 @@ fn step_settings_limit(kind: LimitKind, delta: i32) {
                 runtime.settings_error.clear();
                 runtime.settings_pending_limit = None;
                 LimitStepOutcome::Applied {
-                    reload_cache: runtime.cache_loaded,
+                    reload_cache: runtime.cache_loaded || runtime.cache_loading,
                 }
             }
             Err(_) => {
@@ -2870,7 +2879,7 @@ fn step_settings_limit(kind: LimitKind, delta: i32) {
     });
     if let LimitStepOutcome::Applied { reload_cache } = outcome {
         if reload_cache {
-            let _ = with_runtime(reload_history_cache);
+            with_runtime(mark_history_cache_stale);
         }
         if with_runtime(|runtime| runtime.history_visible) {
             update_history_view();
@@ -2914,8 +2923,8 @@ fn confirm_settings_limit() {
         }
     });
     if applied {
-        if with_runtime(|runtime| runtime.cache_loaded) {
-            let _ = with_runtime(reload_history_cache);
+        if with_runtime(|runtime| runtime.cache_loaded || runtime.cache_loading) {
+            with_runtime(mark_history_cache_stale);
         }
         if with_runtime(|runtime| runtime.history_visible) {
             update_history_view();
@@ -4784,8 +4793,8 @@ fn import_snippet_backup() {
         let added = pending.len();
         if !pending.is_empty() {
             runtime.history.insert_snippets(&pending)?;
-            if runtime.cache_loaded && reload_history_cache(runtime).is_err() {
-                runtime.cache_loaded = false;
+            if runtime.cache_loaded || runtime.cache_loading {
+                mark_history_cache_stale(runtime);
             }
         }
         Ok((added, skipped))
@@ -7824,13 +7833,8 @@ fn resume_capture() {
 
 fn open_history() {
     capture_history_destination(app_foreground());
-    let loaded = with_runtime(|runtime| {
-        if !runtime.cache_loaded {
-            let entries = runtime.history.entries()?;
-            let snippets = runtime.history.snippets()?;
-            runtime.cache = HistoryCache::new(entries, snippets);
-            runtime.cache_loaded = true;
-        }
+    let (action, overlay_hwnd) = with_runtime(|runtime| {
+        ensure_history_cache(runtime);
         if let Ok(now) = crate::storage::unix_time_seconds() {
             let retention = runtime.settings.clipboard_rules().retention_seconds;
             runtime
@@ -7839,7 +7843,11 @@ fn open_history() {
         }
         runtime.history_query.clear();
         runtime.snippet_query.clear();
-        runtime.history_selected = runtime.cache.first_unpinned_entry();
+        runtime.history_selected = if runtime.cache_loaded {
+            runtime.cache.first_unpinned_entry()
+        } else {
+            0
+        };
         runtime.snippet_selected = 0;
         runtime.snippet_mode = false;
         runtime.history_search_open = false;
@@ -7854,15 +7862,8 @@ fn open_history() {
         runtime.history_visible = true;
         runtime.history_activating = true;
         refresh_history_filters(runtime);
-        Ok::<_, rusqlite::Error>((runtime.session.cancel(), runtime.overlay_hwnd))
+        (runtime.session.cancel(), runtime.overlay_hwnd)
     });
-    let (action, overlay_hwnd) = match loaded {
-        Ok(state) => state,
-        Err(_) => {
-            eprintln!("[clipboard] could not load manager entries");
-            return;
-        }
-    };
     dispatch(action, overlay_hwnd);
     ui::set_snippet_editor(false, false, "", "", "", "");
     update_history_view();
@@ -7937,14 +7938,11 @@ fn open_buddybar() {
     {
         with_runtime(|runtime| runtime.buddybar_apps_loading = false);
     }
-    let loaded = with_runtime(|runtime| {
+    let (action, overlay_hwnd) = with_runtime(|runtime| {
         reset_ha_fetch_state(runtime);
         runtime.ha_feedback.clear();
-        if !runtime.cache_loaded {
-            runtime.cache =
-                HistoryCache::new(runtime.history.entries()?, runtime.history.snippets()?);
-            runtime.cache_loaded = true;
-        } else if let Ok(now) = crate::storage::unix_time_seconds() {
+        ensure_history_cache(runtime);
+        if let Ok(now) = crate::storage::unix_time_seconds() {
             let retention = runtime.settings.clipboard_rules().retention_seconds;
             runtime
                 .cache
@@ -7957,15 +7955,8 @@ fn open_buddybar() {
         runtime.buddybar_targets.clear();
         reset_kill_processes(runtime);
         let action = runtime.session.cancel();
-        Ok::<_, rusqlite::Error>((action, runtime.overlay_hwnd))
+        (action, runtime.overlay_hwnd)
     });
-    let (action, overlay_hwnd) = match loaded {
-        Ok(state) => state,
-        Err(_) => {
-            eprintln!("[buddybar] could not load search data");
-            return;
-        }
-    };
     dispatch(action, overlay_hwnd);
     refresh_buddybar_view();
     if !ui::show_buddybar() {
@@ -11599,6 +11590,101 @@ fn finish_inline_shell(token: &Arc<AtomicBool>, result: Result<shell::Output, ()
 fn refresh_history_filters(runtime: &mut Runtime) {
     runtime.history_matches = runtime.cache.filter_entries(&runtime.history_query);
     runtime.snippet_matches = runtime.cache.filter_snippets(&runtime.snippet_query);
+}
+
+fn history_cache_snapshot(
+    history: &History,
+) -> rusqlite::Result<(Vec<crate::storage::Entry>, Vec<Snippet>)> {
+    Ok((history.entries()?, history.snippets()?))
+}
+
+fn ensure_history_cache(runtime: &mut Runtime) {
+    if runtime.cache_loaded || runtime.cache_loading {
+        return;
+    }
+    #[cfg(debug_assertions)]
+    if runtime.debug.is_some() {
+        if let Ok((entries, snippets)) = history_cache_snapshot(&runtime.history) {
+            runtime.cache = HistoryCache::new(entries, snippets);
+            runtime.cache_loaded = true;
+            refresh_history_filters(runtime);
+        }
+        return;
+    }
+    let Some(writer) = runtime.writer.as_ref() else {
+        return;
+    };
+    runtime.cache_load_seq = runtime.cache_load_seq.wrapping_add(1);
+    let seq = runtime.cache_load_seq;
+    let queued = writer.try_enqueue(move |history| {
+        let result = history_cache_snapshot(history);
+        queue_writer_completion(move || finish_history_cache_load(seq, result));
+    });
+    if queued {
+        runtime.cache_loading = true;
+        schedule_writer_drain();
+    }
+}
+
+fn finish_history_cache_load(
+    seq: u64,
+    result: rusqlite::Result<(Vec<crate::storage::Entry>, Vec<Snippet>)>,
+) {
+    let installed = with_runtime(|runtime| {
+        if runtime.cache_load_seq != seq || !runtime.cache_loading {
+            return false;
+        }
+        runtime.cache_loading = false;
+        if runtime.cache_reload_after_load {
+            runtime.cache_reload_after_load = false;
+            ensure_history_cache(runtime);
+            return false;
+        }
+        match result {
+            Ok((entries, snippets)) => {
+                runtime.cache = HistoryCache::new(entries, snippets);
+                runtime.cache_loaded = true;
+                refresh_history_filters(runtime);
+                if runtime.history_visible
+                    && runtime.history_query.is_empty()
+                    && !runtime.snippet_mode
+                {
+                    runtime.history_selected = runtime.cache.first_unpinned_entry();
+                } else {
+                    runtime.history_selected = runtime
+                        .history_selected
+                        .min(runtime.history_matches.len().saturating_sub(1));
+                }
+                runtime.snippet_selected = runtime
+                    .snippet_selected
+                    .min(runtime.snippet_matches.len().saturating_sub(1));
+                true
+            }
+            Err(_) => {
+                eprintln!("[clipboard] could not load manager entries");
+                false
+            }
+        }
+    });
+    if !installed {
+        return;
+    }
+    let (history_visible, buddybar_visible) =
+        with_runtime(|runtime| (runtime.history_visible, runtime.buddybar_visible));
+    if history_visible {
+        update_history_view();
+    }
+    if buddybar_visible {
+        refresh_buddybar_view();
+    }
+}
+
+fn mark_history_cache_stale(runtime: &mut Runtime) {
+    if runtime.cache_loading {
+        runtime.cache_reload_after_load = true;
+    } else if runtime.cache_loaded && reload_history_cache(runtime).is_err() {
+        runtime.cache_loaded = false;
+    }
 }
 
 fn reload_history_cache(runtime: &mut Runtime) -> rusqlite::Result<()> {

@@ -6,7 +6,10 @@
   expansions and AI key state are kept in memory and refreshed after each
   edit instead of being read from the database on every keystroke.
   Application icons are extracted by the background app-discovery worker
-  instead of during typing.
+  instead of during typing. The clipboard history cache is loaded in the
+  background at startup through the database writer queue, so opening the
+  clipboard manager or Buddybar no longer reads and decrypts every entry on
+  the UI thread.
 
 ## 1.1.0 - 2026-12-27
 
