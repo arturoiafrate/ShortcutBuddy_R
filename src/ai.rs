@@ -308,6 +308,25 @@ pub(crate) fn error_title() -> &'static str {
 }
 
 #[cfg(windows)]
+fn http_agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::config::Config::builder()
+            .https_only(true)
+            .http_status_as_error(false)
+            .timeout_global(Some(TIMEOUT))
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .provider(ureq::tls::TlsProvider::NativeTls)
+                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                    .build(),
+            )
+            .build()
+            .new_agent()
+    })
+}
+
+#[cfg(windows)]
 pub(crate) fn ask(
     provider: AiProvider,
     api_key: &str,
@@ -315,18 +334,7 @@ pub(crate) fn ask(
     session: Option<&str>,
     question: &str,
 ) -> Result<AiAnswer, AiError> {
-    let config = ureq::config::Config::builder()
-        .https_only(true)
-        .http_status_as_error(false)
-        .timeout_global(Some(TIMEOUT))
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .provider(ureq::tls::TlsProvider::NativeTls)
-                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                .build(),
-        )
-        .build();
-    let agent = config.new_agent();
+    let agent = http_agent();
     let body = request_body(provider, model, question);
     let mut request = agent.post(endpoint(provider));
     for (name, value) in provider_headers(provider, api_key, session) {

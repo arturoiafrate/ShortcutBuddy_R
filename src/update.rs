@@ -43,18 +43,26 @@ pub(crate) fn parse_latest_release(body: &str, current_version: &str) -> Result<
 }
 
 #[cfg(windows)]
+fn http_agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::config::Config::builder()
+            .https_only(true)
+            .timeout_global(Some(Duration::from_secs(8)))
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .provider(ureq::tls::TlsProvider::NativeTls)
+                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                    .build(),
+            )
+            .build()
+            .new_agent()
+    })
+}
+
+#[cfg(windows)]
 pub(crate) fn check_latest_release() -> Result<CheckResult, ()> {
-    let config = ureq::config::Config::builder()
-        .https_only(true)
-        .timeout_global(Some(Duration::from_secs(8)))
-        .tls_config(
-            ureq::tls::TlsConfig::builder()
-                .provider(ureq::tls::TlsProvider::NativeTls)
-                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                .build(),
-        )
-        .build();
-    let agent = config.new_agent();
+    let agent = http_agent();
     let mut response = match agent
         .get(LATEST_RELEASE_API)
         .header("Accept", "application/vnd.github+json")

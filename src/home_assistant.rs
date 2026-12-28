@@ -636,13 +636,30 @@ fn read_status_body(
 }
 
 #[cfg(windows)]
+fn cached_agent(timeout: Duration) -> ureq::Agent {
+    static INTERNAL: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    static EXTERNAL: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    if timeout == INTERNAL_TIMEOUT {
+        INTERNAL
+            .get_or_init(|| build_agent(INTERNAL_TIMEOUT))
+            .clone()
+    } else if timeout == EXTERNAL_TIMEOUT {
+        EXTERNAL
+            .get_or_init(|| build_agent(EXTERNAL_TIMEOUT))
+            .clone()
+    } else {
+        build_agent(timeout)
+    }
+}
+
+#[cfg(windows)]
 fn with_fallback<T>(
     targets: &[Endpoint],
     call: impl Fn(&ureq::Agent, &str) -> Result<T, HaError>,
 ) -> Result<(T, String), HaError> {
     let mut last = HaError::Network;
     for endpoint in targets {
-        let agent = build_agent(endpoint.timeout);
+        let agent = cached_agent(endpoint.timeout);
         match call(&agent, &endpoint.url) {
             Ok(value) => return Ok((value, endpoint.url.clone())),
             Err(error @ (HaError::Http { .. } | HaError::InvalidResponse)) => return Err(error),

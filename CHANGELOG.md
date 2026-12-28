@@ -12,7 +12,9 @@
   the UI thread. Clipboard image previews are decrypted and decoded on a
   worker thread; a late result is dropped if the selection changed.
   Foreground application profiles are cached in memory and invalidated on
-  catalog edits, icon updates and recorded shortcut usage.
+  catalog edits, icon updates and recorded shortcut usage. AI, Home Assistant
+  and update-check requests reuse one HTTP agent per timeout instead of
+  rebuilding the TLS configuration on every call.
 
 ## 1.1.0 - 2026-12-27
 
