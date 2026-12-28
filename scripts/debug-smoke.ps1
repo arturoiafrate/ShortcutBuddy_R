@@ -952,10 +952,10 @@ function Test-SimulatedMode {
         Send-Key $app 'Shift' 'up' | Out-Null
         Send-Key $app 'Ctrl' 'up' | Out-Null
         $s = Get-State $app
-        Assert-True ($s.runtime.history_visible -and $s.history.pinned_entries.Count -eq $pinnedHistory -and $s.history.quick_status -like 'Premi Invio per svuotare*') 'Ctrl+Shift+Delete asks before clearing history'
+        Assert-True ($s.runtime.history_visible -and $s.history.pinned_entries.Count -eq $pinnedHistory -and $s.history.clear_confirmation -eq $true) 'Ctrl+Shift+Delete asks before clearing history'
         Tap-Key $app 'Esc'
         $s = Get-State $app
-        Assert-True ($s.history.entries.Count -eq ($totalHistory - $pinnedHistory) -and $s.history.quick_status -eq '') 'Esc cancels clearing history'
+        Assert-True ($s.history.entries.Count -eq ($totalHistory - $pinnedHistory) -and $s.history.clear_confirmation -eq $false) 'Esc cancels clearing history'
         Send-Key $app 'Ctrl' 'down' | Out-Null
         Send-Key $app 'Shift' 'down' | Out-Null
         Tap-Key $app 'Delete'
@@ -1824,7 +1824,7 @@ function Test-BuddybarMode {
         Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
         Invoke-Action $app 'buddybar-script-approve' | Out-Null
         $s = Get-State $app
-        Assert-True ($s.runtime.background_jobs -contains 'debug job' -and $s.runtime.buddybar_shell_output -eq 'debug job in esecuzione in background.') 'background API detaches the script from the inline slot'
+        Assert-True ($s.runtime.background_jobs -contains 'debug job' -and $s.runtime.buddybar_visible -eq $false) 'background API detaches the script and closes Buddybar'
         Assert-True ($s.runtime.notification_visible -and $s.runtime.notification_text -eq 'Script debug job in esecuzione in background.') 'background start shows a notification'
         Invoke-Action $app 'buddybar-close' | Out-Null
         Assert-True ((Get-State $app).runtime.background_jobs -contains 'debug job') 'closing Buddybar keeps the background job running'

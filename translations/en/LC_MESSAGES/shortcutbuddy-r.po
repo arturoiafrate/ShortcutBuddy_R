@@ -268,11 +268,11 @@ msgstr "SNIPPET"
 msgid "RECENTI"
 msgstr "RECENT"
 
-msgid "· %1 elemento"
-msgstr "· %1 item"
+msgid "· {0} elemento"
+msgstr "· {0} item"
 
-msgid "· %1 elementi"
-msgstr "· %1 items"
+msgid "· {0} elementi"
+msgstr "· {0} items"
 
 msgid "Non hai ancora snippet"
 msgstr "You have no snippets yet"
@@ -370,8 +370,8 @@ msgstr "Save changes (Ctrl+S)"
 msgid "Eliminare lo snippet?"
 msgstr "Delete the snippet?"
 
-msgid "Vuoi eliminare \"%1\"? Questa azione non può essere annullata."
-msgstr "Delete \"%1\"? This action cannot be undone."
+msgid "Vuoi eliminare \"{0}\"? Questa azione non può essere annullata."
+msgstr "Delete \"{0}\"? This action cannot be undone."
 
 msgid "Elimina"
 msgstr "Delete"
@@ -481,8 +481,8 @@ msgstr "Save profile"
 msgid "Eliminare il profilo?"
 msgstr "Delete the profile?"
 
-msgid "Vuoi eliminare \"%1\"? %2 Questa azione non può essere annullata."
-msgstr "Delete \"%1\"? %2 This action cannot be undone."
+msgid "Vuoi eliminare \"{0}\"? {1} Questa azione non può essere annullata."
+msgstr "Delete \"{0}\"? {1} This action cannot be undone."
 
 msgid "Eliminare la scorciatoia?"
 msgstr "Delete the shortcut?"
@@ -961,8 +961,8 @@ msgstr "ShortcutBuddy — Choose window"
 msgid "Scegli una finestra"
 msgstr "Choose a window"
 
-msgid "Fai clic sulla finestra dell’app da escludere per «%1». Esc o clic destro annullano."
-msgstr "Click the application window to exclude for “%1”. Esc or right-click cancels."
+msgid "Fai clic sulla finestra dell’app da escludere per «{0}». Esc o clic destro annullano."
+msgstr "Click the application window to exclude for “{0}”. Esc or right-click cancels."
 
 
 msgid "Tema"
@@ -1206,3 +1206,18 @@ msgstr "Press Enter to clear the history (pinned entries stay) · Esc cancels"
 
 msgid "Impossibile svuotare la cronologia."
 msgstr "Could not clear the history."
+msgid "Copiato negli appunti"
+msgstr "Copied to clipboard"
+
+msgid "Impossibile copiare l'elemento."
+msgstr "Could not copy the item."
+msgid "filtro"
+msgstr "filter"
+msgid "Svuotare la cronologia?"
+msgstr "Clear clipboard history?"
+
+msgid "Le voci non fissate verranno eliminate. Le voci fissate restano."
+msgstr "Unpinned entries will be removed. Pinned entries stay."
+
+msgid "Svuota"
+msgstr "Clear"

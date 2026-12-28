@@ -231,9 +231,9 @@ chosen option. Prompts allow up to 500 characters, choices 2–20 options, and
 text or password answers up to 4096 characters.
 A script can detach itself into the background by calling
 `buddy.background(label?)` (JavaScript) or `Buddy-Background label` (PowerShell)
-before doing long work. Buddybar shows that the script is running in the
-background; closing Buddybar no longer cancels it, and the execution limit
-becomes ten minutes instead of fifteen seconds. Up to three background scripts
+before doing long work. Buddybar closes automatically and a notification shows
+that the script is running in the background; the execution limit becomes ten
+minutes instead of fifteen seconds. Up to three background scripts
 can run at once. While a background script runs, a notification is available;
 click it to open the viewer and press **Annulla** to stop the job, which then
 shows no completion notification. When a background script finishes, fails or
@@ -248,7 +248,8 @@ scripts accept arguments through `param([string[]]$Arguments)` and use helper
 functions `Buddy-ReadClipboard`, `Buddy-WriteClipboard`, `Buddy-Notify`,
 `Buddy-PickSnippet`, `Buddy-ReadFile`, `Buddy-WriteFile`, `Buddy-ListFiles`,
 `Buddy-RemoveFile`, `Buddy-CreateFolder`, `Buddy-RemoveFolder`,
-`Buddy-RenameFile`, `Buddy-ShowMessage`, `Buddy-Confirm`, `Buddy-ReadInput`,
+`Buddy-RenameFile`, `Buddy-ReadFileBase64`, `Buddy-WriteFileBase64`,
+`Buddy-ShowMessage`, `Buddy-Confirm`, `Buddy-ReadInput`,
 `Buddy-ReadPassword` and `Buddy-Choose`. If `pwsh` is missing, Buddybar reports
 that PowerShell 7 is unavailable while JavaScript scripts continue to work.
 PowerShell is trusted code: it can access files and the system outside the
@@ -362,9 +363,11 @@ history window, use the arrows to select, **F2** to edit the
 selected text entry in a modal editor, **F3** to pin or unpin it, Enter to
 paste into the app that opened the history, Delete to remove an entry, and Esc
 to close. **Ctrl+T** cycles the history filter between all entries, text only
-and images only; the active filter appears as a status message.
-**Ctrl+Shift+Delete** asks for confirmation and then clears the clipboard
-history while keeping pinned entries. Image entries
+and images only (the footer shows the shortcut); the active filter appears as a
+status message. **Ctrl+C** copies the selected entry or snippet content to the
+clipboard without closing the manager. **Ctrl+Shift+Delete** opens a
+confirmation dialog and then clears the clipboard history while keeping pinned
+entries. Image entries
 show their dimensions and size in the list, render in
 the preview panel, and cannot be edited with F2 or used with quick actions;
 Enter copies the PNG snapshot and a 24-bit `CF_DIB` fallback back to the

@@ -101,21 +101,21 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW,
-    EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, FindWindowW, GA_ROOT, GWL_EXSTYLE, GetAncestor,
-    GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow, GetIconInfo,
+    EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, FindWindowW, GA_ROOT, GWL_EXSTYLE, GWL_STYLE,
+    GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow, GetIconInfo,
     GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HC_ACTION, HHOOK, HICON,
     HWND_MESSAGE, HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICONINFO, IDI_APPLICATION, IsWindow,
     KBDLLHOOKSTRUCT, LoadIconW, MA_NOACTIVATE, MSG, MSLLHOOKSTRUCT, OBJID_WINDOW, PM_REMOVE,
     PeekMessageW, PostMessageW, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_MINIMIZE, SW_RESTORE,
     SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW,
-    TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_COPYDATA, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_PAINT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER,
-    WNDCLASSW, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP, WindowFromPoint,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
+    SystemParametersInfoW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
+    WM_COPYDATA, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_USER, WNDCLASSW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
 };
 
 #[cfg(debug_assertions)]
@@ -927,6 +927,24 @@ pub(crate) fn apply_rounded_window(hwnd: isize) {
             0,
         )
     };
+    // Winit keeps WS_CAPTION on frameless windows for Aero Snap; strip it so the
+    // native title bar cannot paint over Slint's custom header.
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+    let frameless = style & !(WS_CAPTION.0 as isize);
+    if frameless != style {
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, frameless);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
     let mut rect = RECT::default();
     if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok() {
         set_rounded_window_region(hwnd, rect.right - rect.left, rect.bottom - rect.top);
@@ -11554,13 +11572,12 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
                     label: "debug job".into(),
                     cancel: token.clone(),
                 });
-                runtime.buddybar_inline_shell = Some(InlineShell::Finished(Ok(shell::Output {
-                    text: "debug job in esecuzione in background.".into(),
-                    exit_code: None,
-                    truncated: false,
-                })));
+                runtime.buddybar_inline_shell = None;
                 runtime.buddybar_running_script_id = None;
             });
+            if with_runtime(|runtime| runtime.buddybar_visible) {
+                close_buddybar();
+            }
             let display = "debug job".to_owned();
             let summary = crate::lang::tf(
                 "Script {} in esecuzione in background.",
@@ -11628,29 +11645,8 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
                                     label: label.clone(),
                                     cancel: host_token.clone(),
                                 });
-                                let message = if label.is_empty() {
-                                    crate::lang::tf(
-                                        "Script {} in esecuzione in background.",
-                                        std::slice::from_ref(&script_name),
-                                    )
-                                } else {
-                                    crate::lang::tf(
-                                        "{} in esecuzione in background.",
-                                        std::slice::from_ref(&label),
-                                    )
-                                };
-                                if let Some(InlineShell::Running(current)) =
-                                    &runtime.buddybar_inline_shell
-                                    && Arc::ptr_eq(current, &host_token)
-                                {
-                                    runtime.buddybar_inline_shell =
-                                        Some(InlineShell::Finished(Ok(shell::Output {
-                                            text: message,
-                                            exit_code: None,
-                                            truncated: false,
-                                        })));
-                                    runtime.buddybar_running_script_id = None;
-                                }
+                                runtime.buddybar_inline_shell = None;
+                                runtime.buddybar_running_script_id = None;
                                 Ok(true)
                             })?;
                             if started {
@@ -11661,6 +11657,9 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
                                     label.clone()
                                 };
                                 on_ui_thread(move || {
+                                    if with_runtime(|runtime| runtime.buddybar_visible) {
+                                        close_buddybar();
+                                    }
                                     let summary = crate::lang::tf(
                                         "Script {} in esecuzione in background.",
                                         std::slice::from_ref(&display),
@@ -12481,6 +12480,11 @@ fn handle_history_action(
                 update_history_view();
             }
         }
+        21 => copy_history_selection(),
+        22 => toggle_history_kind_filter(),
+        23 => begin_clear_history_confirmation(),
+        24 => confirm_clear_history(),
+        25 => cancel_clear_history_confirmation(),
         19 => {
             with_runtime(|runtime| {
                 if runtime.history_search_open {
@@ -12498,6 +12502,45 @@ fn handle_history_action(
         }
         _ => {}
     }
+}
+
+fn copy_history_selection() {
+    enum CopySource {
+        Text(String),
+        Image(Vec<u8>),
+    }
+    let source = with_runtime(|runtime| -> Option<CopySource> {
+        if runtime.snippet_mode {
+            return selected_snippet_in(runtime)
+                .map(|snippet| CopySource::Text(snippet.content.clone()));
+        }
+        let entry = selected_entry_in(runtime)?;
+        if entry.image.is_some() {
+            runtime
+                .history
+                .image_png(entry.id)
+                .ok()
+                .flatten()
+                .map(CopySource::Image)
+        } else {
+            Some(CopySource::Text(entry.text.clone()))
+        }
+    });
+    let copied = match source {
+        Some(CopySource::Text(text)) => set_clipboard_text(&text).is_ok(),
+        Some(CopySource::Image(png)) => set_clipboard_image(&png).is_ok(),
+        None => false,
+    };
+    with_runtime(|runtime| {
+        reset_quick_state(runtime);
+        runtime.quick_status = if copied {
+            crate::lang::t("Copiato negli appunti").to_owned()
+        } else {
+            crate::lang::t("Impossibile copiare l'elemento.").to_owned()
+        };
+        runtime.quick_status_error = !copied;
+    });
+    update_history_view();
 }
 
 fn begin_clipboard_edit() {
@@ -12734,11 +12777,7 @@ fn finish_snippet_save(
 
 fn focus_history_window() {
     if let Some(hwnd) = ui::history_hwnd() {
-        let hwnd = HWND(hwnd as *mut _);
-        unsafe {
-            let _ = SetForegroundWindow(hwnd);
-            let _ = SetFocus(Some(hwnd));
-        }
+        activate_window(HWND(hwnd as *mut _), true);
     }
 }
 
@@ -13196,6 +13235,7 @@ fn update_history_selection() {
         quick_status_error,
         quick_menu_open,
         quick_menu_selected,
+        clear_confirmation,
     ) = with_runtime(|runtime| {
         let selection = history_selection_parts(runtime);
         let window = runtime_history_window(runtime, &selection);
@@ -13208,6 +13248,7 @@ fn update_history_selection() {
             runtime.quick_status_error,
             runtime.quick_menu_open,
             runtime.quick_menu_selected,
+            runtime.clear_history_confirmation,
         )
     });
     if needs_rebuild {
@@ -13216,6 +13257,7 @@ fn update_history_selection() {
     }
     let (pinned_current, entry_current) = history_local_currents(&window, selection.selected);
     ui::update_history_selection(ui::HistorySelectionView {
+        clear_confirmation,
         current: selection.selected,
         pinned_current,
         entry_current,
@@ -13249,6 +13291,7 @@ fn update_history_view() {
         entries,
         snippet_mode,
         delete_confirmation,
+        clear_confirmation,
         delete_title,
         preview_title,
         preview_content,
@@ -13322,6 +13365,7 @@ fn update_history_view() {
             entries,
             snippet_mode,
             snippet_mode && runtime.delete_confirmation,
+            runtime.clear_history_confirmation,
             if snippet_mode {
                 runtime.delete_title.clone()
             } else {
@@ -13359,6 +13403,7 @@ fn update_history_view() {
         search_focused,
         snippet_mode,
         delete_confirmation,
+        clear_confirmation,
         delete_title: &delete_title,
         quick_primary_label: &quick_primary_label,
         quick_status: &quick_status,
@@ -13465,9 +13510,11 @@ fn history_is_open() -> bool {
 
 fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
     if !ui::is_headless()
-        && ui::history_hwnd()
+        && !ui::history_hwnd()
             .is_some_and(|hwnd| app_foreground().is_some_and(|foreground| foreground.0 == hwnd))
     {
+        // The manager only reaches this path while focused in headless builds;
+        // on a real desktop the Slint window handles its keys and other apps keep theirs.
         return false;
     }
     if vk == VK_TAB.0 as u32 {
@@ -13515,12 +13562,8 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
             with_runtime(|runtime| runtime.history_key_up_to_swallow = Some(vk));
             confirm_clear_history();
         } else if vk == VK_ESCAPE.0 as u32 {
-            with_runtime(|runtime| {
-                runtime.history_key_up_to_swallow = Some(vk);
-                runtime.clear_history_confirmation = false;
-                runtime.quick_status.clear();
-            });
-            update_history_view();
+            with_runtime(|runtime| runtime.history_key_up_to_swallow = Some(vk));
+            cancel_clear_history_confirmation();
         }
         return true;
     }
@@ -13545,31 +13588,14 @@ fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
         && app_key_down(VK_SHIFT.0 as u32)
         && !with_runtime(|runtime| runtime.snippet_mode)
     {
-        with_runtime(|runtime| {
-            reset_quick_state(runtime);
-            runtime.clear_history_confirmation = true;
-            runtime.quick_status = crate::lang::t(
-                "Premi Invio per svuotare la cronologia (le voci fissate restano) · Esc annulla",
-            )
-            .into();
-        });
-        update_history_view();
+        begin_clear_history_confirmation();
         return true;
     }
     if control_down
         && vk == 0x54
         && !with_runtime(|runtime| runtime.snippet_mode || runtime.delete_confirmation)
     {
-        with_runtime(|runtime| {
-            runtime.history_kind_filter = runtime.history_kind_filter.next();
-            reset_quick_state(runtime);
-            refresh_history_filters(runtime);
-            runtime.history_selected = runtime
-                .history_selected
-                .min(runtime.history_matches.len().saturating_sub(1));
-            runtime.quick_status = runtime.history_kind_filter.label().to_owned();
-        });
-        update_history_view();
+        toggle_history_kind_filter();
         return true;
     }
     if with_runtime(|runtime| runtime.quick_menu_open) {
@@ -13822,6 +13848,43 @@ fn toggle_history_pin() {
         eprintln!("[clipboard] could not enqueue history pin");
         complete_write_failure(crate::lang::t("Impossibile aggiornare il fissaggio."));
     }
+}
+
+fn toggle_history_kind_filter() {
+    with_runtime(|runtime| {
+        if runtime.snippet_mode || runtime.delete_confirmation || runtime.clear_history_confirmation
+        {
+            return;
+        }
+        runtime.history_kind_filter = runtime.history_kind_filter.next();
+        reset_quick_state(runtime);
+        refresh_history_filters(runtime);
+        runtime.history_selected = runtime
+            .history_selected
+            .min(runtime.history_matches.len().saturating_sub(1));
+        runtime.quick_status = runtime.history_kind_filter.label().to_owned();
+    });
+    update_history_view();
+}
+
+fn begin_clear_history_confirmation() {
+    with_runtime(|runtime| {
+        if runtime.snippet_mode || runtime.clear_history_confirmation {
+            return;
+        }
+        reset_quick_state(runtime);
+        runtime.clear_history_confirmation = true;
+    });
+    update_history_view();
+}
+
+fn cancel_clear_history_confirmation() {
+    with_runtime(|runtime| {
+        runtime.clear_history_confirmation = false;
+        runtime.quick_status.clear();
+        runtime.quick_status_error = false;
+    });
+    update_history_view();
 }
 
 fn confirm_clear_history() {

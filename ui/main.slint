@@ -1002,6 +1002,7 @@
         in-out property<string> snippet-tags;
         in property<string> snippet-editor-error;
         in property<bool> delete-confirmation;
+        in property<bool> clear-confirmation;
         in property<string> delete-title;
         in property<string> quick-primary-label;
         in property<string> quick-status;
@@ -1034,7 +1035,7 @@
             : root.preview-kind == "Email" ? Theme.preview-email-bg
             : Theme.preview-plain-bg;
         property<float> snippet-editor-progress: root.snippet-editor-open ? 1 : 0;
-        property<float> delete-progress: root.delete-confirmation ? 1 : 0;
+        property<float> delete-progress: root.delete-confirmation || root.clear-confirmation ? 1 : 0;
         property<float> empty-progress: pinned-entries.length + entries.length == 0 ? 1 : 0;
         property<float> snippet-error-progress: root.snippet-editor-error == "" ? 0 : 1;
         animate search-reveal {
@@ -1147,6 +1148,25 @@
                     } else {
                         accept
                     }
+                } else if (event.modifiers.control && !event.modifiers.alt
+                    && !event.modifiers.meta && event.text == "c") {
+                    if (!event.repeat) {
+                        root.action(21, -1, "", "", "");
+                    }
+                    accept
+                } else if (event.modifiers.control && !event.modifiers.alt
+                    && !event.modifiers.meta && event.text == "t") {
+                    if (!event.repeat) {
+                        root.action(22, -1, "", "", "");
+                    }
+                    accept
+                } else if (event.modifiers.control && event.modifiers.shift
+                    && !event.modifiers.alt && !event.modifiers.meta
+                    && event.text == Key.Delete) {
+                    if (!event.repeat) {
+                        root.action(23, -1, "", "", "");
+                    }
+                    accept
                 } else if (event.text == Key.UpArrow) {
                     root.action(10, -1, "", "", "");
                     accept
@@ -1160,12 +1180,14 @@
                     accept
                 } else if (event.text == Key.Return) {
                     if (!event.repeat) {
-                        root.action(12, -1, "", "", "");
+                        root.action(root.clear-confirmation ? 24 : 12, -1, "", "", "");
                     }
                     accept
                 } else if (event.text == Key.Escape) {
                     if (!event.repeat) {
-                        if (root.delete-confirmation) {
+                        if (root.clear-confirmation) {
+                            root.action(25, -1, "", "", "");
+                        } else if (root.delete-confirmation) {
                             root.action(8, -1, "", "", "");
                         } else if (root.search-open) {
                             root.action(19, -1, "", "", "");
@@ -1364,7 +1386,7 @@
                     spacing: 5px;
                     SectionLabel {
                         label: root.snippet-mode ? @tr("SNIPPET") : @tr("RECENTI");
-                        count: root.entry-count == 1 ? @tr("· %1 elemento", root.entry-count) : @tr("· %1 elementi", root.entry-count);
+                        count: root.entry-count == 1 ? @tr("· {0} elemento", root.entry-count) : @tr("· {0} elementi", root.entry-count);
                     }
                     ScrollView {
                         width: 100%;
@@ -1741,10 +1763,10 @@
             width: 100%;
             keys: root.snippet-mode
                 ? (root.delete-confirmation ? [@tr("Invio"), "Esc"] : ["↑ ↓", @tr("Invio"), "F2", "Ins", "Del", @tr("Ctrl+Invio"), "Ctrl+K", "Tab"])
-                : ["↑ ↓", "F2", "F3", @tr("Invio"), "Del", @tr("Spazio"), @tr("Ctrl+Invio"), "Ctrl+K", "Tab", "Esc"];
+                : ["↑ ↓", "F2", "F3", @tr("Invio"), "Del", @tr("Spazio"), "Ctrl+T", @tr("Ctrl+Invio"), "Ctrl+K", "Tab", "Esc"];
             labels: root.snippet-mode
                 ? (root.delete-confirmation ? [@tr("conferma eliminazione"), @tr("annulla")] : [@tr("naviga"), @tr("incolla"), @tr("modifica"), @tr("nuovo"), @tr("elimina"), @tr("azione"), @tr("menu"), @tr("Clipboard")])
-                : [@tr("naviga"), @tr("modifica"), @tr("fissa"), @tr("ripristina"), @tr("elimina"), @tr("cerca"), @tr("azione"), @tr("menu"), @tr("Snippet"), @tr("ricerca/chiudi")];
+                : [@tr("naviga"), @tr("modifica"), @tr("fissa"), @tr("ripristina"), @tr("elimina"), @tr("cerca"), @tr("filtro"), @tr("azione"), @tr("menu"), @tr("Snippet"), @tr("ricerca/chiudi")];
         }
 
         snippet-editor-overlay := Rectangle {
@@ -1905,7 +1927,7 @@
         }
 
         Rectangle {
-            visible: root.delete-confirmation || root.delete-progress > 0;
+            visible: root.delete-confirmation || root.clear-confirmation || root.delete-progress > 0;
             opacity: root.delete-progress;
             x: 0px;
             y: 0px;
@@ -1929,13 +1951,15 @@
                     padding: 22px;
                     spacing: 10px;
                     Text {
-                        text: @tr("Eliminare lo snippet?");
+                        text: root.clear-confirmation ? @tr("Svuotare la cronologia?") : @tr("Eliminare lo snippet?");
                         color: Theme.text-strong;
                         font-size: 17px;
                         font-weight: 650;
                     }
                     Text {
-                        text: @tr("Vuoi eliminare \"%1\"? Questa azione non può essere annullata.", root.delete-title);
+                        text: root.clear-confirmation
+                            ? @tr("Le voci non fissate verranno eliminate. Le voci fissate restano.")
+                            : @tr("Vuoi eliminare \"{0}\"? Questa azione non può essere annullata.", root.delete-title);
                         color: Theme.text-muted;
                         font-size: 12px;
                         wrap: word-wrap;
@@ -1948,13 +1972,13 @@
                             width: 84px;
                             label: @tr("Annulla");
                             quiet: true;
-                            clicked => { root.action(8, -1, "", "", ""); }
+                            clicked => { root.action(root.clear-confirmation ? 25 : 8, -1, "", "", ""); }
                         }
                         ManagerButton {
                             width: 96px;
-                            label: @tr("Elimina");
+                            label: root.clear-confirmation ? @tr("Svuota") : @tr("Elimina");
                             danger: true;
-                            clicked => { root.action(7, -1, "", "", ""); }
+                            clicked => { root.action(root.clear-confirmation ? 24 : 7, -1, "", "", ""); }
                         }
                     }
                 }
@@ -3246,7 +3270,7 @@
                             font-weight: 650;
                         }
                         Text {
-                            text: @tr("Vuoi eliminare \"%1\"? %2 Questa azione non può essere annullata.",
+                            text: @tr("Vuoi eliminare \"{0}\"? {1} Questa azione non può essere annullata.",
                                 root.delete-profile-name, root.delete-profile-detail);
                             color: Theme.text-muted;
                             font-size: 12px;
@@ -3321,7 +3345,7 @@
                             font-weight: 650;
                         }
                         Text {
-                            text: @tr("Vuoi eliminare \"%1\"? Questa azione non può essere annullata.",
+                            text: @tr("Vuoi eliminare \"{0}\"? Questa azione non può essere annullata.",
                                 root.delete-shortcut-name);
                             color: Theme.text-muted;
                             font-size: 12px;
@@ -9245,7 +9269,7 @@
                         font-weight: 650;
                     }
                     Text {
-                        text: @tr("Fai clic sulla finestra dell’app da escludere per «%1». Esc o clic destro annullano.", root.destination);
+                        text: @tr("Fai clic sulla finestra dell’app da escludere per «{0}». Esc o clic destro annullano.", root.destination);
                         color: Theme.text-muted;
                         font-size: 11px;
                         wrap: word-wrap;

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Fix the clipboard manager when it has focus: **Ctrl+T**, **Ctrl+C** (copies
+  the selected entry or snippet) and **Ctrl+Shift+Delete** now work through the
+  Slint key handler as well as the global hook; the footer documents Ctrl+T;
+  out of focus the manager no longer consumes other apps' keys. Clearing the
+  history uses a centered confirmation dialog instead of a truncated status
+  message, and the previous translation placeholder bug (`%1` shown literally)
+  is fixed across the interface. Slint windows no longer show the native
+  Windows title bar over the custom header, and the history manager reliably
+  takes foreground focus when opened. When a script detaches into the
+  background, Buddybar closes automatically instead of showing a stale
+  "Tempo limite raggiunto" output panel.
+
 - Add clipboard history tools in the manager: **Ctrl+T** cycles the list
   between all entries, text only and images only, showing the active filter
   as a status message; **Ctrl+Shift+Delete** asks for confirmation and then

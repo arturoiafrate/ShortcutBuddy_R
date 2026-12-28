@@ -414,6 +414,7 @@ pub(crate) struct HistoryView<'a> {
     pub(crate) search_focused: bool,
     pub(crate) snippet_mode: bool,
     pub(crate) delete_confirmation: bool,
+    pub(crate) clear_confirmation: bool,
     pub(crate) delete_title: &'a str,
     pub(crate) quick_primary_label: &'a str,
     pub(crate) quick_status: &'a str,
@@ -430,6 +431,7 @@ pub(crate) struct HistoryRow {
 }
 
 pub(crate) struct HistorySelectionView<'a> {
+    pub(crate) clear_confirmation: bool,
     pub(crate) current: usize,
     pub(crate) pinned_current: i32,
     pub(crate) entry_current: i32,
@@ -1594,6 +1596,7 @@ pub(crate) fn set_history(view: HistoryView<'_>) {
             component.set_snippet_mode(view.snippet_mode);
             component.set_delete_confirmation(view.delete_confirmation);
             component.set_delete_title(view.delete_title.into());
+            component.set_clear_confirmation(view.clear_confirmation);
             apply_history_selection(
                 component,
                 &HistorySelectionView {
@@ -1605,6 +1608,7 @@ pub(crate) fn set_history(view: HistoryView<'_>) {
                     preview_kind: view.preview_kind,
                     preview_monospace: view.preview_monospace,
                     preview_image: view.preview_image,
+                    clear_confirmation: view.clear_confirmation,
                     search_focused: view.search_focused,
                     quick_primary_label: view.quick_primary_label,
                     quick_status: view.quick_status,
@@ -1627,6 +1631,7 @@ pub(crate) fn update_history_selection(view: HistorySelectionView<'_>) {
 }
 
 fn apply_history_selection(component: &ClipboardHistory, view: &HistorySelectionView<'_>) {
+    component.set_clear_confirmation(view.clear_confirmation);
     component.set_pinned_current(view.pinned_current);
     component.set_entry_current(view.entry_current);
     component.set_current(view.current as i32);
@@ -2213,6 +2218,7 @@ pub(crate) fn debug_snapshot_history() -> serde_json::Value {
             "clipboard_content": component.get_snippet_content().to_string(),
             "clipboard_editor_error": component.get_snippet_editor_error().to_string(),
             "delete_confirmation": component.get_delete_confirmation(),
+            "clear_confirmation": component.get_clear_confirmation(),
             "delete_title": component.get_delete_title().to_string(),
             "quick_primary_label": component.get_quick_primary_label().to_string(),
             "quick_status": component.get_quick_status().to_string(),
