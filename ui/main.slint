@@ -9268,9 +9268,11 @@
 
         in property<string> heading;
         in property<string> body;
+        in property<bool> can-cancel;
         in-out property<bool> copied: false;
         callback copy();
         callback dismiss();
+        callback cancel();
 
         public function focus-content() {
             key-scope.focus();
@@ -9327,6 +9329,12 @@
                         vertical-alignment: center;
                     }
                     Rectangle { horizontal-stretch: 1; }
+                    if root.can-cancel: ManagerButton {
+                        width: 100px;
+                        label: @tr("Annulla");
+                        quiet: true;
+                        clicked => { root.cancel(); }
+                    }
                     ManagerButton {
                         width: 90px;
                         label: @tr("Chiudi");

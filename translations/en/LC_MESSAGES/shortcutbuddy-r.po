@@ -1188,3 +1188,8 @@ msgstr "Script {} could not start."
 
 msgid "Script {}"
 msgstr "Script {}"
+msgid "Il lavoro continua anche chiudendo Buddybar. Premi Annulla per interromperlo."
+msgstr "The work continues even after closing Buddybar. Press Cancel to stop it."
+
+msgid "Script in background annullato."
+msgstr "Background script cancelled."

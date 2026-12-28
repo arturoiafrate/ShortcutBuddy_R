@@ -718,12 +718,14 @@ struct ScriptNotification {
     hwnd: Option<HWND>,
     text: String,
     detail: Option<(String, String)>,
+    cancel_job: Option<Arc<AtomicBool>>,
     dpi: u32,
 }
 
 struct NotificationViewerState {
     heading: String,
     body: String,
+    cancel_job: Option<Arc<AtomicBool>>,
 }
 
 thread_local! {
@@ -999,7 +1001,11 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     ui::init_history(handle_history_action, handle_quick_action)?;
     ui::init_buddybar(handle_buddybar_action)?;
-    ui::init_notification_viewer(copy_notification_viewer, close_notification_viewer)?;
+    ui::init_notification_viewer(
+        copy_notification_viewer,
+        close_notification_viewer,
+        cancel_notification_viewer_job,
+    )?;
     ui::init_tray_menu(handle_tray_menu_action)?;
     ui::init_catalog_editor(
         |action, index, first, second| handle_catalog_editor_action(action, index, &first, &second),
@@ -8377,16 +8383,30 @@ fn hide_script_notification_if_text(expected: &str) {
 }
 
 fn show_script_notification(text: &str) -> Result<(), ()> {
-    show_script_notification_with_detail(text, None)
+    show_script_notification_with_detail(text, None, None)
 }
 
 fn show_detailed_script_notification(summary: &str, heading: &str, body: &str) -> Result<(), ()> {
-    show_script_notification_with_detail(summary, Some((heading.to_owned(), body.to_owned())))
+    show_script_notification_with_detail(summary, Some((heading.to_owned(), body.to_owned())), None)
+}
+
+fn show_background_progress_notification(
+    summary: &str,
+    heading: &str,
+    body: &str,
+    cancel_job: Arc<AtomicBool>,
+) -> Result<(), ()> {
+    show_script_notification_with_detail(
+        summary,
+        Some((heading.to_owned(), body.to_owned())),
+        Some(cancel_job),
+    )
 }
 
 fn show_script_notification_with_detail(
     text: &str,
     detail: Option<(String, String)>,
+    cancel_job: Option<Arc<AtomicBool>>,
 ) -> Result<(), ()> {
     if ui::is_headless() {
         SCRIPT_NOTIFICATION.with(|slot| {
@@ -8394,6 +8414,7 @@ fn show_script_notification_with_detail(
                 hwnd: None,
                 text: text.to_owned(),
                 detail,
+                cancel_job,
                 dpi: 96,
             });
         });
@@ -8432,6 +8453,7 @@ fn show_script_notification_with_detail(
             {
                 notification.text = text.to_owned();
                 notification.detail = detail;
+                notification.cancel_job = cancel_job;
                 notification.dpi = dpi;
                 return Ok(existing);
             }
@@ -8470,6 +8492,7 @@ fn show_script_notification_with_detail(
                 hwnd: Some(hwnd),
                 text: text.to_owned(),
                 detail: detail.clone(),
+                cancel_job: cancel_job.clone(),
                 dpi,
             });
             Ok::<HWND, ()>(hwnd)
@@ -8532,31 +8555,40 @@ fn activate_script_notification() {
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
         }
-        Some(
-            notification
-                .detail
-                .take()
-                .unwrap_or_else(|| (crate::lang::t("Notifica").to_owned(), text)),
-        )
+        let detail = notification
+            .detail
+            .take()
+            .unwrap_or_else(|| (crate::lang::t("Notifica").to_owned(), text));
+        Some((detail, notification.cancel_job.take()))
     });
-    let Some((heading, body)) = detail else {
+    let Some(((heading, body), cancel_job)) = detail else {
         return;
     };
-    open_notification_viewer(&heading, &body);
+    open_notification_viewer_with_cancel(&heading, &body, cancel_job);
 }
 
 fn open_notification_viewer(heading: &str, body: &str) {
+    open_notification_viewer_with_cancel(heading, body, None);
+}
+
+fn open_notification_viewer_with_cancel(
+    heading: &str,
+    body: &str,
+    cancel_job: Option<Arc<AtomicBool>>,
+) {
+    let can_cancel = cancel_job.is_some();
     NOTIFICATION_VIEWER_STATE.with(|slot| {
         *slot.borrow_mut() = Some(NotificationViewerState {
             heading: heading.to_owned(),
             body: body.to_owned(),
+            cancel_job,
         });
     });
     if ui::is_headless() {
         return;
     }
     let previous = unsafe { GetForegroundWindow() };
-    if ui::show_notification_viewer(heading, body) {
+    if ui::show_notification_viewer(heading, body, can_cancel) {
         present_notification_viewer(previous);
     } else {
         close_notification_viewer();
@@ -8620,6 +8652,32 @@ fn close_notification_viewer() {
         slot.borrow_mut().take();
     });
     ui::hide_notification_viewer();
+}
+
+fn cancel_notification_viewer_job() {
+    let cancel_job = NOTIFICATION_VIEWER_STATE
+        .with(|slot| slot.borrow_mut().take().and_then(|state| state.cancel_job));
+    let Some(token) = cancel_job else {
+        close_notification_viewer();
+        return;
+    };
+    with_runtime(|runtime| {
+        runtime
+            .background_jobs
+            .retain(|job| !Arc::ptr_eq(&job.cancel, &token));
+    });
+    token.store(true, Ordering::Relaxed);
+    ui::hide_notification_viewer();
+    let _ = show_script_notification(crate::lang::t("Script in background annullato."));
+}
+
+#[cfg(debug_assertions)]
+fn current_notification_viewer_can_cancel() -> bool {
+    NOTIFICATION_VIEWER_STATE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|state| state.cancel_job.is_some())
+    })
 }
 
 #[cfg(debug_assertions)]
@@ -11497,6 +11555,17 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
                 })));
                 runtime.buddybar_running_script_id = None;
             });
+            let display = "debug job".to_owned();
+            let summary = crate::lang::tf(
+                "Script {} in esecuzione in background.",
+                std::slice::from_ref(&display),
+            );
+            let heading = crate::lang::tf("Script {}", std::slice::from_ref(&display));
+            let body = crate::lang::t(
+                "Il lavoro continua anche chiudendo Buddybar. Premi Annulla per interromperlo.",
+            )
+            .to_owned();
+            let _ = show_background_progress_notification(&summary, &heading, &body, token.clone());
             refresh_buddybar_view();
             return;
         }
@@ -11534,13 +11603,13 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
                                 return Err("Invalid background label.".into());
                             }
                             let label = label.to_owned();
-                            with_runtime(|runtime| -> Result<(), String> {
+                            let started = with_runtime(|runtime| -> Result<bool, String> {
                                 if runtime
                                     .background_jobs
                                     .iter()
                                     .any(|job| Arc::ptr_eq(&job.cancel, &host_token))
                                 {
-                                    return Ok(());
+                                    return Ok(false);
                                 }
                                 if runtime.background_jobs.len() >= BACKGROUND_JOB_LIMIT {
                                     return Err(crate::lang::t(
@@ -11576,9 +11645,36 @@ fn start_buddybar_script(id: i64, args: Vec<String>) {
                                         })));
                                     runtime.buddybar_running_script_id = None;
                                 }
-                                Ok(())
+                                Ok(true)
                             })?;
-                            on_ui_thread(refresh_buddybar_view);
+                            if started {
+                                let cancel_job = host_token.clone();
+                                let display = if label.is_empty() {
+                                    script_name.clone()
+                                } else {
+                                    label.clone()
+                                };
+                                on_ui_thread(move || {
+                                    let summary = crate::lang::tf(
+                                        "Script {} in esecuzione in background.",
+                                        std::slice::from_ref(&display),
+                                    );
+                                    let heading = crate::lang::tf(
+                                        "Script {}",
+                                        std::slice::from_ref(&display),
+                                    );
+                                    let body = crate::lang::t(
+                                        "Il lavoro continua anche chiudendo Buddybar. Premi Annulla per interromperlo.",
+                                    )
+                                    .to_owned();
+                                    let _ = show_background_progress_notification(
+                                        &summary, &heading, &body, cancel_job,
+                                    );
+                                    refresh_buddybar_view();
+                                });
+                            } else {
+                                on_ui_thread(refresh_buddybar_view);
+                            }
                             return Ok(None);
                         }
                         if operation.starts_with("files.") {

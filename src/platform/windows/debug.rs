@@ -672,6 +672,10 @@ fn run_command(request: Value) -> Value {
             close_notification_viewer();
             ok_with(Value::Null)
         }
+        "notification-viewer-cancel" => {
+            cancel_notification_viewer_job();
+            ok_with(Value::Null)
+        }
         "background-complete" => {
             let token = with_runtime(|runtime| {
                 runtime.background_jobs.last().map(|job| job.cancel.clone())
@@ -1578,6 +1582,7 @@ fn snapshot() -> Value {
             "notification_visible": notification.is_some(),
             "notification_text": notification.unwrap_or_default(),
             "notification_viewer_open": viewer.is_some(),
+            "notification_viewer_can_cancel": current_notification_viewer_can_cancel(),
             "notification_viewer_heading": viewer.as_ref().map(|(heading, _)| heading.as_str()).unwrap_or(""),
             "notification_viewer_body": viewer.as_ref().map(|(_, body)| body.as_str()).unwrap_or(""),
             "buddybar_ai_enabled": runtime.settings.buddybar_ai_enabled,

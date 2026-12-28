@@ -6,8 +6,10 @@
   `buddy.background(label?)` (JavaScript) or `Buddy-Background label`
   (PowerShell) to detach from Buddybar: closing Buddybar keeps them running,
   the execution limit becomes ten minutes instead of fifteen seconds, and up
-  to three scripts can run at once. Completion, errors and timeouts show a
-  notification whose viewer contains the full output and exit status;
+  to three scripts can run at once. While a script runs, clicking its
+  notification opens a viewer with **Annulla** to stop it without a completion
+  notification. Completion, errors and timeouts show a notification whose
+  viewer contains the full output and exit status;
   interactive dialogs and the snippet picker are rejected in background mode,
   and exiting ShortcutBuddy stops all background scripts.
 

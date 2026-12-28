@@ -1303,10 +1303,12 @@ pub(crate) fn picker_prompt_hwnd() -> Option<isize> {
 pub(crate) fn init_notification_viewer(
     on_copy: impl FnMut() + 'static,
     on_dismiss: impl FnMut() + 'static,
+    on_cancel: impl FnMut() + 'static,
 ) -> Result<(), slint::PlatformError> {
     let component = NotificationViewer::new()?;
     apply_theme!(component);
     component.on_copy(on_copy);
+    component.on_cancel(on_cancel);
     let dismiss = Rc::new(RefCell::new(on_dismiss));
     let dismiss_button = dismiss.clone();
     component.on_dismiss(move || {
@@ -1320,7 +1322,7 @@ pub(crate) fn init_notification_viewer(
     Ok(())
 }
 
-pub(crate) fn show_notification_viewer(heading: &str, body: &str) -> bool {
+pub(crate) fn show_notification_viewer(heading: &str, body: &str, can_cancel: bool) -> bool {
     if is_headless() {
         return true;
     }
@@ -1331,6 +1333,7 @@ pub(crate) fn show_notification_viewer(heading: &str, body: &str) -> bool {
             apply_theme!(component);
             component.set_heading(heading.into());
             component.set_body(body.into());
+            component.set_can_cancel(can_cancel);
             component.set_copied(false);
             let window = component.window();
             let shown = window.show().is_ok();

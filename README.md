@@ -231,9 +231,11 @@ A script can detach itself into the background by calling
 before doing long work. Buddybar shows that the script is running in the
 background; closing Buddybar no longer cancels it, and the execution limit
 becomes ten minutes instead of fifteen seconds. Up to three background scripts
-can run at once. When a background script finishes, fails or reaches the time
-limit, a notification appears; click it to see the full output and exit status
-in the viewer. Interactive dialogs and the snippet picker are unavailable in
+can run at once. While a background script runs, a notification is available;
+click it to open the viewer and press **Annulla** to stop the job, which then
+shows no completion notification. When a background script finishes, fails or
+reaches the time limit, a notification appears; click it to see the full
+output and exit status in the viewer. Interactive dialogs and the snippet picker are unavailable in
 background mode and return an error, while clipboard, file, notification and
 snippet APIs keep working. Exiting ShortcutBuddy stops all background scripts.
 PowerShell scripts require PowerShell 7 (`pwsh`) and run separately from the

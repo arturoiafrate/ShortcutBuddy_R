@@ -1773,15 +1773,27 @@ function Test-BuddybarMode {
         Invoke-Action $app 'buddybar-script-approve' | Out-Null
         $s = Get-State $app
         Assert-True ($s.runtime.background_jobs -contains 'debug job' -and $s.runtime.buddybar_shell_output -eq 'debug job in esecuzione in background.') 'background API detaches the script from the inline slot'
+        Assert-True ($s.runtime.notification_visible -and $s.runtime.notification_text -eq 'Script debug job in esecuzione in background.') 'background start shows a notification'
         Invoke-Action $app 'buddybar-close' | Out-Null
         Assert-True ((Get-State $app).runtime.background_jobs -contains 'debug job') 'closing Buddybar keeps the background job running'
+        Invoke-Command $app 'notification-click' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_can_cancel -eq $true) 'background start notification opens the viewer with Cancel'
+        Invoke-Command $app 'notification-viewer-cancel' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.background_jobs.Count -eq 0 -and !$s.runtime.notification_viewer_open -and $s.runtime.notification_text -eq 'Script in background annullato.') 'Cancel removes the background job'
+        Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.run bg' } | Out-Null
+        Invoke-Action $app 'buddybar-select' @{ index = 0 } | Out-Null
+        Assert-True ((Get-State $app).runtime.background_jobs -contains 'debug job') 'approved background script runs again from the list'
+        Invoke-Action $app 'buddybar-close' | Out-Null
         Invoke-Command $app 'background-complete' @{ exit_code = 0; text = 'lavoro finito' } | Out-Null
         $s = Get-State $app
         Assert-True ($s.runtime.background_jobs.Count -eq 0) 'completed background job leaves the registry'
         Assert-True ($s.runtime.notification_visible -and $s.runtime.notification_text -eq 'Script debug job completato.') 'background completion shows a notification'
         Invoke-Command $app 'notification-click' | Out-Null
         $s = Get-State $app
-        Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_body -like "*lavoro finito*Completato.*") 'clicking the notification opens the full result'
+        Assert-True ($s.runtime.notification_viewer_open -and $s.runtime.notification_viewer_can_cancel -eq $false -and $s.runtime.notification_viewer_body -like "*lavoro finito*Completato.*") 'clicking the notification opens the full result'
         Invoke-Command $app 'notification-viewer-close' | Out-Null
         Invoke-Action $app 'buddybar-close' | Out-Null
 
