@@ -535,3 +535,107 @@ fn approved_script_can_manage_only_authorized_folder_files() {
     assert_eq!(denied.exit_code, Some(1));
     assert!(denied.text.contains("Authorize this script"));
 }
+
+fn fake_storage_call(
+    store: &std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+    operation: &str,
+    data: Option<&str>,
+) -> Result<Option<String>, String> {
+    let payload: serde_json::Value = serde_json::from_str(data.unwrap_or(""))
+        .map_err(|_| "Invalid storage request.".to_owned())?;
+    let key = payload["key"]
+        .as_str()
+        .ok_or_else(|| "Invalid storage request.".to_owned())?
+        .to_owned();
+    match operation {
+        "storage.get" => Ok(store.lock().unwrap().get(&key).cloned()),
+        "storage.set" => {
+            let value = payload["value"]
+                .as_str()
+                .ok_or_else(|| "Invalid storage request.".to_owned())?
+                .to_owned();
+            store.lock().unwrap().insert(key, value);
+            Ok(None)
+        }
+        "storage.remove" => {
+            store.lock().unwrap().remove(&key);
+            Ok(None)
+        }
+        _ => Err("Unknown Buddybar API.".into()),
+    }
+}
+
+#[test]
+fn approved_script_can_use_script_storage_through_bridge() {
+    let store = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+    let host_store = store.clone();
+    let output = bridge::invoke_worker_with_binary(
+        Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),
+        r#"export function main() {
+            const missing = buddy.storage.get("missing");
+            buddy.storage.set("note", "ciao\nmondo");
+            console.log(missing === null);
+            console.log(buddy.storage.get("note"));
+            buddy.storage.remove("note");
+            console.log(buddy.storage.get("note") === null);
+            let typeError = false;
+            try { buddy.storage.get(42); } catch (_) { typeError = true; }
+            console.log(typeError);
+            return 0;
+        }"#,
+        &[],
+        &AtomicBool::new(false),
+        true,
+        move |operation, data| fake_storage_call(&host_store, operation, data),
+    )
+    .unwrap();
+    assert_eq!(output.exit_code, Some(0), "{}", output.text);
+    assert_eq!(
+        output.text.replace("\r\n", "\n"),
+        "true\nciao\nmondo\ntrue\ntrue\n"
+    );
+    assert!(store.lock().unwrap().is_empty());
+}
+
+#[test]
+fn unapproved_script_cannot_use_script_storage() {
+    let output = bridge::invoke_worker_with_binary(
+        Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),
+        "export function main() { return buddy.storage.get('key'); }",
+        &[],
+        &AtomicBool::new(false),
+        false,
+        |_, _| panic!("unapproved script contacted host"),
+    )
+    .unwrap();
+    assert_eq!(output.exit_code, Some(1));
+    assert!(
+        output.text.contains("Authorize this script"),
+        "{}",
+        output.text
+    );
+}
+
+#[test]
+fn installed_pwsh_runs_script_storage_helpers() {
+    if Command::new("pwsh").arg("--version").output().is_err() {
+        return;
+    }
+    let store = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+    let host_store = store.clone();
+    let output = bridge::invoke_worker_language_with_binary(
+        Path::new(env!("CARGO_BIN_EXE_shortcutbuddy-r")),
+        "Buddy-StorageSet 'note' 'ciao mondo'\nWrite-Output (Buddy-StorageGet 'note')\nBuddy-StorageRemove 'note'\nWrite-Output ([string]::IsNullOrEmpty((Buddy-StorageGet 'note')))",
+        &[],
+        &AtomicBool::new(false),
+        true,
+        "ps",
+        move |operation, data| fake_storage_call(&host_store, operation, data),
+    )
+    .unwrap();
+    assert_eq!(output.exit_code, Some(0), "{}", output.text);
+    let normalized = output.text.replace("\r\n", "\n");
+    let lines: Vec<&str> = normalized.lines().map(str::trim).collect();
+    assert_eq!(lines, ["ciao mondo", "True"], "{}", output.text);
+    assert!(store.lock().unwrap().is_empty());
+}

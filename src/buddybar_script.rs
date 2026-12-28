@@ -583,6 +583,23 @@ fn execute(
                 1,
             )
             .build();
+        let storage = ObjectInitializer::new(&mut context)
+            .function(
+                NativeFunction::from_fn_ptr(storage_get),
+                js_string!("get"),
+                1,
+            )
+            .function(
+                NativeFunction::from_fn_ptr(storage_set),
+                js_string!("set"),
+                2,
+            )
+            .function(
+                NativeFunction::from_fn_ptr(storage_remove),
+                js_string!("remove"),
+                1,
+            )
+            .build();
         let dialogs = ObjectInitializer::new(&mut context)
             .function(
                 NativeFunction::from_fn_ptr(dialog_message),
@@ -624,6 +641,11 @@ fn execute(
             .property(
                 js_string!("snippets"),
                 snippets,
+                boa_engine::property::Attribute::empty(),
+            )
+            .property(
+                js_string!("storage"),
+                storage,
                 boa_engine::property::Attribute::empty(),
             )
             .property(
@@ -854,6 +876,46 @@ fn pick_snippet(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResul
         }
     };
     call_host("snippets.pick", query, context)
+}
+
+fn storage_key_argument(args: &[JsValue], context: &mut Context) -> JsResult<String> {
+    let value = args
+        .first()
+        .filter(|value| value.is_string())
+        .ok_or_else(|| JsNativeError::typ().with_message("Storage key must be a string."))?;
+    Ok(value.to_string(context)?.to_std_string_escaped())
+}
+
+fn storage_get(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let key = storage_key_argument(args, context)?;
+    call_host(
+        "storage.get",
+        Some(serde_json::json!({"key": key}).to_string()),
+        context,
+    )
+}
+
+fn storage_set(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let key = storage_key_argument(args, context)?;
+    let value = args
+        .get(1)
+        .filter(|value| value.is_string())
+        .ok_or_else(|| JsNativeError::typ().with_message("Storage value must be a string."))?;
+    let value = value.to_string(context)?.to_std_string_escaped();
+    call_host(
+        "storage.set",
+        Some(serde_json::json!({"key": key, "value": value}).to_string()),
+        context,
+    )
+}
+
+fn storage_remove(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let key = storage_key_argument(args, context)?;
+    call_host(
+        "storage.remove",
+        Some(serde_json::json!({"key": key}).to_string()),
+        context,
+    )
 }
 
 fn dialog_text_argument(
@@ -1198,6 +1260,15 @@ function Buddy-ReadPassword([string]$Text) {
 function Buddy-Choose([string]$Text, [string[]]$Options) {
   return Invoke-BuddyBridge 'dialogs.choice' (@{ prompt = $Text; options = @($Options) } | ConvertTo-Json -Compress -Depth 5)
 }
+function Buddy-StorageGet([string]$Key) {
+  return Invoke-BuddyBridge 'storage.get' (@{ key = $Key } | ConvertTo-Json -Compress)
+}
+function Buddy-StorageSet([string]$Key, [string]$Value) {
+  Invoke-BuddyBridge 'storage.set' (@{ key = $Key; value = $Value } | ConvertTo-Json -Compress) | Out-Null
+}
+function Buddy-StorageRemove([string]$Key) {
+  Invoke-BuddyBridge 'storage.remove' (@{ key = $Key } | ConvertTo-Json -Compress) | Out-Null
+}
 "#;
 
 #[derive(Deserialize)]
@@ -1510,6 +1581,9 @@ mod tests {
         assert!(wrapper.contains("$global:__BuddyToken = 'abc123'"));
         assert!(wrapper.contains("function Buddy-ReadClipboard"));
         assert!(wrapper.contains("function Buddy-Choose"));
+        assert!(wrapper.contains("function Buddy-StorageGet"));
+        assert!(wrapper.contains("function Buddy-StorageSet"));
+        assert!(wrapper.contains("function Buddy-StorageRemove"));
         assert!(wrapper.contains(&hex_encode(source.as_bytes())));
         assert!(!wrapper.contains(source));
         assert!(wrapper.contains("& $__buddy_script $__buddy_args"));
