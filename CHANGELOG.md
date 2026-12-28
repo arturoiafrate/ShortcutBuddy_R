@@ -9,7 +9,8 @@
   instead of during typing. The clipboard history cache is loaded in the
   background at startup through the database writer queue, so opening the
   clipboard manager or Buddybar no longer reads and decrypts every entry on
-  the UI thread.
+  the UI thread. Clipboard image previews are decrypted and decoded on a
+  worker thread; a late result is dropped if the selection changed.
 
 ## 1.1.0 - 2026-12-27
 

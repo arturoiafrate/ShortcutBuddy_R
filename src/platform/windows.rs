@@ -266,6 +266,8 @@ struct Runtime {
     cache_loading: bool,
     cache_load_seq: u64,
     cache_reload_after_load: bool,
+    preview_image_inflight: Option<i64>,
+    preview_image_seq: u64,
     history_query: String,
     history_selected: usize,
     history_matches: Vec<usize>,
@@ -1134,6 +1136,8 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             cache_loading: false,
             cache_load_seq: 0,
             cache_reload_after_load: false,
+            preview_image_inflight: None,
+            preview_image_seq: 0,
             history_query: String::new(),
             history_selected: 0,
             history_matches: Vec::new(),
@@ -12534,6 +12538,7 @@ fn close_history() {
         runtime.delete_confirmation = false;
         runtime.pending_snippet_delete = None;
         reset_quick_state(runtime);
+        cancel_preview_image(runtime);
     });
     ui::forget_preview_image();
     update_history_view();
@@ -12571,10 +12576,74 @@ struct HistorySelectionParts {
     quick_actions: Vec<String>,
 }
 
+fn cancel_preview_image(runtime: &mut Runtime) {
+    runtime.preview_image_inflight = None;
+    runtime.preview_image_seq = runtime.preview_image_seq.wrapping_add(1);
+    ui::forget_preview_image();
+}
+
+fn start_preview_image_load(runtime: &mut Runtime, entry_id: i64) {
+    cancel_preview_image(runtime);
+    runtime.preview_image_seq = runtime.preview_image_seq.wrapping_add(1);
+    let seq = runtime.preview_image_seq;
+    runtime.preview_image_inflight = Some(entry_id);
+    #[cfg(debug_assertions)]
+    if runtime.debug.is_some() {
+        let _ = ui::preview_image(entry_id, || {
+            runtime.history.image_png(entry_id).ok().flatten()
+        });
+        runtime.preview_image_inflight = None;
+        return;
+    }
+    let Ok(handle) = runtime.history.read_handle() else {
+        runtime.preview_image_inflight = None;
+        return;
+    };
+    let spawned = std::thread::Builder::new()
+        .name("history-preview".into())
+        .spawn(move || {
+            let result = handle
+                .image_png(entry_id)
+                .ok()
+                .flatten()
+                .and_then(|png| crate::images::decode_png_rgba(&png))
+                .map(|rgba| {
+                    let (width, height) = rgba.dimensions();
+                    (rgba.into_raw(), width, height)
+                });
+            on_ui_thread(move || finish_preview_image_load(seq, entry_id, result));
+        });
+    if spawned.is_err() {
+        runtime.preview_image_inflight = None;
+    }
+}
+
+fn finish_preview_image_load(seq: u64, entry_id: i64, result: Option<(Vec<u8>, u32, u32)>) {
+    let refreshed = with_runtime(|runtime| {
+        if runtime.preview_image_seq != seq || runtime.preview_image_inflight != Some(entry_id) {
+            return false;
+        }
+        runtime.preview_image_inflight = None;
+        if !runtime.history_visible
+            || runtime.snippet_mode
+            || !selected_entry_in(runtime).is_some_and(|entry| entry.id == entry_id)
+        {
+            return false;
+        }
+        let Some((rgba, width, height)) = result else {
+            return false;
+        };
+        ui::cache_preview_image(entry_id, rgba, width, height).is_some()
+    });
+    if refreshed {
+        update_history_selection();
+    }
+}
+
 fn history_selection_parts(runtime: &mut Runtime) -> HistorySelectionParts {
     let visible = runtime.history_visible;
     if runtime.snippet_mode {
-        ui::forget_preview_image();
+        cancel_preview_image(runtime);
         let count = if visible {
             runtime.snippet_matches.len()
         } else {
@@ -12654,11 +12723,18 @@ fn history_selection_parts(runtime: &mut Runtime) -> HistorySelectionParts {
         None => ("", false),
     };
     let preview_image = match &entry {
-        Some(entry) if entry.image.is_some() => ui::preview_image(entry.id, || {
-            runtime.history.image_png(entry.id).ok().flatten()
-        }),
+        Some(entry) if entry.image.is_some() => {
+            if let Some(image) = ui::cached_preview_image(entry.id) {
+                Some(image)
+            } else {
+                if runtime.preview_image_inflight != Some(entry.id) {
+                    start_preview_image_load(runtime, entry.id);
+                }
+                ui::cached_preview_image(entry.id)
+            }
+        }
         _ => {
-            ui::forget_preview_image();
+            cancel_preview_image(runtime);
             None
         }
     };

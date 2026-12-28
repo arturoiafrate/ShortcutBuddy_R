@@ -63,6 +63,32 @@ pub(crate) fn preview_image(
     Some(image)
 }
 
+pub(crate) fn cached_preview_image(entry_id: i64) -> Option<slint::Image> {
+    PREVIEW_IMAGE_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .as_ref()
+            .filter(|(cached_id, _)| *cached_id == entry_id)
+            .map(|(_, image)| image.clone())
+    })
+}
+
+pub(crate) fn cache_preview_image(
+    entry_id: i64,
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+) -> Option<slint::Image> {
+    if rgba.len() != width as usize * height as usize * 4 {
+        return None;
+    }
+    let buffer =
+        slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, width, height);
+    let image = slint::Image::from_rgba8(buffer);
+    PREVIEW_IMAGE_CACHE.with(|cache| *cache.borrow_mut() = Some((entry_id, image.clone())));
+    Some(image)
+}
+
 pub(crate) fn forget_preview_image() {
     PREVIEW_IMAGE_CACHE.with(|cache| *cache.borrow_mut() = None);
 }

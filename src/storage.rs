@@ -35,6 +35,7 @@ pub(crate) const fn encrypted_schema_version() -> i64 {
 
 pub(crate) struct History {
     connection: Connection,
+    path: std::path::PathBuf,
     cipher: Cipher,
     rules: ClipboardRules,
 }
@@ -240,7 +241,8 @@ enum DedupKey {
 
 impl History {
     pub(crate) fn open(path: impl AsRef<Path>, cipher: Cipher) -> rusqlite::Result<Self> {
-        let connection = Connection::open(path)?;
+        let path = path.as_ref().to_path_buf();
+        let connection = Connection::open(&path)?;
         connection.busy_timeout(Duration::from_millis(2_000))?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         let now = unix_time_seconds()?;
@@ -443,20 +445,35 @@ impl History {
         let _: String = connection.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
         Ok(Self {
             connection,
+            path,
             cipher,
             rules: ClipboardRules::default(),
         })
     }
 
     pub(crate) fn open_writer(path: impl AsRef<Path>, cipher: Cipher) -> rusqlite::Result<Self> {
-        let connection = Connection::open(path)?;
+        let path = path.as_ref().to_path_buf();
+        let connection = Connection::open(&path)?;
         connection.busy_timeout(Duration::from_millis(2_000))?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         let _: String = connection.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
         Ok(Self {
             connection,
+            path,
             cipher,
+            rules: ClipboardRules::default(),
+        })
+    }
+
+    pub(crate) fn read_handle(&self) -> rusqlite::Result<Self> {
+        let connection = Connection::open(&self.path)?;
+        connection.busy_timeout(Duration::from_millis(2_000))?;
+        connection.pragma_update(None, "foreign_keys", "ON")?;
+        Ok(Self {
+            connection,
+            path: self.path.clone(),
+            cipher: self.cipher.duplicate(),
             rules: ClipboardRules::default(),
         })
     }
@@ -4821,6 +4838,19 @@ mod tests {
                 .preferences()
                 .unwrap()
                 .contains_key("clipboard_max_entries")
+        );
+    }
+
+    #[test]
+    fn read_handle_reads_images_from_a_second_connection() {
+        let db = TempDb::new();
+        let mut history = open(&db.0);
+        let png = header_png(64, 64, 48);
+        let saved = history.capture_image_at(&png, 1_000).unwrap().unwrap();
+        let reader = history.read_handle().unwrap();
+        assert_eq!(
+            reader.image_png(saved.entry.id).unwrap().as_deref(),
+            Some(png.as_slice())
         );
     }
 
