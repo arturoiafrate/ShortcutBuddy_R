@@ -598,12 +598,6 @@ msgstr "Image capture"
 msgid "Salva nella cronologia le immagini copiate quando gli appunti non contengono testo. Le immagini già salvate restano."
 msgstr "Store images copied when the clipboard has no text. Already saved images remain."
 
-msgid "Attiva"
-msgstr "On"
-
-msgid "Disattivata"
-msgstr "Off"
-
 msgid "Conservazione voci non fissate"
 msgstr "Unpinned entry retention"
 
@@ -1221,3 +1215,24 @@ msgstr "Unpinned entries will be removed. Pinned entries stay."
 
 msgid "Svuota"
 msgstr "Clear"
+
+msgid "Guida Home Assistant"
+msgstr "Home Assistant guide"
+
+msgid "Guida a Home Assistant"
+msgstr "Home Assistant guide"
+
+msgid "Nella Buddybar digita il prefisso per le entità recenti, oppure il prefisso e un testo per cercare per nome o entity_id."
+msgstr "In Buddybar type the prefix to list recent entities, or the prefix and some text to search by name or entity_id."
+
+msgid "Azioni dirette: on, off, toggle per luci, switch, ventole, media player, input_boolean e umidificatori; run per scene e script; trigger, on, off per automazioni; press per pulsanti."
+msgstr "Direct actions: on, off, toggle for lights, switches, fans, media players, input_booleans and humidifiers; run for scenes and scripts; trigger, on, off for automations; press for buttons."
+
+msgid "Sensori, zone, persone e altri domini in sola lettura aprono lo stato. Lock e allarmi non vengono mai comandati."
+msgstr "Sensors, zones, persons and other read-only domains open their state. Locks and alarms are never commanded."
+
+msgid "Con «Mantieni aperta Buddybar dopo un comando» la barra resta aperta, conferma l’invio e aggiorna gli stati. Altrimenti si chiude e il comando parte in background."
+msgstr "With “Keep Buddybar open after a command” enabled the bar stays open, confirms the sent command and refreshes states. Otherwise it closes and the command runs in the background."
+
+msgid "Il token è salvato cifrato e usato solo per Home Assistant. Con un URL http:// viaggia in chiaro nella rete locale. Stati e comandi non vengono salvati né registrati."
+msgstr "The token is stored encrypted and used only for Home Assistant. Over an http:// URL it travels unencrypted on the local network. States and commands are not saved or logged."

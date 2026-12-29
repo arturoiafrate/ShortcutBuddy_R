@@ -2,6 +2,29 @@
 
 All notable changes to ShortcutBuddy_R are listed here. Versions follow Semantic Versioning and dates use ISO format (YYYY-MM-DD).
 
+## 1.2.1 - 2026-12-29
+
+### Added
+
+- Quick Home Assistant guide in Settings, opened from the ⓘ button beside the
+  start prefix.
+
+### Fixed
+
+- Removed the redundant "Attiva"/"Disattivata" labels beside the Buddyclip
+  capture switches.
+- Settings no longer shows the native title bar after losing and regaining
+  focus.
+- Use the ShortcutBuddy logo instead of the generic Windows icon for the tray
+  and windows, and keep Buddybar and the splash screen out of the taskbar.
+- Report "ShortcutBuddy è aggiornato." when GitHub has no published latest
+  release, instead of claiming no release is available yet.
+
+### Changed
+
+- Updated the transitive Linux-only dependency `zbus` to 5.19.1 to address
+  RUSTSEC-2026-0724.
+
 ## 1.2.0 - 2026-12-29
 
 ### Added

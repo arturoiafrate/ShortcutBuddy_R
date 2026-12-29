@@ -107,6 +107,18 @@ needs a manual check on a machine where Everything is installed and running.
 Profile export/import is deferred. File lists, sync and plugins are
 outside the first Windows release.
 
+## Igiene build / spazio disco
+
+- Usare sempre la `CARGO_TARGET_DIR` standard del progetto (`target\`); non
+  impostare `CARGO_TARGET_DIR` in `Temp` o in percorsi casuali per sessione.
+- Non creare nuovi profili di build per verifiche one-off senza cancellarli
+  nello stesso task.
+- Dopo ogni test, smoke o validazione che abbia creato un target temporaneo,
+  eliminarlo prima di chiudere il task.
+- A fine task che ha eseguito build, controllare e riportare la dimensione di
+  `target\` e di eventuali target temporanei, e ripulire se ci sono residui.
+- Non lasciare in giro cartelle `*target*` in `%LOCALAPPDATA%\Temp`.
+
 ## Development checks
 
 Run these commands from the repository root:

@@ -2,7 +2,7 @@
 
 ShortcutBuddy_R is a Windows-first Rust rewrite of [ShortcutBuddy](https://github.com/arturoiafrate/shortcutbuddy). It shows keyboard shortcuts for the active application, provides the keyboard-driven **Buddybar** command bar, and keeps encrypted clipboard history and snippets on the local machine.
 
-**Status:** Windows release **1.2.0**. M1, M2 and M3 are complete; M4 (Windows distribution and the remaining feature polish) is implemented in this release; M5 (a second desktop platform) is planned.
+**Status:** Windows release **1.2.1**. M1, M2 and M3 are complete; M4 (Windows distribution and the remaining feature polish) is implemented in this release; M5 (a second desktop platform) is planned.
 
 ## Contents
 
@@ -130,7 +130,7 @@ Type `.kill ` (the space is required) to list running processes with their PID. 
 
 ### Home Assistant
 
-Enable **Home Assistant** in **Settings > Buddybar > Azioni disponibili** (off by default, `.ha` prefix editable). Set one or both base URLs (internal and external) and save a long-lived access token.
+Enable **Home Assistant** in **Settings > Buddybar > Azioni disponibili** (off by default, `.ha` prefix editable). Set one or both base URLs (internal and external) and save a long-lived access token. The ⓘ button beside the start prefix opens a quick guide to the main commands and options.
 
 - URLs must be `http://` or `https://`; trailing slashes are removed. The token is stored encrypted in the database and never shown or logged. Over `http://` the token travels unencrypted on the local network.
 - **Test connection** runs in the background and reports the URL and Home Assistant version when `/api/config` is reachable, or an error for invalid tokens, HTTP 403 denials, missing endpoints or network failures.
@@ -320,7 +320,7 @@ cargo audit
 
 The audit needs access to the advisory database; if it cannot fetch it, the audit is incomplete. Dependency policy and the feature workflow are in [AGENTS.md](AGENTS.md).
 
-Pushing a `v*` tag (for example `v1.2.0`) starts the GitHub Actions Windows release workflow. It builds the release executable, packages a portable Windows x64 ZIP containing `shortcutbuddy-r.exe`, `README.md` and `sample-script.md`, and publishes it on GitHub Releases. It does not install the app or delete user data. `main` pushes also run the Windows CI workflow; documentation-only changes are skipped by CI.
+Pushing a `v*` tag (for example `v1.2.1`) starts the GitHub Actions Windows release workflow. It builds the release executable, packages a portable Windows x64 ZIP containing `shortcutbuddy-r.exe`, `README.md` and `sample-script.md`, and publishes it on GitHub Releases. It does not install the app or delete user data. `main` pushes also run the Windows CI workflow; documentation-only changes are skipped by CI.
 
 ## Debug driver
 

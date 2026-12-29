@@ -1283,10 +1283,10 @@ function Test-SettingsMode {
         Invoke-Action $app 'settings-tab' @{ index = 1 } | Out-Null
         Invoke-Action $app 'settings-toggle-capture' | Out-Null
         $s = Get-State $app
-        Assert-True ($s.runtime.capture_enabled -eq $true -and $s.settings.capture_enabled -eq $true -and $s.settings.capture_state -eq 'Attiva') 'settings capture switch enables capture'
+        Assert-True ($s.runtime.capture_enabled -eq $true -and $s.settings.capture_enabled -eq $true) 'settings capture switch enables capture'
         Invoke-Action $app 'toggle-capture' | Out-Null
         $s = Get-State $app
-        Assert-True ($s.runtime.capture_enabled -eq $false -and $s.settings.capture_enabled -eq $false -and $s.settings.capture_state -eq 'Disattivata') 'tray capture action syncs the settings view'
+        Assert-True ($s.runtime.capture_enabled -eq $false -and $s.settings.capture_enabled -eq $false) 'tray capture action syncs the settings view'
         Invoke-Action $app 'settings-toggle-images' | Out-Null
         $s = Get-State $app
         Assert-True ($s.runtime.capture_images -eq $false -and $s.settings.capture_images -eq $false) 'settings image switch can turn image capture off'

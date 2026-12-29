@@ -4102,7 +4102,6 @@
         in property<int> theme-mode;
         in property<int> language-mode;
         in property<bool> capture-enabled;
-        in property<string> capture-state;
         in property<bool> capture-images;
         in property<int> retention-days;
         in property<string> retention-text;
@@ -4148,6 +4147,7 @@
         in property<string> buddybar-ha-test-status;
         in property<bool> buddybar-ha-test-error;
         property<bool> ha-open;
+        property<bool> ha-help-open;
         property<bool> kill-open;
         property<bool> file-search-open;
         property<bool> file-search-backend-open;
@@ -4258,7 +4258,7 @@
         property<length> script-options-height: root.scripts-open ? 206px + root.buddybar-scripts.length * 46px : 0px;
         property<length> ai-provider-list-height: root.ai-providers.length * 32px + 8px;
         property<length> ai-options-height: root.ai-open ? 250px + (root.ai-provider-open ? root.ai-provider-list-height : 0px) : 0px;
-        property<length> ha-options-height: root.ha-open ? 410px : 0px;
+        property<length> ha-options-height: root.ha-open ? 426px : 0px;
         property<int> fixed-action-rows: 10;
         property<length> kill-options-height: root.kill-open ? 86px : 0px;
         property<length> expansion-options-height: root.expansions-open
@@ -4327,6 +4327,13 @@
                 settings-key-scope.focus();
             }
         }
+        changed ha-help-open => {
+            if (root.ha-help-open) {
+                settings-ha-help-scope.focus();
+            } else {
+                settings-key-scope.focus();
+            }
+        }
 
         function set-script-language(language: int) {
             if (root.script-language-draft == language) {
@@ -4369,6 +4376,10 @@
             }
             if (root.script-help-open) {
                 root.script-help-open = false;
+                return false;
+            }
+            if (root.ha-help-open) {
+                root.ha-help-open = false;
                 return false;
             }
             if (root.script-delete-open) {
@@ -4480,7 +4491,7 @@
                 }
             }
             key-pressed(event) => {
-                if (root.limit-open || root.script-editor-open || root.script-delete-open || root.script-help-open || root.script-alias-editor-open || root.expansion-editor-open || root.expansion-delete-open) {
+                if (root.limit-open || root.script-editor-open || root.script-delete-open || root.script-help-open || root.ha-help-open || root.script-alias-editor-open || root.expansion-editor-open || root.expansion-delete-open) {
                     reject
                 } else if (root.recording >= 0) {
                     reject
@@ -5074,14 +5085,7 @@
                                             alignment: center;
                                             HorizontalLayout {
                                                 width: 100%;
-                                                spacing: 9px;
                                                 alignment: end;
-                                                Text {
-                                                    text: root.capture-state;
-                                                    color: root.capture-enabled ? Theme.success-text : Theme.text-label;
-                                                    font-size: 11px;
-                                                    font-weight: 600;
-                                                }
                                                 SettingsSwitch {
                                                     checked: root.capture-enabled;
                                                     toggled => { root.action(3, 0, "", ""); }
@@ -5119,14 +5123,7 @@
                                             alignment: center;
                                             HorizontalLayout {
                                                 width: 100%;
-                                                spacing: 9px;
                                                 alignment: end;
-                                                Text {
-                                                    text: root.capture-images ? @tr("Attiva") : @tr("Disattivata");
-                                                    color: root.capture-images ? Theme.success-text : Theme.text-label;
-                                                    font-size: 11px;
-                                                    font-weight: 600;
-                                                }
                                                 SettingsSwitch {
                                                     checked: root.capture-images;
                                                     toggled => { root.action(24, 0, "", ""); }
@@ -7305,10 +7302,54 @@
                                                 padding: 11px;
                                                 spacing: 8px;
                                                 alignment: start;
-                                                SettingsShellPrefixField {
-                                                    label: @tr("Prefisso di avvio");
-                                                    saved: root.buddybar-ha-prefix;
-                                                    save(value) => { root.text-action("ha.prefix", value) }
+                                                HorizontalLayout {
+                                                    height: 66px;
+                                                    spacing: 8px;
+                                                    SettingsShellPrefixField {
+                                                        horizontal-stretch: 1;
+                                                        label: @tr("Prefisso di avvio");
+                                                        saved: root.buddybar-ha-prefix;
+                                                        save(value) => { root.text-action("ha.prefix", value) }
+                                                    }
+                                                    VerticalLayout {
+                                                        width: 34px;
+                                                        padding-top: 22px;
+                                                        Rectangle {
+                                                            width: 32px;
+                                                            height: 32px;
+                                                            background: Theme.accent-soft;
+                                                            border-width: 1px;
+                                                            border-color: ha-info-focus.has-focus ? Theme.accent-focus : Theme.border;
+                                                            border-radius: 16px;
+                                                            accessible-role: button;
+                                                            accessible-label: @tr("Guida Home Assistant");
+                                                            accessible-action-default => { root.ha-help-open = true; }
+                                                            Text {
+                                                                width: 100%;
+                                                                height: 100%;
+                                                                text: "ⓘ";
+                                                                color: Theme.accent-text;
+                                                                font-family: "Segoe UI Symbol";
+                                                                font-size: 17px;
+                                                                horizontal-alignment: center;
+                                                                vertical-alignment: center;
+                                                            }
+                                                            ha-info-focus := FocusScope {
+                                                                key-pressed(event) => {
+                                                                    if (event.text == Key.Return || event.text == Key.Space) {
+                                                                        if (!event.repeat) { root.ha-help-open = true; }
+                                                                        accept
+                                                                    } else {
+                                                                        reject
+                                                                    }
+                                                                }
+                                                            }
+                                                            TouchArea {
+                                                                mouse-cursor: pointer;
+                                                                clicked => { ha-info-focus.focus(); root.ha-help-open = true; }
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                                 HorizontalLayout {
                                                     spacing: 14px;
@@ -8212,6 +8253,126 @@
                                 width: 86px;
                                 label: @tr("Chiudi");
                                 clicked => { root.script-help-open = false; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            visible: root.ha-help-open;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: Theme.backdrop;
+            TouchArea { width: 100%; height: 100%; }
+            Rectangle {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: min(540px, root.width - 28px);
+                height: min(600px, root.height - 28px);
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border-raised;
+                border-radius: 16px;
+                drop-shadow-color: Theme.shadow;
+                drop-shadow-blur: 30px;
+                drop-shadow-offset-y: 12px;
+                settings-ha-help-scope := FocusScope {
+                    width: 100%;
+                    height: 100%;
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape) {
+                            root.ha-help-open = false;
+                            accept
+                        } else {
+                            reject
+                        }
+                    }
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 6px;
+                        Text {
+                            text: @tr("Guida a Home Assistant");
+                            color: Theme.text-strong;
+                            font-size: 17px;
+                            font-weight: 650;
+                        }
+                        Text {
+                            text: @tr("Nella Buddybar digita il prefisso per le entità recenti, oppure il prefisso e un testo per cercare per nome o entity_id.");
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 30px;
+                            background: Theme.field;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            border-radius: 7px;
+                            Text {
+                                x: 9px;
+                                width: parent.width - 18px;
+                                height: 100%;
+                                text: root.buddybar-ha-prefix + " light.soggiorno toggle";
+                                color: Theme.text-label;
+                                font-family: "Consolas";
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Text {
+                            text: @tr("Azioni dirette: on, off, toggle per luci, switch, ventole, media player, input_boolean e umidificatori; run per scene e script; trigger, on, off per automazioni; press per pulsanti.");
+                            color: Theme.text-muted;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Sensori, zone, persone e altri domini in sola lettura aprono lo stato. Lock e allarmi non vengono mai comandati.");
+                            color: Theme.text-muted;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                        Rectangle {
+                            width: 100%;
+                            height: 30px;
+                            background: Theme.field;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            border-radius: 7px;
+                            Text {
+                                x: 9px;
+                                width: parent.width - 18px;
+                                height: 100%;
+                                text: root.buddybar-ha-prefix + " scena cena run";
+                                color: Theme.text-label;
+                                font-family: "Consolas";
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Text {
+                            text: @tr("Con «Mantieni aperta Buddybar dopo un comando» la barra resta aperta, conferma l’invio e aggiorna gli stati. Altrimenti si chiude e il comando parte in background.");
+                            color: Theme.text-muted;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: @tr("Il token è salvato cifrato e usato solo per Home Assistant. Con un URL http:// viaggia in chiaro nella rete locale. Stati e comandi non vengono salvati né registrati.");
+                            color: Theme.text-muted;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: 8px;
+                            ManagerButton {
+                                width: 86px;
+                                label: @tr("Chiudi");
+                                clicked => { root.ha-help-open = false; }
                             }
                         }
                     }

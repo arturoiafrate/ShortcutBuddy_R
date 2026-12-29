@@ -103,19 +103,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW,
     EVENT_OBJECT_DESTROY, EVENT_SYSTEM_FOREGROUND, FindWindowW, GA_ROOT, GWL_EXSTYLE, GWL_STYLE,
     GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow, GetIconInfo,
-    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HC_ACTION, HHOOK, HICON,
-    HWND_MESSAGE, HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICONINFO, IDI_APPLICATION, IsWindow,
-    KBDLLHOOKSTRUCT, LoadIconW, MA_NOACTIVATE, MSG, MSLLHOOKSTRUCT, OBJID_WINDOW, PM_REMOVE,
-    PeekMessageW, PostMessageW, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_MINIMIZE, SW_RESTORE,
-    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
-    SystemParametersInfoW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
-    WM_COPYDATA, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-    WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN,
-    WM_SYSKEYUP, WM_USER, WNDCLASSW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
+    GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HC_ACTION, HHOOK,
+    HICON, HWND_MESSAGE, HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICONINFO, IMAGE_ICON, IsWindow,
+    IsZoomed, KBDLLHOOKSTRUCT, LR_DEFAULTCOLOR, LR_SHARED, LoadImageW, MA_NOACTIVATE, MSG,
+    MSLLHOOKSTRUCT, NCCALCSIZE_PARAMS, OBJID_WINDOW, PM_REMOVE, PeekMessageW, PostMessageW,
+    SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SPI_GETCLIENTAREAANIMATION, STYLESTRUCT,
+    SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SYSTEM_METRICS_INDEX,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW, TranslateMessage,
+    UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_COPYDATA, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY,
+    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_STYLECHANGED, WM_STYLECHANGING,
+    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER, WNDCLASSW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
 };
 
 mod buddybar;
@@ -728,6 +730,7 @@ struct Hooks {
 struct Tray {
     hwnd: HWND,
     icon: HICON,
+    icon_big: HICON,
 }
 
 thread_local! {
@@ -893,6 +896,59 @@ unsafe extern "system" fn rounded_window_proc(
                 let width = i32::from((lparam.0 & 0xffff) as u16);
                 let height = i32::from(((lparam.0 >> 16) & 0xffff) as u16);
                 set_rounded_window_region(hwnd, width, height);
+            }
+            // Winit's decoration state can disagree with the actual style after
+            // activation, so let DefWindowProc add a native caption again. Keep
+            // the whole window as client area ourselves.
+            // Windows paints the native caption on activation changes even though
+            // the client area covers the whole window; -1 tells DefWindowProc to
+            // skip that repaint while winit still receives the focus change.
+            WM_NCACTIVATE => {
+                return unsafe { DefSubclassProc(hwnd, message, wparam, LPARAM(-1)) };
+            }
+            WM_NCCALCSIZE if wparam.0 != 0 => {
+                let params = unsafe { &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS) };
+                if unsafe { IsZoomed(hwnd) }.as_bool() {
+                    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+                    let mut info = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    if !monitor.0.is_null()
+                        && unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool()
+                    {
+                        params.rgrc[0] = info.rcWork;
+                    }
+                }
+                return LRESULT(0);
+            }
+            // Winit rewrites GWL_STYLE on resize/focus updates and would restore
+            // WS_CAPTION, painting the native title bar over the Slint header.
+            WM_STYLECHANGING if wparam.0 as isize == GWL_STYLE.0 as isize => {
+                let style = unsafe { &mut *(lparam.0 as *mut STYLESTRUCT) };
+                style.styleNew &= !WS_CAPTION.0;
+            }
+            WM_STYLECHANGED if wparam.0 as isize == GWL_STYLE.0 as isize => {
+                let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+                let frameless = style & !(WS_CAPTION.0 as isize);
+                if frameless != style {
+                    unsafe {
+                        SetWindowLongPtrW(hwnd, GWL_STYLE, frameless);
+                        let _ = SetWindowPos(
+                            hwnd,
+                            None,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE
+                                | SWP_NOSIZE
+                                | SWP_NOZORDER
+                                | SWP_NOACTIVATE
+                                | SWP_FRAMECHANGED,
+                        );
+                    }
+                }
             }
             WM_NCDESTROY => {
                 let _ = unsafe {
@@ -1420,7 +1476,9 @@ fn blob_bytes(blob: &CRYPT_INTEGER_BLOB) -> Vec<u8> {
 fn initialize() {
     let result = create_tray().and_then(|()| {
         if let Some(hwnd) = ui::splash_hwnd() {
-            set_window_icon(HWND(hwnd as *mut _));
+            let splash = HWND(hwnd as *mut _);
+            set_window_icon(splash);
+            hide_from_taskbar(splash);
         }
         initialize_native_and_hooks()
     });
@@ -1620,11 +1678,18 @@ fn create_tray() -> Result<(), String> {
         let _ = unsafe { DestroyWindow(hwnd) };
         return Err("Windows could not monitor clipboard updates".into());
     }
-    let icon = match unsafe { LoadIconW(Some(HINSTANCE(instance.0)), IDI_APPLICATION) } {
+    let icon = match load_app_icon(instance, SM_CXSMICON, SM_CYSMICON) {
         Ok(icon) => icon,
         Err(error) => {
             let _ = unsafe { DestroyWindow(hwnd) };
-            return Err(error.to_string());
+            return Err(error);
+        }
+    };
+    let icon_big = match load_app_icon(instance, SM_CXICON, SM_CYICON) {
+        Ok(icon) => icon,
+        Err(error) => {
+            let _ = unsafe { DestroyWindow(hwnd) };
+            return Err(error);
         }
     };
     let data = tray_data(hwnd, icon, "ShortcutBuddy · active");
@@ -1633,25 +1698,72 @@ fn create_tray() -> Result<(), String> {
         let _ = unsafe { DestroyWindow(hwnd) };
         return Err("Windows could not add the ShortcutBuddy tray icon".into());
     }
-    TRAY.with(|tray| *tray.borrow_mut() = Some(Tray { hwnd, icon }));
+    TRAY.with(|tray| {
+        *tray.borrow_mut() = Some(Tray {
+            hwnd,
+            icon,
+            icon_big,
+        })
+    });
     Ok(())
+}
+
+fn load_app_icon(
+    instance: windows::Win32::Foundation::HMODULE,
+    metric_x: SYSTEM_METRICS_INDEX,
+    metric_y: SYSTEM_METRICS_INDEX,
+) -> Result<HICON, String> {
+    // ID 32512 is the application icon embedded by build.rs (tauri-winres default).
+    let resource = windows::core::PCWSTR(32512usize as *const u16);
+    let (cx, cy) = unsafe { (GetSystemMetrics(metric_x), GetSystemMetrics(metric_y)) };
+    unsafe {
+        LoadImageW(
+            Some(HINSTANCE(instance.0)),
+            resource,
+            IMAGE_ICON,
+            cx,
+            cy,
+            LR_DEFAULTCOLOR | LR_SHARED,
+        )
+    }
+    .map(|handle| HICON(handle.0))
+    .map_err(|error| error.to_string())
+}
+
+pub(super) fn hide_from_taskbar(hwnd: HWND) {
+    unsafe {
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let new_ex = (ex & !(WS_EX_APPWINDOW.0 as isize)) | WS_EX_TOOLWINDOW.0 as isize;
+        if new_ex != ex {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
 }
 
 fn set_window_icon(hwnd: HWND) {
     TRAY.with(|tray| {
-        if let Some(icon) = tray.borrow().as_ref().map(|tray| tray.icon) {
+        if let Some(tray) = tray.borrow().as_ref() {
             unsafe {
                 SendMessageW(
                     hwnd,
                     WM_SETICON,
                     Some(WPARAM(ICON_BIG as usize)),
-                    Some(LPARAM(icon.0 as isize)),
+                    Some(LPARAM(tray.icon_big.0 as isize)),
                 );
                 SendMessageW(
                     hwnd,
                     WM_SETICON,
                     Some(WPARAM(ICON_SMALL as usize)),
-                    Some(LPARAM(icon.0 as isize)),
+                    Some(LPARAM(tray.icon.0 as isize)),
                 );
             }
         }

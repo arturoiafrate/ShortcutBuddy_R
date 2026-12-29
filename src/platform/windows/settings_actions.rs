@@ -302,11 +302,6 @@ pub(super) fn settings_view(runtime: &Runtime) -> SettingsView {
         theme_mode: runtime.settings.theme().index(),
         language_mode: runtime.settings.language().index(),
         capture_enabled: runtime.capture_enabled,
-        capture_state: if runtime.capture_enabled {
-            crate::lang::t("Attiva").into()
-        } else {
-            crate::lang::t("Disattivata").into()
-        },
         capture_images: runtime.settings.capture_images(),
         retention_days: runtime.settings.retention_days(),
         retention_text: format_settings_limit(
@@ -518,9 +513,6 @@ pub(super) fn settings_view(runtime: &Runtime) -> SettingsView {
             match &runtime.update_result {
                 Some(Ok(update::CheckResult::UpToDate)) => {
                     crate::lang::t("ShortcutBuddy è aggiornato.").into()
-                }
-                Some(Ok(update::CheckResult::NoRelease)) => {
-                    crate::lang::t("Non è ancora disponibile una release.").into()
                 }
                 Some(Ok(update::CheckResult::Available(version))) => crate::lang::tf(
                     "È disponibile la versione {}.",

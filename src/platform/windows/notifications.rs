@@ -9,6 +9,7 @@ pub(super) struct ScriptNotification {
 }
 
 pub(super) struct NotificationViewerState {
+    #[cfg(debug_assertions)]
     heading: String,
     body: String,
     cancel_job: Option<Arc<AtomicBool>>,
@@ -508,6 +509,7 @@ pub(super) fn open_notification_viewer_with_cancel(
     let can_cancel = cancel_job.is_some();
     NOTIFICATION_VIEWER_STATE.with(|slot| {
         *slot.borrow_mut() = Some(NotificationViewerState {
+            #[cfg(debug_assertions)]
             heading: heading.to_owned(),
             body: body.to_owned(),
             cancel_job,

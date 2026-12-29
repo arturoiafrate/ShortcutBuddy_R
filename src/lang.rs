@@ -76,10 +76,6 @@ const EN_PAIRS: &[(&str, &str)] = &[
         "ShortcutBuddy è aggiornato.",
         "ShortcutBuddy is up to date.",
     ),
-    (
-        "Non è ancora disponibile una release.",
-        "No release is available yet.",
-    ),
     ("È disponibile la versione {}.", "Version {} is available."),
     (
         "Controllo aggiornamenti non riuscito. Riprova più tardi.",

@@ -47,6 +47,7 @@ thread_local! {
         const { RefCell::new((true, [0x77, 0x8a, 0xfa])) };
 }
 
+#[cfg(debug_assertions)]
 pub(crate) fn preview_image(
     entry_id: i64,
     load_png: impl FnOnce() -> Option<Vec<u8>>,
@@ -100,6 +101,7 @@ fn slint_image_from_png(png: &[u8]) -> Option<slint::Image> {
     Some(slint::Image::from_rgba8(buffer))
 }
 
+#[cfg(debug_assertions)]
 pub(crate) fn preview_image_from_png(png: &[u8]) -> Option<slint::Image> {
     let rgba = crate::images::decode_png_rgba(png)?;
     let (width, height) = rgba.dimensions();
@@ -166,7 +168,6 @@ pub(crate) struct SettingsView {
     pub(crate) theme_mode: i32,
     pub(crate) language_mode: i32,
     pub(crate) capture_enabled: bool,
-    pub(crate) capture_state: String,
     pub(crate) capture_images: bool,
     pub(crate) retention_days: u32,
     pub(crate) retention_text: String,
@@ -1081,7 +1082,6 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_theme_mode(view.theme_mode);
             component.set_language_mode(view.language_mode);
             component.set_capture_enabled(view.capture_enabled);
-            component.set_capture_state(view.capture_state.into());
             component.set_capture_images(view.capture_images);
             component.set_retention_days(view.retention_days as i32);
             component.set_retention_text(view.retention_text.into());
@@ -2294,7 +2294,6 @@ pub(crate) fn debug_snapshot_settings() -> serde_json::Value {
             "theme_mode": component.get_theme_mode(),
             "language_mode": component.get_language_mode(),
             "capture_enabled": component.get_capture_enabled(),
-            "capture_state": component.get_capture_state().to_string(),
             "capture_images": component.get_capture_images(),
             "retention_days": component.get_retention_days(),
             "retention_text": component.get_retention_text().to_string(),

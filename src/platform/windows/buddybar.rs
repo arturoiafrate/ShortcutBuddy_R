@@ -81,6 +81,7 @@ pub(super) fn open_buddybar() {
         let hwnd = HWND(hwnd as *mut _);
         position_buddybar(hwnd, with_runtime(|runtime| runtime.history_destination));
         set_window_icon(hwnd);
+        hide_from_taskbar(hwnd);
         activate_window(hwnd, true);
         BUDDYBAR_FOCUS_TIMER.with(|timer| {
             timer.borrow_mut().start(

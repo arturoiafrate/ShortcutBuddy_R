@@ -10,12 +10,13 @@ const LATEST_RELEASE_API: &str =
 pub(crate) enum CheckResult {
     UpToDate,
     Available(String),
-    NoRelease,
 }
 
+// A repository without a published release answers 404: treat it as aligned
+// with the latest release instead of reporting a missing release.
 fn status_error(status: u16) -> Result<CheckResult, ()> {
     if status == 404 {
-        Ok(CheckResult::NoRelease)
+        Ok(CheckResult::UpToDate)
     } else {
         Err(())
     }
@@ -117,7 +118,7 @@ mod tests {
 
     #[test]
     fn missing_latest_release_is_not_a_network_failure() {
-        assert_eq!(status_error(404), Ok(CheckResult::NoRelease));
+        assert_eq!(status_error(404), Ok(CheckResult::UpToDate));
         assert_eq!(status_error(403), Err(()));
         assert_eq!(status_error(500), Err(()));
     }
