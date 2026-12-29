@@ -2554,24 +2554,14 @@ fn tray_menu_foreground_closes(
 }
 
 fn handle_tray_menu_action(action: i32) {
+    close_tray_menu();
     match action {
-        0 => {
-            open_catalog_editor();
-            close_tray_menu();
-        }
+        0 => open_catalog_editor(),
         1 => {
             toggle_capture();
-            close_tray_menu();
         }
-        2 => {
-            open_settings();
-            close_tray_menu();
-        }
-        3 => {
-            close_tray_menu();
-            exit_application();
-        }
-        4 => close_tray_menu(),
+        2 => open_settings(),
+        3 => exit_application(),
         _ => {}
     }
 }

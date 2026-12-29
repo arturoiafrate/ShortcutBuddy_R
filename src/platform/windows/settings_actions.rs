@@ -82,11 +82,7 @@ pub(super) fn close_settings() {
 
 pub(super) fn focus_settings_window() {
     if let Some(hwnd) = ui::settings_hwnd() {
-        let hwnd = HWND(hwnd as *mut _);
-        unsafe {
-            let _ = SetForegroundWindow(hwnd);
-            let _ = SetFocus(Some(hwnd));
-        }
+        activate_window(HWND(hwnd as *mut _), true);
     }
 }
 
