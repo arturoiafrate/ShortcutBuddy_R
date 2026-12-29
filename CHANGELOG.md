@@ -1,82 +1,87 @@
 # Changelog
 
-## Unreleased
+All notable changes to ShortcutBuddy_R are listed here. Versions follow Semantic Versioning and dates use ISO format (YYYY-MM-DD).
 
-- Fix the Buddybar layout while inline shell and scripts run: result rows
-  stay at the top instead of shifting under the Output panel, with clear
-  spacing between the list and the Output panel. Script ghost completion now
-  follows the selected script while navigating results with the arrow keys.
-- Fix the tray menu **Impostazioni** and **Modifica catalogo** actions after
-  the clipboard manager was opened and closed: the menu now closes before the
-  window opens so the new window receives foreground focus reliably.
-- Add ghost completion across Buddybar for enabled module prefixes and script
-  aliases without `.exec`, text expansions, and plain search results: typing
-  the first prefix-matching row title completes even when the selected row
-  matched only in its detail/description. Typing `.` lists enabled module
-  actions (`.exec`, `.search`, `.find` and the others) alongside saved aliases;
-  arrow keys update the hint and Tab completes it. Clipboard and shortcut
-  search fields also show ghost completion with Tab acceptance, and the
-  **CTRL F** hint chip was removed. Rename the Settings clipboard section to
-  **Buddyclip**.
+## 1.2.0 - 2026-12-29
 
-- Add persistent, encrypted per-script key-value storage with
-  `buddy.storage.get(key)`, `buddy.storage.set(key, value)` and
-  `buddy.storage.remove(key)` (PowerShell helpers `Buddy-StorageGet`,
-  `Buddy-StorageSet` and `Buddy-StorageRemove`). Keys accept 1-64 ASCII
-  letters, digits, `.`, `_` and `-`; values are UTF-8 strings up to 64 KiB,
-  with at most 50 keys and 256 KiB per script. Values survive restarts and
-  alias edits, are removed when the script is deleted, and require API approval
-  like the other script APIs.
+### Added
 
-- Fix the clipboard manager when it has focus: **Ctrl+T**, **Ctrl+C** (copies
-  the selected entry or snippet) and **Ctrl+Shift+Delete** now work through the
-  Slint key handler as well as the global hook; the footer documents Ctrl+T;
-  out of focus the manager no longer consumes other apps' keys. Clearing the
-  history uses a centered confirmation dialog instead of a truncated status
-  message, and the previous translation placeholder bug (`%1` shown literally)
-  is fixed across the interface. Slint windows no longer show the native
-  Windows title bar over the custom header, and the history manager reliably
-  takes foreground focus when opened. When a script detaches into the
-  background, Buddybar closes automatically instead of showing a stale
-  "Tempo limite raggiunto" output panel.
-
-- Add clipboard history tools in the manager: **Ctrl+T** cycles the list
-  between all entries, text only and images only, showing the active filter
-  as a status message; **Ctrl+Shift+Delete** asks for confirmation and then
-  clears all unpinned clipboard entries while keeping pinned ones.
-
-- Add a background mode for Buddybar scripts. Scripts call
-  `buddy.background(label?)` (JavaScript) or `Buddy-Background label`
-  (PowerShell) to detach from Buddybar: closing Buddybar keeps them running,
-  the execution limit becomes ten minutes instead of fifteen seconds, and up
-  to three scripts can run at once. While a script runs, clicking its
-  notification opens a viewer with **Annulla** to stop it without a completion
-  notification. Completion, errors and timeouts show a notification whose
-  viewer contains the full output and exit status;
-  interactive dialogs and the snippet picker are rejected in background mode,
-  and exiting ShortcutBuddy stops all background scripts.
-
-- Add binary file access for Buddybar scripts with
+- Persistent, encrypted per-script storage with `buddy.storage.get(key)`,
+  `buddy.storage.set(key, value)` and `buddy.storage.remove(key)` in
+  JavaScript, plus `Buddy-StorageGet`, `Buddy-StorageSet` and
+  `Buddy-StorageRemove` in PowerShell. Keys are 1-64 ASCII letters, digits,
+  `.`, `_` or `-`; values are UTF-8 strings up to 64 KiB; each script stores at
+  most 50 keys and 256 KiB in total. Values survive restarts and alias-only
+  edits, are deleted with the script, require API approval, and are never
+  written to logs.
+- Background script mode: `buddy.background(label?)` (JavaScript) or
+  `Buddy-Background label` (PowerShell) detaches a script from Buddybar.
+  Buddybar closes automatically, the execution limit becomes ten minutes, and
+  up to three scripts can run at once. Notifications open a viewer with the
+  full output and exit status, or **Annulla** to stop a running job. Interactive
+  dialogs and the snippet picker are unavailable in background mode, and
+  exiting ShortcutBuddy stops all background scripts.
+- Binary file access for authorized script folders with
   `buddy.files.readBase64(folder, path)` and
-  `buddy.files.writeBase64(folder, path, base64Text)` plus the PowerShell
-  helpers `Buddy-ReadFileBase64` and `Buddy-WriteFileBase64`. Authorized folder
-  boundaries and the 256 KiB limit apply to the decoded bytes.
+  `buddy.files.writeBase64(folder, path, base64Text)`, plus the PowerShell
+  helpers `Buddy-ReadFileBase64` and `Buddy-WriteFileBase64`. The 256 KiB
+  limit applies to decoded bytes.
+- Clipboard history tools in the manager: **Ctrl+T** cycles the filter between
+  all entries, text only and images only, and **Ctrl+Shift+Delete** asks for
+  confirmation before clearing unpinned entries while keeping pinned ones.
+- Ghost completion across Buddybar and search fields:
+  - Buddybar completes enabled module prefixes when you type `.` (`.exec`,
+    `.search`, `.find` and the other enabled actions), saved script aliases,
+    text expansions, and the first result whose title starts with the typed
+    query, even when the selected row matched only in its detail.
+  - The arrow keys move the selection and update the ghost hint; Tab completes
+    it.
+  - Clipboard history and shortcut overlay search fields also show ghost
+    completion and accept it with Tab.
 
-- Improve Buddybar typing responsiveness: saved scripts, aliases, text
-  expansions and AI key state are kept in memory and refreshed after each
-  edit instead of being read from the database on every keystroke.
-  Application icons are extracted by the background app-discovery worker
-  instead of during typing. The clipboard history cache is loaded in the
-  background at startup through the database writer queue, so opening the
-  clipboard manager or Buddybar no longer reads and decrypts every entry on
-  the UI thread. Clipboard image previews are decrypted and decoded on a
-  worker thread; a late result is dropped if the selection changed.
-  Foreground application profiles are cached in memory and invalidated on
-  catalog edits, icon updates and recorded shortcut usage. AI, Home Assistant
-  and update-check requests reuse one HTTP agent per timeout instead of
-  rebuilding the TLS configuration on every call. The internal file search
-  caches directory listings in memory and refreshes them when a folder
-  changes, avoiding a full disk walk on every keystroke.
+### Changed
+
+- Split the large storage and Windows platform modules into focused files
+  (`storage/migrations.rs`, `storage/catalog.rs`, `storage/scripts.rs`,
+  `storage/snippets.rs`, `storage/clipboard.rs`, `storage/preferences.rs`,
+  and separate Windows modules for Buddybar, clipboard history, settings,
+  catalog, notifications, scripts and debug). This is an internal refactor
+  with no intended behavior changes.
+- Improve responsiveness: script, alias, expansion and AI metadata stay in
+  memory; application icons load in the background; the clipboard history
+  cache loads on the writer thread; image previews decrypt and decode on a
+  worker thread; AI, Home Assistant and update requests reuse HTTP agents;
+  foreground profile lookups are cached; and live file search caches directory
+  listings between keystrokes.
+- Rename the Settings **Appunti** section and its related labels and hotkey
+  descriptions to **Buddyclip** in Italian and English.
+- Remove the **CTRL F** hint chip from the clipboard search field; search
+  fields no longer show key hints.
+- Reorder the tray menu action handling so the menu closes before a window
+  opens, and activate Settings through the shared window activation helper.
+
+### Fixed
+
+- Keep Buddybar result rows aligned to the top while inline shell and scripts
+  run; the Output panel stays below the list with an 8 px gap instead of
+  overlapping or shifting the rows.
+- Script ghost completion now follows the selected script while navigating
+  results with the arrow keys.
+- Fix the tray menu's **Impostazioni** and **Modifica catalogo** actions after
+  the clipboard manager was opened and closed without selecting anything: the
+  new window now receives foreground focus reliably.
+- Fix clipboard manager keyboard handling when focused: **Ctrl+T**, **Ctrl+C**
+  and **Ctrl+Shift+Delete** work through both the Slint key handler and the
+  global hook, and the manager no longer consumes other apps' keys when out of
+  focus.
+- Improve the clipboard manager window: clear-history uses a centered
+  confirmation dialog instead of a truncated status message; the modal title
+  bar and foreground focus are restored reliably; and the previous translation
+  placeholder bug (`%1` shown literally) is fixed.
+- Hide the script worker console window in debug builds as well as release
+  builds by spawning it with `CREATE_NO_WINDOW`.
+- When a script detaches into the background, Buddybar closes instead of
+  leaving a stale "Tempo limite raggiunto" output panel.
 
 ## 1.1.0 - 2026-12-27
 
