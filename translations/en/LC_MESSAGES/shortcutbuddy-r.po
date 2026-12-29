@@ -505,8 +505,8 @@ msgstr "General"
 msgid "Ritardo, overlay e animazioni"
 msgstr "Delay, overlay and animations"
 
-msgid "Appunti"
-msgstr "Clipboard"
+msgid "Buddyclip"
+msgstr "Buddyclip"
 
 msgid "Conservazione e limiti"
 msgstr "Retention and limits"
@@ -517,8 +517,8 @@ msgstr "Backup and ZIP archive"
 msgid "Esclusioni"
 msgstr "Exclusions"
 
-msgid "Scorciatoie e appunti"
-msgstr "Shortcuts and clipboard"
+msgid "Scorciatoie e Buddyclip"
+msgstr "Shortcuts and Buddyclip"
 
 msgid "Tasti globali"
 msgstr "Global hotkeys"
@@ -586,8 +586,8 @@ msgstr "English"
 msgid "Cattura, conservazione e limiti della cronologia locale."
 msgstr "Capture, retention and limits of the local history."
 
-msgid "Cattura appunti"
-msgstr "Clipboard capture"
+msgid "Cattura Buddyclip"
+msgstr "Buddyclip capture"
 
 msgid "Stesso stato di Ctrl+Shift+F11 e del menu dell’icona. La pausa temporanea resta solo nel menu."
 msgstr "Same state as Ctrl+Shift+F11 and the tray menu. The temporary pause stays menu-only."
@@ -622,8 +622,8 @@ msgstr "Maximum history size"
 msgid "Comprende le voci fissate. Ridurla elimina le voci non fissate più vecchie dopo la conferma."
 msgstr "Includes pinned entries. Reducing it deletes the oldest unpinned entries after confirmation."
 
-msgid "Scegli le applicazioni da ignorare nel promemoria delle scorciatoie e nella cattura appunti. Le due liste sono indipendenti."
-msgstr "Choose the applications to ignore for the shortcut reminder and clipboard capture. The two lists are independent."
+msgid "Scegli le applicazioni da ignorare nel promemoria delle scorciatoie e nella cattura Buddyclip. Le due liste sono indipendenti."
+msgstr "Choose the applications to ignore for the shortcut reminder and Buddyclip capture. The two lists are independent."
 
 msgid "Scorciatoie escluse"
 msgstr "Excluded shortcuts"
@@ -655,8 +655,8 @@ msgstr "Compared by executable name"
 msgid "Il confronto non distingue maiuscole e minuscole e vale per tutte le app, compreso il profilo generico. Se l’eseguibile non è riconoscibile, il pannello continua a comportarsi come oggi. Sono accettati solo nomi di file che terminano con .exe, senza percorso."
 msgstr "The comparison is case-insensitive and applies to all apps, including the generic profile. If the executable cannot be recognized, the panel keeps behaving as it does today. Only file names ending in .exe, without a path, are accepted."
 
-msgid "Appunti esclusi"
-msgstr "Excluded clipboard"
+msgid "Esclusi da Buddyclip"
+msgstr "Excluded from Buddyclip"
 
 msgid "Il testo copiato da queste applicazioni non viene salvato nella cronologia."
 msgstr "Text copied from these applications is not saved to the history."
@@ -703,17 +703,17 @@ msgstr "Pause/resume reminder"
 msgid "Sospende o riattiva il promemoria delle scorciatoie."
 msgstr "Suspends or reactivates the shortcut reminder."
 
-msgid "Apri gestore appunti"
-msgstr "Open clipboard manager"
+msgid "Apri Buddyclip"
+msgstr "Open Buddyclip"
 
 msgid "Apre cronologia e snippet. La combinazione viene riservata e non arriva all’app attiva."
 msgstr "Opens history and snippets. The combination is reserved and does not reach the active app."
 
-msgid "Attiva/disattiva cattura appunti"
-msgstr "Toggle clipboard capture"
+msgid "Attiva/disattiva cattura Buddyclip"
+msgstr "Toggle Buddyclip capture"
 
-msgid "Stesso interruttore della sezione Appunti e del menu dell’icona."
-msgstr "Same switch as the Clipboard section and the tray menu."
+msgid "Stesso interruttore della sezione Buddyclip e del menu dell’icona."
+msgstr "Same switch as the Buddyclip section and the tray menu."
 
 msgid "Conflitti"
 msgstr "Conflicts"

@@ -160,8 +160,8 @@ pub(super) fn limit_preference_key(kind: LimitKind) -> &'static str {
 pub(super) fn settings_hotkey_action_name(action: HotkeyAction) -> &'static str {
     match action {
         HotkeyAction::Pause => crate::lang::t("Pausa/riprendi promemoria"),
-        HotkeyAction::History => crate::lang::t("Apri gestore appunti"),
-        HotkeyAction::Capture => crate::lang::t("Attiva/disattiva cattura appunti"),
+        HotkeyAction::History => crate::lang::t("Apri Buddyclip"),
+        HotkeyAction::Capture => crate::lang::t("Attiva/disattiva cattura Buddyclip"),
         HotkeyAction::Buddybar => crate::lang::t("Apri Buddybar"),
     }
 }
@@ -896,7 +896,7 @@ impl SettingsExclusionKind {
     pub(super) fn picker_destination(self) -> &'static str {
         match self {
             Self::Shortcut => crate::lang::t("Scorciatoie escluse"),
-            Self::Clipboard => crate::lang::t("Appunti esclusi"),
+            Self::Clipboard => crate::lang::t("Esclusi da Buddyclip"),
         }
     }
 

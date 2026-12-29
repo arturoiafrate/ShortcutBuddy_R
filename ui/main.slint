@@ -4589,7 +4589,7 @@
                     SettingsTabButton {
                         width: 100%;
                         icon-glyph: "▣";
-                        title: @tr("Appunti");
+                        title: @tr("Buddyclip");
                         subtitle: @tr("Conservazione e limiti");
                         active: root.tab == 1;
                         clicked => { root.action(0, 1, "", ""); }
@@ -4606,7 +4606,7 @@
                         width: 100%;
                         icon-glyph: "⊘";
                         title: @tr("Esclusioni");
-                        subtitle: @tr("Scorciatoie e appunti");
+                        subtitle: @tr("Scorciatoie e Buddyclip");
                         active: root.tab == 4;
                         clicked => { root.action(0, 4, "", ""); }
                     }
@@ -5026,7 +5026,7 @@
                         spacing: 10px;
                         alignment: start;
                         Text {
-                            text: @tr("Appunti");
+                            text: @tr("Buddyclip");
                             color: Theme.text-strong;
                             font-size: 17px;
                             font-weight: 650;
@@ -5057,7 +5057,7 @@
                                             alignment: center;
                                             spacing: 3px;
                                             Text {
-                                                text: @tr("Cattura appunti");
+                                                text: @tr("Cattura Buddyclip");
                                                 color: Theme.text-label;
                                                 font-size: 12px;
                                                 font-weight: 600;
@@ -5278,7 +5278,7 @@
                             font-weight: 650;
                         }
                         Text {
-                            text: @tr("Scegli le applicazioni da ignorare nel promemoria delle scorciatoie e nella cattura appunti. Le due liste sono indipendenti.");
+                            text: @tr("Scegli le applicazioni da ignorare nel promemoria delle scorciatoie e nella cattura Buddyclip. Le due liste sono indipendenti.");
                             color: Theme.text-muted;
                             font-size: 11px;
                         }
@@ -5483,7 +5483,7 @@
                                     spacing: 1px;
                                     Text {
                                         width: 100%;
-                                        text: @tr("Appunti esclusi");
+                                        text: @tr("Esclusi da Buddyclip");
                                         color: Theme.text-label;
                                         font-size: 13px;
                                         font-weight: 650;
@@ -5773,7 +5773,7 @@
                                 }
                                 Rectangle { height: 1px; background: Theme.divider; }
                                 SettingsHotkeyRow {
-                                    title: @tr("Apri gestore appunti");
+                                    title: @tr("Apri Buddyclip");
                                     description: @tr("Apre cronologia e snippet. La combinazione viene riservata e non arriva all’app attiva.");
                                     keys: root.history-keys;
                                     recording: root.recording == 1;
@@ -5784,8 +5784,8 @@
                                 }
                                 Rectangle { height: 1px; background: Theme.divider; }
                                 SettingsHotkeyRow {
-                                    title: @tr("Attiva/disattiva cattura appunti");
-                                    description: @tr("Stesso interruttore della sezione Appunti e del menu dell’icona.");
+                                    title: @tr("Attiva/disattiva cattura Buddyclip");
+                                    description: @tr("Stesso interruttore della sezione Buddyclip e del menu dell’icona.");
                                     keys: root.capture-keys;
                                     recording: root.recording == 2;
                                     capture-tokens: root.capture-tokens;

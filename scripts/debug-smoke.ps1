@@ -1306,7 +1306,7 @@ function Test-SettingsMode {
         Invoke-Action $app 'settings-record-key' @{ index = 0; text = 'Shift'; text2 = 'up' } | Out-Null
         Invoke-Action $app 'settings-record-key' @{ index = 0; text = 'Ctrl'; text2 = 'up' } | Out-Null
         $s = Get-State $app
-        Assert-True ($s.settings.feedback_error -eq $true -and $s.settings.feedback_text -like '*Apri gestore appunti*') 'duplicate hotkey names the conflicting action'
+        Assert-True ($s.settings.feedback_error -eq $true -and $s.settings.feedback_text -like '*Apri Buddyclip*') 'duplicate hotkey names the conflicting action'
         Assert-True ($s.runtime.settings_recording -eq 0 -and (($s.settings.pause_keys -join '+') -eq 'Ctrl+Shift+F12')) 'duplicate keeps recording and the previous chord'
         Invoke-Action $app 'settings-record-key' @{ index = 0; text = 'Escape'; text2 = 'down' } | Out-Null
         Assert-True ((Get-State $app).runtime.settings_recording -eq -1) 'Escape cancels hotkey recording'

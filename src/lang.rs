@@ -62,10 +62,10 @@ const EN_PAIRS: &[(&str, &str)] = &[
     ("Disabilita", "Disable"),
     ("Abilita", "Enable"),
     ("Pausa/riprendi promemoria", "Pause/resume reminder"),
-    ("Apri gestore appunti", "Open clipboard manager"),
+    ("Apri Buddyclip", "Open Buddyclip"),
     (
-        "Attiva/disattiva cattura appunti",
-        "Toggle clipboard capture",
+        "Attiva/disattiva cattura Buddyclip",
+        "Toggle Buddyclip capture",
     ),
     (
         "Salvataggio non riuscito. L’impostazione è rimasta al valore precedente.",
@@ -155,7 +155,7 @@ const EN_PAIRS: &[(&str, &str)] = &[
     ("Applica e riduci", "Apply and reduce"),
     // Exclusions
     ("Scorciatoie escluse", "Excluded shortcuts"),
-    ("Appunti esclusi", "Excluded clipboard"),
+    ("Esclusi da Buddyclip", "Excluded from Buddyclip"),
     (
         "Inserisci il nome di un eseguibile, per esempio app.exe.",
         "Enter an executable name, for example app.exe.",
