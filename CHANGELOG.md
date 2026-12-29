@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fix the Buddybar layout while inline shell and scripts run: result rows
+  stay at the top instead of shifting under the Output panel, with clear
+  spacing between the list and the Output panel. Script ghost completion now
+  follows the selected script while navigating results with the arrow keys.
+
 - Add persistent, encrypted per-script key-value storage with
   `buddy.storage.get(key)`, `buddy.storage.set(key, value)` and
   `buddy.storage.remove(key)` (PowerShell helpers `Buddy-StorageGet`,

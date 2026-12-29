@@ -171,8 +171,9 @@ closes, and the prefix shares the collision matrix with the other actions.
 independently of Shell and expand its row to change the `.exec` prefix or manage
 saved JavaScript and PowerShell 7 scripts. Type `.exec ` to list scripts, then
 type a name to filter. The list keeps the normal Buddybar results height. Typing
-a partial name shows the missing suffix of the best matching script as a ghost
-hint; press Tab to complete the name and start the argument list.
+a partial name shows the missing suffix of the selected matching script as a
+ghost hint; the arrow keys move the selection and update the hint, and Tab
+completes the selected name and starts the argument list.
 Open the **ⓘ** beside the prefix for usage notes and synchronous and asynchronous
 examples. Press Enter to run the selected script. For example,
 `.exec sample first "two words"` passes `["first", "two words"]` to
