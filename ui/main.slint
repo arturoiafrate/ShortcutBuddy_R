@@ -4199,7 +4199,7 @@
         callback save-script-prefix(string) -> string;
         callback text-action(string, string) -> string;
         callback save-script(string, string, string, int, string) -> string;
-        pure callback script-line-numbers(string) -> string;
+        pure callback script-line-numbers(string) -> [string];
         callback script-indent(string, int, int, bool, bool) -> ScriptEdit;
         callback script-undo(string) -> ScriptEdit;
         property<bool> shell-prefixes-open;
@@ -7845,16 +7845,19 @@
                             width: 48px;
                             height: parent.height - 16px;
                             clip: true;
-                            Text {
+                            VerticalLayout {
                                 x: 0px;
                                 y: -script-source-scroll.content-y;
                                 width: parent.width - 5px;
-                                text: root.script-line-numbers(root.script-source-draft);
-                                color: Theme.text-faint;
-                                font-family: "Consolas";
-                                font-size: 12px;
-                                line-height-factor: 1.2;
-                                horizontal-alignment: right;
+                                spacing: 0px;
+                                for number in root.script-line-numbers(root.script-source-draft): Text {
+                                    text: number;
+                                    color: Theme.text-faint;
+                                    font-family: "Consolas";
+                                    font-size: 12px;
+                                    line-height-factor: 1.2;
+                                    horizontal-alignment: right;
+                                }
                             }
                         }
                         Rectangle {
