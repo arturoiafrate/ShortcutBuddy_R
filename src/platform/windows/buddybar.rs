@@ -197,6 +197,28 @@ pub(super) fn buddybar_script_row(
     }
 }
 
+fn selected_script_completion(
+    query: &str,
+    prefix: &str,
+    scripts: &[crate::storage::BuddybarScript],
+    name_query: &str,
+    selected: usize,
+) -> String {
+    scripts
+        .iter()
+        .filter(|script| {
+            script
+                .name
+                .to_lowercase()
+                .starts_with(&name_query.to_lowercase())
+        })
+        .nth(selected)
+        .and_then(|script| {
+            buddybar_script::completion(query, prefix, std::iter::once(script.name.as_str()))
+        })
+        .unwrap_or_default()
+}
+
 pub(super) fn ha_row_kind(tone: crate::home_assistant::GlyphTone) -> i32 {
     match tone {
         crate::home_assistant::GlyphTone::Active => 8,
@@ -587,11 +609,6 @@ pub(super) fn refresh_buddybar_view() {
             let name_query = tokens.first().map_or("", String::as_str);
             match runtime.metadata.scripts.as_deref() {
                 Some(scripts) => {
-                    let completion = buddybar_script::completion(
-                        &query,
-                        &runtime.settings.buddybar_script_prefix,
-                        scripts.iter().map(|script| script.name.as_str()),
-                    );
                     for script in scripts.iter().filter(|script| {
                         script
                             .name
@@ -603,10 +620,16 @@ pub(super) fn refresh_buddybar_view() {
                         targets.push(BuddybarTarget::Script(script.id, args));
                         rows.push(buddybar_script_row(script, target, rows.is_empty()));
                     }
+                    let selected = runtime.buddybar_selected.min(rows.len().saturating_sub(1));
+                    let completion = selected_script_completion(
+                        &query,
+                        &runtime.settings.buddybar_script_prefix,
+                        scripts,
+                        name_query,
+                        selected,
+                    );
                     runtime.buddybar_targets = targets;
-                    runtime.buddybar_selected =
-                        runtime.buddybar_selected.min(rows.len().saturating_sub(1));
-                    let selected = runtime.buddybar_selected;
+                    runtime.buddybar_selected = selected;
                     let mut view = buddybar_shell_view(runtime, "");
                     if !name_query.is_empty() && rows.is_empty() {
                         view.message = crate::lang::t("Nessuno script corrispondente.").into();
@@ -617,7 +640,7 @@ pub(super) fn refresh_buddybar_view() {
                         && !view.snippet_pick_open
                         && !view.dialog_open
                     {
-                        completion.unwrap_or_default()
+                        completion
                     } else {
                         String::new()
                     };
@@ -2742,6 +2765,33 @@ pub(super) fn start_ha_action(entity_id: String, verb: crate::home_assistant::Ac
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn script(name: &str) -> crate::storage::BuddybarScript {
+        crate::storage::BuddybarScript {
+            id: 1,
+            name: name.into(),
+            description: String::new(),
+            source: String::new(),
+            language: crate::storage::ScriptLanguage::JavaScript,
+            approved: true,
+            api_approved: true,
+            folders: Vec::new(),
+            alias: None,
+        }
+    }
+
+    #[test]
+    fn script_ghost_completion_follows_the_selected_row() {
+        let scripts = [script("storetest_js"), script("storetest_pwsh")];
+        assert_eq!(
+            selected_script_completion(".exec store", ".exec", &scripts, "store", 0),
+            "test_js"
+        );
+        assert_eq!(
+            selected_script_completion(".exec store", ".exec", &scripts, "store", 1),
+            "test_pwsh"
+        );
+    }
 
     #[test]
     fn buddybar_closes_when_foreground_leaves_it() {
