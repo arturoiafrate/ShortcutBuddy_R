@@ -8690,7 +8690,7 @@
                 Rectangle {
                     visible: root.shell-status != "";
                     x: 10px;
-                    y: root.results-height * 1px;
+                    y: root.results-height * 1px + 8px;
                     width: parent.width - 20px;
                     height: root.shell-output == "" ? 34px : max(34px, parent.height - self.y - 10px);
                     background: Theme.field;

@@ -877,6 +877,7 @@ fn buddybar_window_height(
     query_is_empty: bool,
     shell: &BuddybarShellView,
     rows_empty: bool,
+    results_height: i32,
 ) -> f32 {
     let listing = shell.listing && shell.status.is_empty() && shell.output.is_empty();
     if !shell.consent_name.is_empty() {
@@ -885,9 +886,9 @@ fn buddybar_window_height(
         430.0
     } else if shell.request && !listing {
         if !shell.output.is_empty() {
-            370.0
+            (248.0 + results_height as f32).max(370.0)
         } else if !shell.status.is_empty() {
-            225.0
+            (162.0 + results_height as f32).max(225.0)
         } else if rows_empty {
             150.0
         } else {
@@ -944,8 +945,13 @@ pub(crate) fn set_buddybar(
             if !is_headless() {
                 let window = component.window();
                 let size = window.size().to_logical(window.scale_factor());
-                let height =
-                    buddybar_window_height(compact, query.is_empty(), &shell, rows.is_empty());
+                let height = buddybar_window_height(
+                    compact,
+                    query.is_empty(),
+                    &shell,
+                    rows.is_empty(),
+                    results_height,
+                );
                 if (size.height - height).abs() >= 1.0 {
                     window.set_size(slint::LogicalSize::new(size.width.max(480.0), height));
                 }
@@ -2652,14 +2658,27 @@ mod tests {
     #[test]
     fn compact_height_applies_without_shell_and_yields_to_dialogs() {
         let mut shell = BuddybarShellView::default();
-        assert_eq!(buddybar_window_height(true, true, &shell, false), 70.0);
-        assert_eq!(buddybar_window_height(false, true, &shell, false), 560.0);
-        assert_eq!(buddybar_window_height(true, false, &shell, false), 560.0);
+        assert_eq!(buddybar_window_height(true, true, &shell, false, 10), 70.0);
+        assert_eq!(
+            buddybar_window_height(false, true, &shell, false, 10),
+            560.0
+        );
+        assert_eq!(
+            buddybar_window_height(true, false, &shell, false, 10),
+            560.0
+        );
         shell.dialog_open = true;
-        assert_eq!(buddybar_window_height(true, true, &shell, false), 430.0);
+        assert_eq!(buddybar_window_height(true, true, &shell, false, 10), 430.0);
         shell.dialog_open = false;
         shell.request = true;
         shell.status = "ok".into();
-        assert_eq!(buddybar_window_height(false, false, &shell, false), 225.0);
+        assert_eq!(
+            buddybar_window_height(false, false, &shell, false, 10),
+            225.0
+        );
+        assert_eq!(
+            buddybar_window_height(false, false, &shell, false, 78),
+            240.0
+        );
     }
 }
