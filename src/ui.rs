@@ -410,6 +410,7 @@ pub(crate) struct HistoryView<'a> {
     pub(crate) preview_kind: &'static str,
     pub(crate) preview_monospace: bool,
     pub(crate) preview_image: Option<&'a slint::Image>,
+    pub(crate) completion: &'a str,
     pub(crate) search_open: bool,
     pub(crate) search_focused: bool,
     pub(crate) snippet_mode: bool,
@@ -440,6 +441,7 @@ pub(crate) struct HistorySelectionView<'a> {
     pub(crate) preview_kind: &'static str,
     pub(crate) preview_monospace: bool,
     pub(crate) preview_image: Option<&'a slint::Image>,
+    pub(crate) completion: &'a str,
     pub(crate) search_focused: bool,
     pub(crate) quick_primary_label: &'a str,
     pub(crate) quick_status: &'a str,
@@ -1617,6 +1619,7 @@ pub(crate) fn set_history(view: HistoryView<'_>) {
                     preview_kind: view.preview_kind,
                     preview_monospace: view.preview_monospace,
                     preview_image: view.preview_image,
+                    completion: view.completion,
                     clear_confirmation: view.clear_confirmation,
                     search_focused: view.search_focused,
                     quick_primary_label: view.quick_primary_label,
@@ -1655,6 +1658,7 @@ fn apply_history_selection(component: &ClipboardHistory, view: &HistorySelection
         None => component.set_preview_image(slint::Image::default()),
     }
     component.set_search_focused(view.search_focused);
+    component.set_completion(view.completion.into());
     component.set_quick_primary_label(view.quick_primary_label.into());
     component.set_quick_status(view.quick_status.into());
     component.set_quick_status_error(view.quick_status_error);
@@ -2014,6 +2018,15 @@ pub(crate) fn set_search(query: &str, searching: bool) {
         if let Some(component) = overlay.borrow().as_ref().and_then(slint::Weak::upgrade) {
             component.set_query(query.into());
             component.set_searching(searching);
+            component.set_completion("".into());
+        }
+    });
+}
+
+pub(crate) fn set_search_completion(completion: &str) {
+    OVERLAY.with(|overlay| {
+        if let Some(component) = overlay.borrow().as_ref().and_then(slint::Weak::upgrade) {
+            component.set_completion(completion.into());
         }
     });
 }
@@ -2148,6 +2161,16 @@ fn model_strings(model: &ModelRc<slint::SharedString>) -> Vec<String> {
 }
 
 #[cfg(debug_assertions)]
+pub(crate) fn buddybar_completion() -> String {
+    BUDDYBAR.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|component| component.get_completion().to_string())
+            .unwrap_or_default()
+    })
+}
+
+#[cfg(debug_assertions)]
 pub(crate) fn debug_snapshot_overlay() -> serde_json::Value {
     OVERLAY.with(|slot| {
         let Some(component) = slot.borrow().as_ref().and_then(slint::Weak::upgrade) else {
@@ -2162,6 +2185,7 @@ pub(crate) fn debug_snapshot_overlay() -> serde_json::Value {
             "favorite_count": component.get_favorite_count(),
             "entry_count": component.get_entry_count(),
             "query": component.get_query().to_string(),
+            "completion": component.get_completion().to_string(),
             "searching": component.get_searching(),
             "has_entries": component.get_has_entries(),
             "has_app_icon": component.get_has_app_icon(),
@@ -2203,6 +2227,7 @@ pub(crate) fn debug_snapshot_history() -> serde_json::Value {
             "entry_current": component.get_entry_current(),
             "current": component.get_current(),
             "query": component.get_query().to_string(),
+            "completion": component.get_completion().to_string(),
             "preview_title": component.get_preview_title().to_string(),
             "preview_content": component.get_preview_content().to_string(),
             "preview_kind": component.get_preview_kind().to_string(),

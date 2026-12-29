@@ -237,6 +237,23 @@ pub(super) fn selected_snippet() -> Option<Snippet> {
     with_runtime(|runtime| selected_snippet_in(runtime).cloned())
 }
 
+pub(super) fn history_completion(runtime: &Runtime) -> String {
+    if !runtime.history_visible || !runtime.history_search_open {
+        return String::new();
+    }
+    if runtime.snippet_mode {
+        selected_snippet_in(runtime)
+            .map(|snippet| history_preview(&snippet.title))
+            .and_then(|label| crate::command::completion_suffix(&runtime.snippet_query, &label))
+            .unwrap_or_default()
+    } else {
+        selected_entry_in(runtime)
+            .map(entry_row_label)
+            .and_then(|label| crate::command::completion_suffix(&runtime.history_query, &label))
+            .unwrap_or_default()
+    }
+}
+
 pub(super) enum QuickSelection {
     None,
     Unavailable(bool),
@@ -1080,6 +1097,7 @@ pub(super) struct HistorySelectionParts {
     preview_kind: &'static str,
     preview_monospace: bool,
     preview_image: Option<slint::Image>,
+    completion: String,
     quick_primary_label: String,
     quick_actions: Vec<String>,
 }
@@ -1163,6 +1181,7 @@ pub(super) fn history_selection_parts(runtime: &mut Runtime) -> HistorySelection
         };
         runtime.snippet_selected = runtime.snippet_selected.min(count.saturating_sub(1));
         let selected_index = runtime.snippet_selected;
+        let completion = history_completion(runtime);
         let selected = visible
             .then(|| {
                 runtime
@@ -1186,6 +1205,7 @@ pub(super) fn history_selection_parts(runtime: &mut Runtime) -> HistorySelection
             preview_kind,
             preview_monospace,
             preview_image: None,
+            completion,
             quick_primary_label: quick_action
                 .map(|action| action.label().to_owned())
                 .unwrap_or_default(),
@@ -1201,6 +1221,7 @@ pub(super) fn history_selection_parts(runtime: &mut Runtime) -> HistorySelection
     };
     runtime.history_selected = runtime.history_selected.min(count.saturating_sub(1));
     let selected_index = runtime.history_selected;
+    let completion = history_completion(runtime);
     let entry = visible
         .then(|| {
             runtime
@@ -1262,6 +1283,7 @@ pub(super) fn history_selection_parts(runtime: &mut Runtime) -> HistorySelection
         preview_kind,
         preview_monospace,
         preview_image,
+        completion,
         quick_primary_label: quick_action
             .map(|action| action.label().to_owned())
             .unwrap_or_default(),
@@ -1428,6 +1450,7 @@ pub(super) fn update_history_selection() {
         preview_kind: selection.preview_kind,
         preview_monospace: selection.preview_monospace,
         preview_image: selection.preview_image.as_ref(),
+        completion: &selection.completion,
         search_focused,
         quick_primary_label: &selection.quick_primary_label,
         quick_status: &quick_status,
@@ -1460,6 +1483,7 @@ pub(super) fn update_history_view() {
         preview_kind,
         preview_monospace,
         preview_image,
+        completion,
         quick_status,
         quick_status_error,
         quick_menu_open,
@@ -1538,6 +1562,7 @@ pub(super) fn update_history_view() {
             selection.preview_kind,
             selection.preview_monospace,
             selection.preview_image,
+            selection.completion,
             runtime.quick_status.clone(),
             runtime.quick_status_error,
             runtime.quick_menu_open,
@@ -1561,6 +1586,7 @@ pub(super) fn update_history_view() {
         preview_kind,
         preview_monospace,
         preview_image: preview_image.as_ref(),
+        completion: &completion,
         search_open,
         search_focused,
         snippet_mode,
@@ -1681,6 +1707,33 @@ pub(super) fn handle_history_key(vk: u32, scan_code: u32, down: bool) -> bool {
     }
     if vk == VK_TAB.0 as u32 {
         let visible = history_is_open();
+        let accepted = with_runtime(|runtime| {
+            if !down
+                || !visible
+                || !runtime.history_search_open
+                || runtime.quick_menu_open
+                || runtime.delete_confirmation
+                || runtime.clear_history_confirmation
+            {
+                return false;
+            }
+            let completion = history_completion(runtime);
+            if completion.is_empty() {
+                return false;
+            }
+            if runtime.snippet_mode {
+                runtime.snippet_query.push_str(&completion);
+            } else {
+                runtime.history_query.push_str(&completion);
+            }
+            runtime.history_search_focused = true;
+            let _ = history_tab_edge(&mut runtime.history_tab, true, visible);
+            true
+        });
+        if accepted {
+            update_history_view();
+            return true;
+        }
         let (swallow, toggle) = with_runtime(|runtime| {
             let (swallow, toggle) = history_tab_edge(&mut runtime.history_tab, down, visible);
             if toggle {

@@ -110,6 +110,7 @@ pub(super) fn navigate_shortcut_grid(vk: u32) -> bool {
     });
     if let Some(selected) = selected {
         ui::set_current(selected);
+        refresh_search_completion();
     }
     handled
 }
@@ -297,6 +298,7 @@ pub(super) fn refresh_catalog_view(selected_shortcut_id: i64) {
         Ok(None) => ui::set_entry_labels(&[], &[]),
         Err(error) => eprintln!("[catalog] could not refresh shortcuts: {error}"),
     }
+    refresh_search_completion();
 }
 
 pub(super) fn catalog_action_status(name: &str) -> String {
@@ -315,6 +317,14 @@ pub(super) fn handle_search_key(vk: u32, scan_code: u32, down: bool) -> Option<b
         return None;
     }
     if !down {
+        return Some(true);
+    }
+
+    if vk == VK_TAB.0 as u32 {
+        let completion = with_runtime(|runtime| search_completion(runtime));
+        if !completion.is_empty() {
+            change_search_query(|query| query.push_str(&completion));
+        }
         return Some(true);
     }
 
@@ -418,6 +428,7 @@ pub(super) fn change_search_query(change: impl FnOnce(&mut String)) {
         ui::set_search(&query, true);
         ui::set_current(0);
     }
+    refresh_search_completion();
 }
 
 pub(super) fn clear_search_or_cancel() {
@@ -606,7 +617,7 @@ pub(super) fn visible_catalog_favorite_count(catalog: &CatalogProfile, indices: 
         .count()
 }
 
-pub(super) fn catalog_label(shortcut: &CatalogShortcut) -> String {
+pub(super) fn catalog_shortcut_label(shortcut: &CatalogShortcut) -> String {
     let keys = serde_json::from_str::<Vec<String>>(&shortcut.keys_storage)
         .unwrap_or_default()
         .into_iter()
@@ -623,12 +634,65 @@ pub(super) fn catalog_label(shortcut: &CatalogShortcut) -> String {
         })
         .collect::<Vec<_>>()
         .join("+");
-    let favorite = if shortcut.starred { "★ " } else { "" };
     if keys.is_empty() {
-        format!("{favorite}{}", shortcut.description)
+        shortcut.description.clone()
     } else {
-        format!("{favorite}{keys} — {}", shortcut.description)
+        format!("{keys} — {}", shortcut.description)
     }
+}
+
+pub(super) fn catalog_label(shortcut: &CatalogShortcut) -> String {
+    let favorite = if shortcut.starred { "★ " } else { "" };
+    format!("{favorite}{}", catalog_shortcut_label(shortcut))
+}
+
+fn selected_search_candidates(runtime: &Runtime) -> Vec<String> {
+    if !runtime.session.is_searching() {
+        return Vec::new();
+    }
+    let Some(selected) = runtime.session.selected() else {
+        return Vec::new();
+    };
+    let Some(index) = runtime.visible_indices.get(selected).copied() else {
+        return Vec::new();
+    };
+    if let Some(catalog) = runtime.active_catalog.as_ref() {
+        let Some(shortcut) = catalog.shortcuts.get(index) else {
+            return Vec::new();
+        };
+        return vec![
+            catalog_shortcut_label(shortcut),
+            shortcut.description.clone(),
+        ];
+    }
+    let Some(profile) = runtime.session.profile() else {
+        return Vec::new();
+    };
+    let Some(shortcut) = shortcuts::profile(profile).shortcuts.get(index) else {
+        return Vec::new();
+    };
+    let label = shortcut.label.to_owned();
+    let description = label
+        .split_once('—')
+        .or_else(|| label.split_once('-'))
+        .map(|(_, description)| description.trim().to_owned());
+    let mut candidates = vec![label];
+    if let Some(description) = description {
+        candidates.push(description);
+    }
+    candidates
+}
+
+pub(super) fn search_completion(runtime: &Runtime) -> String {
+    selected_search_candidates(runtime)
+        .iter()
+        .find_map(|candidate| crate::command::completion_suffix(&runtime.search_query, candidate))
+        .unwrap_or_default()
+}
+
+fn refresh_search_completion() {
+    let completion = with_runtime(|runtime| search_completion(runtime));
+    ui::set_search_completion(&completion);
 }
 
 pub(super) fn matching_catalog_indices(catalog: &CatalogProfile, query: &str) -> Vec<usize> {

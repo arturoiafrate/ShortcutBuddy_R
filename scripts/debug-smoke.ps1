@@ -190,10 +190,14 @@ function Test-SimulatedMode {
         Tap-Key $app 'Space'
         $s = Get-State $app
         Assert-True ($s.overlay.searching -eq $true -and $s.overlay.open -eq $true) 'Space opens search inside the overlay'
-        Send-Text $app 'opia' | Out-Null
+        Send-Text $app 'co' | Out-Null
         $s = Get-State $app
-        Assert-True ($s.overlay.query -eq 'opia') 'typing filters the overlay'
-        Assert-True ($s.overlay.entry_count -eq 1 -and $s.overlay.entries[0] -eq 'Copia') 'search keeps only the matching shortcut'
+        Assert-True ($s.overlay.query -eq 'co') 'typing filters the overlay'
+        Assert-True ($s.overlay.entry_count -ge 1 -and $s.overlay.entries[0] -eq 'Copia') 'search keeps the matching shortcut'
+        Assert-True ($s.overlay.completion -eq 'pia') 'shortcut search offers description ghost completion'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.overlay.query -eq 'copia' -and $s.overlay.entry_count -eq 1 -and $s.overlay.entries[0] -eq 'Copia') 'Tab completes the shortcut description and keeps the match'
         Tap-Key $app 'Esc'
         $s = Get-State $app
         Assert-True ($s.overlay.searching -eq $false -and $s.overlay.query -eq '') 'Esc closes search and clears its filter'
@@ -301,6 +305,10 @@ function Test-SimulatedMode {
         $s = Get-State $app
         Assert-True ($s.history.query -eq 'alpha' -and $s.history.entries.Count -eq 1) 'typing filters clipboard history'
         Assert-True ($s.history.preview_content -eq 'alpha clipboard') 'filtered selection updates the preview'
+        Assert-True ($s.history.completion -eq ' clipboard') 'clipboard search offers the missing ghost suffix'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.history.query -eq 'alpha clipboard' -and $s.history.completion -eq '') 'Tab completes the clipboard search'
         Tap-Key $app 'Esc'
         $s = Get-State $app
         Assert-True ($s.history.search_open -eq $false -and $s.history.query -eq '' -and $s.runtime.history_visible -eq $true) 'Esc closes manager search and keeps the manager open'
@@ -1650,6 +1658,9 @@ function Test-BuddybarMode {
         Wait-Ms 100
 
         Invoke-Action $app 'open-buddybar' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = 'Apri Clip' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_completion -eq 'board' -and $s.runtime.buddybar_result_count -eq 1) 'plain Buddybar search offers ghost completion for the selected row'
         Invoke-Action $app 'buddybar-query' @{ text = 'blocco note' } | Out-Null
         Assert-True ((Get-State $app).runtime.buddybar_result_count -gt 0) 'Buddybar app search returns the simulated installed app'
         Invoke-Action $app 'buddybar-query' @{ text = 'Buddybar clipboard sample' } | Out-Null
@@ -1769,6 +1780,12 @@ function Test-BuddybarMode {
         Invoke-Action $app 'open-buddybar' | Out-Null
         Invoke-Action $app 'settings-edit-script' @{ index = 0 } | Out-Null
         Invoke-Action $app 'settings-save-script' @{ text = 'demo'; text2 = 'export function main() { console.log("changed"); return 0; }'; text3 = '.bw' } | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.b' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1 -and $s.runtime.buddybar_completion -eq 'w') 'partial alias lists the script and offers a ghost suffix'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_query -eq '.bw ' -and $s.runtime.buddybar_completion -eq '') 'Tab completes the alias'
         Invoke-Action $app 'buddybar-query' @{ text = '.bw arg1 "due parole"' } | Out-Null
         $s = Get-State $app
         Assert-True ($s.runtime.buddybar_result_count -eq 1) 'script alias produces one script row'
@@ -2746,7 +2763,12 @@ function Test-TextExpansionMode {
         Assert-True (!$duplicate.ok) 'custom names are unique without case'
         Invoke-Action $app 'open-buddybar' | Out-Null
         Invoke-Action $app 'buddybar-query' @{ text = ':fi' } | Out-Null
-        Assert-True ((Get-State $app).runtime.buddybar_result_count -eq 1) 'typing :fi filters to :firma'
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1) 'typing :fi filters to :firma'
+        Assert-True ($s.runtime.buddybar_completion -eq 'rma') 'typing :fi offers the missing ghost suffix'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_query -eq ':firma ' -and $s.runtime.buddybar_result_count -eq 1) 'Tab completes the expansion name'
         Tap-Key $app 'Down'
         Tap-Key $app 'Up'
         Tap-Key $app 'Enter'

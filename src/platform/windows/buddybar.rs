@@ -219,6 +219,22 @@ fn selected_script_completion(
         .unwrap_or_default()
 }
 
+fn alias_matches<'a>(
+    query: &str,
+    scripts: &'a [crate::storage::BuddybarScript],
+) -> Vec<(&'a crate::storage::BuddybarScript, String)> {
+    if query.is_empty() || query.chars().any(char::is_whitespace) {
+        return Vec::new();
+    }
+    scripts
+        .iter()
+        .filter_map(|script| {
+            let alias = script.alias.as_deref().filter(|alias| !alias.is_empty())?;
+            crate::command::completion_suffix(query, alias).map(|suffix| (script, suffix))
+        })
+        .collect()
+}
+
 pub(super) fn ha_row_kind(tone: crate::home_assistant::GlyphTone) -> i32 {
     match tone {
         crate::home_assistant::GlyphTone::Active => 8,
@@ -499,7 +515,7 @@ pub(super) fn refresh_buddybar_view() {
             reset_kill_processes(runtime);
         }
         let prefixes = &runtime.settings.buddybar_shell_prefixes;
-        if let Some(name_query) = query.strip_prefix(':').filter(|_| {
+        if let Some(raw_name_query) = query.strip_prefix(':').filter(|_| {
             buddybar_script::parse_command(&query, &runtime.settings.buddybar_script_prefix)
                 .is_none()
                 && prefixes.request(&query).is_none()
@@ -516,6 +532,7 @@ pub(super) fn refresh_buddybar_view() {
                 )
                 .is_none()
         }) {
+            let name_query = raw_name_query.trim_end();
             if !runtime.settings.expansion_enabled {
                 runtime.buddybar_targets.clear();
                 runtime.buddybar_selected = 0;
@@ -581,6 +598,11 @@ pub(super) fn refresh_buddybar_view() {
             runtime.buddybar_selected = runtime.buddybar_selected.min(rows.len().saturating_sub(1));
             let selected = runtime.buddybar_selected;
             let mut view = buddybar_shell_view(runtime, "");
+            view.completion = rows
+                .get(selected)
+                .and_then(|row| row.title.strip_prefix(':'))
+                .and_then(|name| crate::command::completion_suffix(name_query, name))
+                .unwrap_or_default();
             if rows.is_empty() {
                 view.message = crate::lang::t("Nessuna espansione corrispondente.").into();
             }
@@ -1230,6 +1252,30 @@ pub(super) fn refresh_buddybar_view() {
                 }
             }
         }
+        if runtime.settings.buddybar_scripts_enabled
+            && let Some(scripts) = runtime.metadata.scripts.as_deref()
+        {
+            let matches = alias_matches(&query, scripts);
+            if !matches.is_empty() {
+                for (index, (script, _)) in matches.iter().enumerate() {
+                    let target = targets.len() as i32;
+                    targets.push(BuddybarTarget::Script(script.id, Vec::new()));
+                    rows.push(buddybar_script_row(script, target, index == 0));
+                }
+                let selected = runtime.buddybar_selected.min(rows.len().saturating_sub(1));
+                runtime.buddybar_targets = targets;
+                runtime.buddybar_selected = selected;
+                let mut view = buddybar_shell_view(runtime, "");
+                view.completion = matches
+                    .get(selected)
+                    .map(|(_, suffix)| suffix.clone())
+                    .unwrap_or_default();
+                view.request = true;
+                view.inline = true;
+                view.listing = true;
+                return (query, selected, compact, rows, view);
+            }
+        }
         let search = query.trim().to_lowercase();
         if runtime.settings.buddybar_shell_enabled
             && !search.is_empty()
@@ -1368,13 +1414,13 @@ pub(super) fn refresh_buddybar_view() {
         }
         runtime.buddybar_targets = targets;
         runtime.buddybar_selected = runtime.buddybar_selected.min(rows.len().saturating_sub(1));
-        (
-            query,
-            runtime.buddybar_selected,
-            compact,
-            rows,
-            buddybar_shell_view(runtime, ""),
-        )
+        let selected = runtime.buddybar_selected;
+        let mut view = buddybar_shell_view(runtime, "");
+        view.completion = rows
+            .get(selected)
+            .and_then(|row| crate::command::completion_suffix(query.trim(), &row.title))
+            .unwrap_or_default();
+        (query, selected, compact, rows, view)
     });
     ui::set_buddybar(&query, &rows, selected, compact, shell_view);
 }
@@ -2791,6 +2837,24 @@ mod tests {
             selected_script_completion(".exec store", ".exec", &scripts, "store", 1),
             "test_pwsh"
         );
+    }
+
+    #[test]
+    fn alias_ghost_completion_lists_partial_aliases() {
+        let mut browser = script("browser");
+        browser.alias = Some(".bw".into());
+        let mut bitwarden = script("bitwarden");
+        bitwarden.alias = Some(".bwd".into());
+        let scripts = [browser, bitwarden, script("plain")];
+        let matches = alias_matches(".b", &scripts);
+        assert_eq!(matches.len(), 2);
+        assert_eq!(matches[0].1, "w");
+        assert_eq!(matches[1].1, "wd");
+        let narrower = alias_matches(".bw", &scripts);
+        assert_eq!(narrower.len(), 1);
+        assert_eq!(narrower[0].1, "d");
+        assert!(alias_matches(".b ", &scripts).is_empty());
+        assert!(alias_matches("", &scripts).is_empty());
     }
 
     #[test]

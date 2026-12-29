@@ -59,6 +59,14 @@ pub(crate) fn alias_suffix(partial: &str, alias: &str) -> Option<String> {
     Some(alias.chars().skip(typed_chars).collect())
 }
 
+// Returns the non-empty suffix of `candidate` after a case-insensitive prefix `query`.
+pub(crate) fn completion_suffix(query: &str, candidate: &str) -> Option<String> {
+    (!query.is_empty())
+        .then(|| alias_suffix(query, candidate))
+        .flatten()
+        .filter(|suffix| !suffix.is_empty())
+}
+
 pub(crate) fn first_alias_suffix(partial: &str, aliases: &[&str]) -> Option<String> {
     aliases
         .iter()
@@ -111,6 +119,14 @@ mod tests {
             ReferenceInput::Completing { partial: "" }
         );
         assert_eq!(reference_input(" domanda"), ReferenceInput::Plain);
+    }
+
+    #[test]
+    fn completion_suffix_requires_a_nonempty_prefix_with_remaining_text() {
+        assert_eq!(completion_suffix("ch", "chatgpt").as_deref(), Some("atgpt"));
+        assert_eq!(completion_suffix("CHATGPT", "chatgpt"), None);
+        assert_eq!(completion_suffix("", "chatgpt"), None);
+        assert_eq!(completion_suffix("x", "chatgpt"), None);
     }
 
     #[test]

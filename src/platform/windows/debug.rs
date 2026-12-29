@@ -1511,44 +1511,7 @@ fn snapshot() -> Value {
         let shell = buddybar_shell_view(runtime, "");
         let notification = current_script_notification();
         let viewer = current_notification_viewer();
-        let script_completion = if runtime.settings.buddybar_scripts_enabled {
-            runtime.history.buddybar_scripts().ok().and_then(|scripts| {
-                buddybar_script::completion(
-                    &runtime.buddybar_query,
-                    &runtime.settings.buddybar_script_prefix,
-                    scripts.iter().map(|script| script.name.as_str()),
-                )
-            })
-        } else {
-            None
-        };
-        let kill_completion = (runtime.buddybar_query.len()
-            > runtime.settings.buddybar_kill_prefix.len())
-        .then(|| {
-            crate::command::prefix_tail(
-                &runtime.buddybar_query,
-                &runtime.settings.buddybar_kill_prefix,
-            )
-            .and_then(|tail| {
-                runtime
-                    .kill_processes
-                    .as_ref()
-                    .map(|processes| crate::processes::completion(processes, tail.trim()))
-            })
-        })
-        .flatten()
-        .filter(|suffix| !suffix.is_empty());
-        let completion = script_completion
-            .or(kill_completion)
-            .or_else(|| {
-                crate::command::prefix_tail(
-                    &runtime.buddybar_query,
-                    &runtime.settings.buddybar_ha_prefix,
-                )
-                .map(|tail| ha_completion(runtime, tail))
-                .filter(|suffix| !suffix.is_empty())
-            })
-            .unwrap_or_else(|| reference_completion(runtime, &runtime.buddybar_query));
+        let completion = crate::ui::buddybar_completion();
         json!({
             "theme_mode": runtime.settings.theme().as_str(),
             "theme_dark": crate::ui::theme_is_dark(),

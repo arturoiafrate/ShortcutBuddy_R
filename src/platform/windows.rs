@@ -2129,53 +2129,6 @@ fn open_web_search(engine: crate::search::SearchEngine, query: String) {
     }
 }
 
-fn reference_completion(runtime: &Runtime, query: &str) -> String {
-    fn completing(tail: &str) -> Option<&str> {
-        match crate::command::reference_input(tail) {
-            crate::command::ReferenceInput::Completing { partial } if !partial.is_empty() => {
-                Some(partial)
-            }
-            _ => None,
-        }
-    }
-    for prefix in [
-        runtime.settings.buddybar_web_search_prefix.as_str(),
-        runtime.settings.buddybar_web_search_quick_prefix.as_str(),
-    ] {
-        if let Some(partial) = crate::command::prefix_tail(query, prefix).and_then(completing) {
-            for engine in crate::search::SearchEngine::ALL {
-                if engine.reference_matches(partial)
-                    && let Some(suffix) = engine
-                        .reference_completion(partial)
-                        .filter(|suffix| !suffix.is_empty())
-                {
-                    return suffix;
-                }
-            }
-        }
-    }
-    if let Some(partial) = crate::command::prefix_tail(query, &runtime.settings.buddybar_ai_prefix)
-        .and_then(completing)
-    {
-        for provider in crate::ai::AiProvider::ALL {
-            if runtime
-                .history
-                .ai_api_key(provider)
-                .ok()
-                .flatten()
-                .is_some()
-                && provider.reference_matches(partial)
-                && let Some(suffix) = provider
-                    .reference_completion(partial)
-                    .filter(|suffix| !suffix.is_empty())
-            {
-                return suffix;
-            }
-        }
-    }
-    String::new()
-}
-
 fn refresh_buddybar_after_shell_setting() {
     let visible = with_runtime(|runtime| {
         runtime.buddybar_web_search_failed = false;
