@@ -2,6 +2,21 @@
 
 All notable changes to ShortcutBuddy_R are listed here. Versions follow Semantic Versioning and dates use ISO format (YYYY-MM-DD).
 
+## Unreleased
+
+### Added
+
+- Script code field: the icon in its bottom-right corner opens an expanded
+  editor popup, with line numbers and the same Tab, Enter and Ctrl+Z behavior.
+- Settings > Generale: accent color with six presets (blue, indigo, violet,
+  green, orange, pink) or Follow Windows. The choice applies immediately to
+  every window and to notifications.
+
+### Fixed
+
+- Line numbers are visible again in the script code editor with both light and
+  dark themes.
+
 ## 1.2.1 - 2026-12-29
 
 ### Added
