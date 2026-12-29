@@ -19,7 +19,8 @@ shortcut only if the original window is still in the foreground. Releasing Ctrl
 without using an arrow key or opening search closes the overlay.
 
 Press Space in the visible overlay to show search; type to filter the current
-app profile's shortcuts. Esc closes search and clears the filter; press Esc
+app profile's shortcuts. Ghost completion shows the rest of the selected
+shortcut and Tab accepts it. Esc closes search and clears the filter; press Esc
 again to cancel the overlay. Ctrl+Shift+F12 toggles pause and resume of the
 shortcut reminder monitor without closing the app. Clipboard controls remain
 independent. The tray menu has only **Modifica catalogo**, **Abilita/Disabilita
@@ -47,7 +48,8 @@ reference is `prototypes/ui-prototype.html` (Barra comandi).
 
 **Text expansion:** Type `:` to list `:date`, `:time`, `:datetime`,
 `:weekday`, and your saved expansions. Keep typing to filter by command name
-(for example, `:fi` finds `:firma`); choose with ↑/↓ and Enter or cancel with
+(for example, `:fi` finds `:firma`); ghost completion shows the rest of the
+selected name and Tab accepts it. Choose with ↑/↓ and Enter or cancel with
 Esc. Enter pastes the exact text into the app that was active when Buddybar
 opened, only while that original window is still available and focus has not
 switched to another app. Settings → Buddybar → Available actions → Text
@@ -188,7 +190,9 @@ alias badge in the script list (click **Alias** on scripts without one). An
 alias is another keyword for the same script: `.bw get
 password "github"` passes `["get", "password", "github"]`, and a bare `.bw`
 shows the script row; Enter runs it only while Script is enabled, like `.exec`.
-Aliases are case-insensitive, cannot reuse a built-in prefix or another alias,
+Typing a partial alias lists the matching scripts and offers ghost completion
+with Tab. Typing in Buddybar also offers ghost completion for the selected
+plain result, such as actions and apps. Aliases are case-insensitive, cannot reuse a built-in prefix or another alias,
 and are removed with the script. Editing only the alias keeps existing consent;
 changing code or language still asks again. Changing a built-in prefix to an
 existing alias is rejected.
@@ -390,7 +394,8 @@ place while keeping the entry's position, pin, capture date and expiry; it does
 not write to the clipboard or paste anything. Empty text, text over 1 MiB, a
 duplicate of another entry (line endings and trailing whitespace ignored), and
 edits that would push the history over 10 MiB are rejected with an inline error
-and leave all entries unchanged. Type in the history window to search it.
+and leave all entries unchanged. Type in the history window to search it; ghost completion shows the rest of
+the selected entry or snippet title and Tab accepts it.
 Pinned entries do not expire and are protected from automatic eviction, but
 still count toward the history limits. If pinned entries leave no room, new
 captures are ignored. If ShortcutBuddy cannot safely restore that app's focus,
@@ -464,7 +469,7 @@ has six sections: **Generale** (Ctrl hold delay 200–1000 ms, overlay scale
 75–125%, animations: **Attive**, **Disattive** or **Segui Windows**, the
 default, the interface **Tema**: **Segui Windows** (default), **Chiaro** or
 **Scuro** with the Windows accent color, and the interface **Lingua**:
-**Segui Windows** (default), **Italiano** or **Inglese**) , **Appunti** (capture switch, image capture switch, retention days,
+**Segui Windows** (default), **Italiano** or **Inglese**) , **Buddyclip** (capture switch, image capture switch, retention days,
 maximum entries and total size, with the current history summary), **Snippet**
 (backup and archive export, described below), **Esclusioni** (two independent
 lists, described below), **Tasti globali** (the three global shortcuts,
@@ -512,7 +517,7 @@ contain snippet text in clear. These actions are available only from the
 Settings window, not the keyboard-first manager.
 
 The **Esclusioni** section in Settings holds two independent lists:
-**Scorciatoie escluse** and **Appunti esclusi**. Each accepts a manual
+**Scorciatoie escluse** and **Esclusi da Buddyclip**. Each accepts a manual
 `name.exe` entry, an executable chosen with a file dialog, or **Scegli
 finestra…**. The window picker minimizes Settings and shows an instruction
 prompt; clicking an app window consumes that click, reads the window's
