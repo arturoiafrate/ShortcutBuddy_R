@@ -942,20 +942,13 @@ pub(crate) fn set_buddybar(
             component.set_results_height(results_height);
             component.set_selected_y(selected_y);
             component.set_compact(compact);
-            if !is_headless() {
-                let window = component.window();
-                let size = window.size().to_logical(window.scale_factor());
-                let height = buddybar_window_height(
-                    compact,
-                    query.is_empty(),
-                    &shell,
-                    rows.is_empty(),
-                    results_height,
-                );
-                if (size.height - height).abs() >= 1.0 {
-                    window.set_size(slint::LogicalSize::new(size.width.max(480.0), height));
-                }
-            }
+            let window_height = buddybar_window_height(
+                compact,
+                query.is_empty(),
+                &shell,
+                rows.is_empty(),
+                results_height,
+            );
             component.set_shell_mode(shell.request);
             component.set_shell_inline(shell.inline);
             component.set_completion(shell.completion.clone().into());
@@ -1002,6 +995,16 @@ pub(crate) fn set_buddybar(
             ))));
             component.set_dialog_selected(shell.dialog_selected);
             component.set_dialog_open(shell.dialog_open);
+            if !is_headless() {
+                let window = component.window();
+                let size = window.size().to_logical(window.scale_factor());
+                if (size.height - window_height).abs() >= 1.0 {
+                    window.set_size(slint::LogicalSize::new(
+                        size.width.max(480.0),
+                        window_height,
+                    ));
+                }
+            }
         }
     });
 }

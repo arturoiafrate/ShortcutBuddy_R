@@ -8574,11 +8574,13 @@
                     font-size: 11px;
                 }
                 ScrollView {
+                    y: 0px;
                     width: 100%;
-                    height: root.shell-status == "" ? parent.height : root.results-height * 1px;
+                    height: min(parent.height, root.results-height * 1px);
                     content-height: root.results-height * 1px;
                     content-y: min(0px, self.height - root.selected-y * 1px - 48px);
                     VerticalLayout {
+                        alignment: start;
                         width: 100%;
                         height: root.results-height * 1px;
                         padding-top: 10px;
