@@ -4082,8 +4082,132 @@
         }
     }
 
+    component ScriptCodeEditor inherits Rectangle {
+        in-out property<string> text;
+        in property<[string]> line-numbers;
+        in property<bool> expandable: true;
+        callback indent(string, int, int, bool, bool) -> ScriptEdit;
+        callback undo(string) -> ScriptEdit;
+        callback expand();
+        callback cancel();
+
+        public function focus-editor() {
+            code-field.focus();
+        }
+
+        background: Theme.field;
+        border-width: 1px;
+        border-color: code-field.has-focus ? Theme.accent-focus : Theme.border;
+        border-radius: 8px;
+        Rectangle {
+            x: 8px;
+            y: 8px;
+            width: 48px;
+            height: parent.height - 16px;
+            clip: true;
+            VerticalLayout {
+                x: 0px;
+                y: -code-scroll.content-y;
+                width: parent.width - 5px;
+                spacing: 0px;
+                for number in root.line-numbers: Text {
+                    text: number;
+                    color: Theme.text-faint;
+                    font-family: "Consolas";
+                    font-size: 12px;
+                    line-height-factor: 1.2;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+        Rectangle {
+            x: 60px;
+            y: 8px;
+            width: 1px;
+            height: parent.height - 16px;
+            background: Theme.border;
+        }
+        code-scroll := ScrollView {
+            x: 69px;
+            y: 8px;
+            width: parent.width - 79px;
+            height: parent.height - 16px;
+            content-width: max(self.visible-width, code-field.preferred-width);
+            content-height: max(self.visible-height, code-field.preferred-height);
+            code-field := TextInput {
+                single-line: false;
+                wrap: no-wrap;
+                page-height: code-scroll.visible-height;
+                text <=> root.text;
+                color: Theme.text-strong;
+                font-family: "Consolas";
+                font-size: 12px;
+                line-height-factor: 1.2;
+                selection-background-color: Theme.selection-bg;
+                selection-foreground-color: Theme.selection-text;
+                key-pressed(event) => {
+                    if (!event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
+                        && event.text == Key.Escape) {
+                        if (!event.repeat) {
+                            root.cancel();
+                        }
+                        accept
+                    } else if (event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
+                        && (event.text == "z" || event.text == "Z")) {
+                        let change = root.undo(self.text);
+                        if (change.text != self.text) {
+                            self.text = change.text;
+                            self.set-selection-offsets(change.anchor, change.cursor);
+                            accept
+                        } else {
+                            reject
+                        }
+                    } else if (!event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
+                        && (event.text == Key.Tab || event.text == Key.Return)) {
+                        let change = root.indent(
+                            self.text, self.anchor-position-byte-offset,
+                            self.cursor-position-byte-offset, event.modifiers.shift,
+                            event.text == Key.Return);
+                        self.text = change.text;
+                        self.set-selection-offsets(change.anchor, change.cursor);
+                        accept
+                    } else {
+                        reject
+                    }
+                }
+            }
+        }
+        if root.expandable: Rectangle {
+            x: parent.width - 34px;
+            y: parent.height - 34px;
+            width: 26px;
+            height: 26px;
+            background: expand-area.has-hover ? Theme.fill-strong : Theme.surface-raised;
+            border-width: 1px;
+            border-color: expand-area.has-hover ? Theme.accent-border : Theme.border;
+            border-radius: 6px;
+            Path {
+                x: (parent.width - 16px) / 2;
+                y: (parent.height - 16px) / 2;
+                width: 16px;
+                height: 16px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: "M 14 4 L 20 4 L 20 10 M 20 4 L 4 20 M 10 20 L 4 20 L 4 14";
+                stroke: expand-area.has-hover ? Theme.accent-text : Theme.text-muted;
+                stroke-width: 2px;
+            }
+            expand-area := TouchArea {
+                accessible-role: button;
+                accessible-label: @tr("Ingrandisci editor codice");
+                mouse-cursor: pointer;
+                clicked => { root.expand(); }
+            }
+        }
+    }
+
     export component SettingsWindow inherits Window {
-        title: @tr("ShortcutBuddy — Impostazioni");
+        title: @tr("ShortcutBuddy - Impostazioni");
         default-font-family: "Segoe UI";
         no-frame: true;
         preferred-width: 960px;
@@ -4195,6 +4319,7 @@
         property<string> script-alias-dialog-draft: root.script-alias-editor-value;
         property<string> script-error;
         property<bool> script-discard-open;
+        property<bool> script-expanded-open;
         property<bool> script-help-open;
         callback save-script-prefix(string) -> string;
         callback text-action(string, string) -> string;
@@ -4299,9 +4424,18 @@
                 root.script-alias-draft = root.script-editor-alias;
                 root.script-error = "";
                 root.script-discard-open = false;
+                root.script-expanded-open = false;
             } else {
                 root.script-discard-open = false;
+                root.script-expanded-open = false;
                 settings-key-scope.focus();
+            }
+        }
+        changed script-expanded-open => {
+            if (root.script-expanded-open) {
+                expanded-script-editor.focus-editor();
+            } else if (root.script-editor-open) {
+                inline-script-editor.focus-editor();
             }
         }
         changed expansion-editor-open => {
@@ -4362,6 +4496,10 @@
         }
 
         public function request-close() -> bool {
+            if (root.script-expanded-open) {
+                root.script-expanded-open = false;
+                return false;
+            }
             if (root.script-alias-editor-open) {
                 root.action(73, 0, "", "");
                 return false;
@@ -4402,7 +4540,7 @@
         }
         public function focus-script-source() {
             if (root.script-editor-open) {
-                script-source-field.focus();
+                inline-script-editor.focus-editor();
             }
         }
         public function script-source() -> string {
@@ -7833,84 +7971,16 @@
                         font-size: 10px;
                     }
                     Text { text: root.script-language-draft == 1 ? @tr("Codice PowerShell 7 · PowerShell 7 deve essere installato") : @tr("Codice JavaScript · esporta main(args)"); color: Theme.text-label; font-size: 11px; }
-                    Rectangle {
+                    inline-script-editor := ScriptCodeEditor {
                         vertical-stretch: 1;
-                        background: Theme.field;
-                        border-width: 1px;
-                        border-color: script-source-field.has-focus ? Theme.accent-focus : Theme.border;
-                        border-radius: 8px;
-                        Rectangle {
-                            x: 8px;
-                            y: 8px;
-                            width: 48px;
-                            height: parent.height - 16px;
-                            clip: true;
-                            VerticalLayout {
-                                x: 0px;
-                                y: -script-source-scroll.content-y;
-                                width: parent.width - 5px;
-                                spacing: 0px;
-                                for number in root.script-line-numbers(root.script-source-draft): Text {
-                                    text: number;
-                                    color: Theme.text-faint;
-                                    font-family: "Consolas";
-                                    font-size: 12px;
-                                    line-height-factor: 1.2;
-                                    horizontal-alignment: right;
-                                }
-                            }
+                        text <=> root.script-source-draft;
+                        line-numbers: root.script-line-numbers(root.script-source-draft);
+                        indent(source, anchor, cursor, shift, newline) => {
+                            return root.script-indent(source, anchor, cursor, shift, newline);
                         }
-                        Rectangle {
-                            x: 60px;
-                            y: 8px;
-                            width: 1px;
-                            height: parent.height - 16px;
-                            background: Theme.border;
-                        }
-                        script-source-scroll := ScrollView {
-                            x: 69px;
-                            y: 8px;
-                            width: parent.width - 79px;
-                            height: parent.height - 16px;
-                            content-width: max(self.visible-width, script-source-field.preferred-width);
-                            content-height: max(self.visible-height, script-source-field.preferred-height);
-                            script-source-field := TextInput {
-                                single-line: false;
-                                wrap: no-wrap;
-                                page-height: script-source-scroll.visible-height;
-                                text <=> root.script-source-draft;
-                                color: Theme.text-strong;
-                                font-family: "Consolas";
-                                font-size: 12px;
-                                line-height-factor: 1.2;
-                                selection-background-color: Theme.selection-bg;
-                                selection-foreground-color: Theme.selection-text;
-                                key-pressed(event) => {
-                                    if (event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
-                                        && (event.text == "z" || event.text == "Z")) {
-                                        let change = root.script-undo(self.text);
-                                        if (change.text != self.text) {
-                                            self.text = change.text;
-                                            self.set-selection-offsets(change.anchor, change.cursor);
-                                            accept
-                                        } else {
-                                            reject
-                                        }
-                                    } else if (!event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
-                                        && (event.text == Key.Tab || event.text == Key.Return)) {
-                                        let change = root.script-indent(
-                                            self.text, self.anchor-position-byte-offset,
-                                            self.cursor-position-byte-offset, event.modifiers.shift,
-                                            event.text == Key.Return);
-                                        self.text = change.text;
-                                        self.set-selection-offsets(change.anchor, change.cursor);
-                                        accept
-                                    } else {
-                                        reject
-                                    }
-                                }
-                            }
-                        }
+                        undo(source) => { return root.script-undo(source); }
+                        expand => { root.script-expanded-open = true; }
+                        cancel => { root.cancel-script-editor(); }
                     }
                     if root.script-language-draft == 1: Text {
                         text: @tr("PowerShell 7 è codice fidato: può accedere a file e sistema anche fuori dalle cartelle autorizzate. L’autorizzazione alle cartelle limita solo le API Buddybar.");
@@ -7939,6 +8009,70 @@
                             clicked => {
                                 root.script-error = root.save-script(root.script-name-draft, root.script-description-draft, root.script-source-draft, root.script-language-draft, root.script-alias-draft);
                             }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            visible: root.script-editor-open && root.script-expanded-open;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: Theme.backdrop;
+            TouchArea { width: 100%; height: 100%; }
+            Rectangle {
+                x: (root.width - self.width) / 2;
+                y: (root.height - self.height) / 2;
+                width: min(1120px, root.width - 28px);
+                height: min(760px, root.height - 28px);
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border-raised;
+                border-radius: 16px;
+                drop-shadow-color: Theme.shadow;
+                drop-shadow-blur: 30px;
+                drop-shadow-offset-y: 12px;
+                VerticalLayout {
+                    padding: 22px;
+                    spacing: 10px;
+                    Text {
+                        text: root.script-language-draft == 1 ? @tr("Codice PowerShell 7") : @tr("Codice JavaScript");
+                        color: Theme.text-strong;
+                        font-size: 17px;
+                        font-weight: 650;
+                    }
+                    Text {
+                        text: @tr("Editor esteso. Le modifiche restano nella finestra di modifica fino al salvataggio.");
+                        color: Theme.text-muted;
+                        font-size: 12px;
+                    }
+                    expanded-script-editor := ScriptCodeEditor {
+                        vertical-stretch: 1;
+                        expandable: false;
+                        text <=> root.script-source-draft;
+                        line-numbers: root.script-line-numbers(root.script-source-draft);
+                        indent(source, anchor, cursor, shift, newline) => {
+                            return root.script-indent(source, anchor, cursor, shift, newline);
+                        }
+                        undo(source) => { return root.script-undo(source); }
+                        expand => {}
+                        cancel => { root.script-expanded-open = false; }
+                    }
+                    if root.script-language-draft == 1: Text {
+                        text: @tr("PowerShell 7 � codice fidato: pu� accedere a file e sistema anche fuori dalle cartelle autorizzate.");
+                        color: Theme.warning-text-soft;
+                        font-size: 10px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 8px;
+                        ManagerButton {
+                            width: 90px;
+                            label: @tr("Fine");
+                            clicked => { root.script-expanded-open = false; }
                         }
                     }
                 }
