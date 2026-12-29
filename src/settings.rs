@@ -60,6 +60,7 @@ pub(crate) const ANIMATIONS_KEY: &str = "ui_animations";
 pub(crate) const CAPTURE_IMAGES_KEY: &str = "clipboard_capture_images";
 pub(crate) const LANGUAGE_KEY: &str = "ui_language";
 pub(crate) const THEME_KEY: &str = "ui_theme";
+pub(crate) const ACCENT_KEY: &str = "ui_accent";
 pub(crate) const AUTO_UPDATE_CHECK_KEY: &str = "update_check_automatically";
 
 pub(crate) const HOLD_DELAY_MIN_MS: u32 = 200;
@@ -360,6 +361,82 @@ impl ShellPrefixes {
             Some((ShellRoute::Terminal, command))
         } else {
             None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum AccentColor {
+    #[default]
+    System,
+    Blue,
+    Indigo,
+    Violet,
+    Green,
+    Orange,
+    Rose,
+}
+
+impl AccentColor {
+    pub(crate) fn from_index(index: i32) -> Option<Self> {
+        match index {
+            0 => Some(Self::System),
+            1 => Some(Self::Blue),
+            2 => Some(Self::Indigo),
+            3 => Some(Self::Violet),
+            4 => Some(Self::Green),
+            5 => Some(Self::Orange),
+            6 => Some(Self::Rose),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn index(self) -> i32 {
+        match self {
+            Self::System => 0,
+            Self::Blue => 1,
+            Self::Indigo => 2,
+            Self::Violet => 3,
+            Self::Green => 4,
+            Self::Orange => 5,
+            Self::Rose => 6,
+        }
+    }
+
+    fn from_stored(value: &str) -> Option<Self> {
+        match value {
+            "system" => Some(Self::System),
+            "blue" => Some(Self::Blue),
+            "indigo" => Some(Self::Indigo),
+            "violet" => Some(Self::Violet),
+            "green" => Some(Self::Green),
+            "orange" => Some(Self::Orange),
+            "rose" => Some(Self::Rose),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Blue => "blue",
+            Self::Indigo => "indigo",
+            Self::Violet => "violet",
+            Self::Green => "green",
+            Self::Orange => "orange",
+            Self::Rose => "rose",
+        }
+    }
+
+    pub(crate) fn rgb(self) -> Option<[u8; 3]> {
+        match self {
+            Self::System => None,
+            Self::Blue => Some([0x77, 0x8a, 0xfa]),
+            Self::Indigo => Some([0x63, 0x66, 0xf1]),
+            Self::Violet => Some([0x8b, 0x5c, 0xf6]),
+            Self::Green => Some([0x22, 0xc5, 0x5e]),
+            Self::Orange => Some([0xf9, 0x73, 0x16]),
+            Self::Rose => Some([0xec, 0x48, 0x99]),
         }
     }
 }
@@ -767,6 +844,7 @@ pub(crate) struct Settings {
     capture_images: bool,
     language: LanguageMode,
     theme: ThemeMode,
+    accent: AccentColor,
     auto_update_check: bool,
 }
 
@@ -826,6 +904,7 @@ impl Default for Settings {
             capture_images: true,
             language: LanguageMode::Auto,
             theme: ThemeMode::System,
+            accent: AccentColor::System,
             auto_update_check: false,
         }
     }
@@ -1058,6 +1137,10 @@ impl Settings {
                 .get(THEME_KEY)
                 .and_then(|value| ThemeMode::from_stored(value))
                 .unwrap_or_default(),
+            accent: values
+                .get(ACCENT_KEY)
+                .and_then(|value| AccentColor::from_stored(value))
+                .unwrap_or_default(),
             auto_update_check: values
                 .get(AUTO_UPDATE_CHECK_KEY)
                 .and_then(|value| value.parse::<bool>().ok())
@@ -1268,6 +1351,14 @@ impl Settings {
 
     pub(crate) fn set_theme(&mut self, mode: ThemeMode) {
         self.theme = mode;
+    }
+
+    pub(crate) fn accent(&self) -> AccentColor {
+        self.accent
+    }
+
+    pub(crate) fn set_accent(&mut self, accent: AccentColor) {
+        self.accent = accent;
     }
 
     pub(crate) fn auto_update_check(&self) -> bool {
@@ -2043,6 +2134,26 @@ mod tests {
         assert!(ThemeMode::System.resolves_dark(true));
         assert!(!ThemeMode::Light.resolves_dark(true));
         assert!(ThemeMode::Dark.resolves_dark(false));
+    }
+
+    #[test]
+    fn accent_loads_stores_and_falls_back_to_system() {
+        assert_eq!(
+            Settings::load(&preferences(&[(ACCENT_KEY, "orange")])).accent(),
+            AccentColor::Orange
+        );
+        assert_eq!(
+            Settings::load(&preferences(&[(ACCENT_KEY, "bogus")])).accent(),
+            AccentColor::System
+        );
+        assert_eq!(Settings::default().accent(), AccentColor::System);
+        for index in 0..=6 {
+            let accent = AccentColor::from_index(index).expect("valid accent index");
+            assert_eq!(accent.index(), index);
+            assert_eq!(AccentColor::from_stored(accent.as_str()), Some(accent));
+            assert_eq!(accent.rgb().is_some(), index != 0);
+        }
+        assert_eq!(AccentColor::from_index(7), None);
     }
 
     #[test]

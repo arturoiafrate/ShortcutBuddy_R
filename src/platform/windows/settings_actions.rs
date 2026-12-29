@@ -300,6 +300,7 @@ pub(super) fn settings_view(runtime: &Runtime) -> SettingsView {
         overlay_scale_text: format!("{}%", runtime.settings.overlay_scale_percent()),
         animations_mode: runtime.settings.animations().index(),
         theme_mode: runtime.settings.theme().index(),
+        accent_mode: runtime.settings.accent().index(),
         language_mode: runtime.settings.language().index(),
         capture_enabled: runtime.capture_enabled,
         capture_images: runtime.settings.capture_images(),
@@ -1697,6 +1698,22 @@ pub(super) fn handle_settings_action(action: i32, index: i32, first: &str, secon
                 }
                 candidate.set_theme(mode);
                 save_settings_candidate(runtime, candidate, settings::THEME_KEY, mode.as_str())
+            });
+            if updated {
+                refresh_theme_from_runtime();
+            }
+        }
+        78 => {
+            let Some(accent) = settings::AccentColor::from_index(index) else {
+                return;
+            };
+            let updated = with_runtime(|runtime| {
+                let mut candidate = runtime.settings.clone();
+                if candidate.accent() == accent {
+                    return false;
+                }
+                candidate.set_accent(accent);
+                save_settings_candidate(runtime, candidate, settings::ACCENT_KEY, accent.as_str())
             });
             if updated {
                 refresh_theme_from_runtime();

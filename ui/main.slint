@@ -47,15 +47,15 @@
         out property<color> fill-strong: dark ? #ffffff12 : #0f172a1f;
         out property<color> control-track-off: dark ? #7d8499 : #cbd5e1;
         out property<color> control-knob: dark ? #dce2ff : #ffffff;
-        out property<color> selection-bg: dark ? #3d3d5c : accent.with-alpha(0.22);
+        out property<color> selection-bg: accent.with-alpha(dark ? 0.42 : 0.22);
         out property<color> selection-text: dark ? #ffffff : #0f172a;
 
         out property<color> keycap-bg: dark ? #111620 : #e2e8f0;
         out property<color> keycap-border: dark ? #121620 : #cbd5e1;
         out property<color> keycap-inner-bg: dark ? #252b39 : #ffffff;
         out property<color> keycap-inner-border: dark ? #454d61 : #cbd5e1;
-        out property<color> keycap-selected-bg: dark ? #343d5d : accent;
-        out property<color> keycap-selected-border: dark ? #8799dc : accent;
+        out property<color> keycap-selected-bg: dark ? accent.with-alpha(0.32) : accent;
+        out property<color> keycap-selected-border: dark ? accent.mix(#ffffff, 0.3) : accent;
         out property<color> keycap-text: dark ? #d1d7e8 : #334155;
 
         out property<color> accent-text: dark ? accent.mix(#ffffff, 0.66) : accent.mix(#000000, 0.72);
@@ -69,7 +69,7 @@
         out property<color> accent-focus: accent.with-alpha(0.53);
         out property<color> accent-gradient-start: accent.with-alpha(dark ? 0.133 : 0.16);
         out property<color> accent-gradient-end: accent.with-alpha(dark ? 0.043 : 0.05);
-        out property<color> accent-panel: dark ? #2b3458e6 : accent.with-alpha(0.18);
+        out property<color> accent-panel: dark ? accent.mix(#141720, 0.62).with-alpha(0.9) : accent.with-alpha(0.18);
 
         out property<color> danger-text: dark ? #fda4af : #be123c;
         out property<color> danger-soft: dark ? rgba(244, 63, 94, 0.102) : rgba(220, 38, 38, 0.09);
@@ -99,9 +99,9 @@
         out property<color> preview-code-text: dark ? #84d9b2 : #047857;
         out property<color> preview-code-border: dark ? #84d9b233 : rgba(16, 185, 129, 0.32);
         out property<color> preview-code-bg: dark ? #84d9b210 : rgba(16, 185, 129, 0.12);
-        out property<color> preview-link-text: dark ? #c7cff5 : accent.mix(#000000, 0.72);
-        out property<color> preview-link-border: dark ? rgba(158, 175, 255, 0.271) : accent.with-alpha(0.4);
-        out property<color> preview-link-bg: dark ? #778afa1a : accent.with-alpha(0.12);
+        out property<color> preview-link-text: dark ? accent.mix(#ffffff, 0.55) : accent.mix(#000000, 0.72);
+        out property<color> preview-link-border: accent.with-alpha(dark ? 0.27 : 0.4);
+        out property<color> preview-link-bg: accent.with-alpha(dark ? 0.1 : 0.12);
         out property<color> preview-email-text: dark ? #7dd3fc : #0369a1;
         out property<color> preview-email-border: dark ? rgba(14, 165, 233, 0.333) : rgba(2, 132, 199, 0.35);
         out property<color> preview-email-bg: dark ? rgba(14, 165, 233, 0.102) : rgba(14, 165, 233, 0.12);
@@ -4206,6 +4206,42 @@
         }
     }
 
+    component AccentSwatch inherits Rectangle {
+        in property<color> swatch;
+        in property<bool> selected;
+        in property<string> label;
+        callback clicked();
+
+        width: 28px;
+        height: 28px;
+        background: transparent;
+        Rectangle {
+            x: (parent.width - 22px) / 2;
+            y: (parent.height - 22px) / 2;
+            width: 22px;
+            height: 22px;
+            background: root.swatch;
+            border-width: 1px;
+            border-color: #00000022;
+            border-radius: 11px;
+        }
+        Rectangle {
+            visible: root.selected;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            border-width: 2px;
+            border-color: Theme.text-strong;
+            border-radius: 14px;
+        }
+        area := TouchArea {
+            accessible-role: button;
+            accessible-label: root.label;
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+
     export component SettingsWindow inherits Window {
         title: @tr("ShortcutBuddy - Impostazioni");
         default-font-family: "Segoe UI";
@@ -4224,6 +4260,7 @@
         in property<string> overlay-scale-text;
         in property<int> animations-mode;
         in property<int> theme-mode;
+        in property<int> accent-mode;
         in property<int> language-mode;
         in property<bool> capture-enabled;
         in property<bool> capture-images;
@@ -5069,7 +5106,7 @@
                                                 font-weight: 600;
                                             }
                                             Text {
-                                                text: @tr("Colore dell’interfaccia e accento di Windows, applicati subito a tutte le finestre.");
+                                                text: @tr("Aspetto chiaro, scuro o automatico in base a Windows.");
                                                 color: Theme.text-muted;
                                                 font-size: 10.5px;
                                                 wrap: word-wrap;
@@ -5102,6 +5139,88 @@
                                                     label: @tr("Scuro");
                                                     selected: root.theme-mode == 2;
                                                     clicked => { root.action(62, 2, "", ""); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    height: 104px;
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 22px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text {
+                                                text: @tr("Colore accento");
+                                                color: Theme.text-label;
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                            }
+                                            Text {
+                                                text: @tr("Scegli un colore predefinito oppure segui l’accento di Windows. Si applica subito a tutte le finestre.");
+                                                color: Theme.text-muted;
+                                                font-size: 10.5px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            width: 300px;
+                                            alignment: center;
+                                            spacing: 7px;
+                                            HorizontalLayout {
+                                                width: 100%;
+                                                spacing: 6px;
+                                                alignment: end;
+                                                AccentSwatch {
+                                                    swatch: #778afa;
+                                                    label: @tr("Azzurro");
+                                                    selected: root.accent-mode == 1;
+                                                    clicked => { root.action(78, 1, "", ""); }
+                                                }
+                                                AccentSwatch {
+                                                    swatch: #6366f1;
+                                                    label: @tr("Indaco");
+                                                    selected: root.accent-mode == 2;
+                                                    clicked => { root.action(78, 2, "", ""); }
+                                                }
+                                                AccentSwatch {
+                                                    swatch: #8b5cf6;
+                                                    label: @tr("Viola");
+                                                    selected: root.accent-mode == 3;
+                                                    clicked => { root.action(78, 3, "", ""); }
+                                                }
+                                                AccentSwatch {
+                                                    swatch: #22c55e;
+                                                    label: @tr("Verde");
+                                                    selected: root.accent-mode == 4;
+                                                    clicked => { root.action(78, 4, "", ""); }
+                                                }
+                                                AccentSwatch {
+                                                    swatch: #f97316;
+                                                    label: @tr("Arancio");
+                                                    selected: root.accent-mode == 5;
+                                                    clicked => { root.action(78, 5, "", ""); }
+                                                }
+                                                AccentSwatch {
+                                                    swatch: #ec4899;
+                                                    label: @tr("Rosa");
+                                                    selected: root.accent-mode == 6;
+                                                    clicked => { root.action(78, 6, "", ""); }
+                                                }
+                                            }
+                                            HorizontalLayout {
+                                                width: 100%;
+                                                alignment: end;
+                                                ManagerButton {
+                                                    width: 126px;
+                                                    height: 30px;
+                                                    label: @tr("Segui Windows");
+                                                    selected: root.accent-mode == 0;
+                                                    clicked => { root.action(78, 0, "", ""); }
                                                 }
                                             }
                                         }
@@ -8061,7 +8180,7 @@
                         cancel => { root.script-expanded-open = false; }
                     }
                     if root.script-language-draft == 1: Text {
-                        text: @tr("PowerShell 7 � codice fidato: pu� accedere a file e sistema anche fuori dalle cartelle autorizzate.");
+                        text: @tr("PowerShell 7 è codice fidato: può accedere a file e sistema anche fuori dalle cartelle autorizzate. L’autorizzazione alle cartelle limita solo le API Buddybar.");
                         color: Theme.warning-text-soft;
                         font-size: 10px;
                         wrap: word-wrap;

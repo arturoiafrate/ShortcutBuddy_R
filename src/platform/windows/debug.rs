@@ -1394,6 +1394,7 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "settings-set-animations" => handle_settings_action(23, index, "", ""),
         "settings-set-language" => handle_settings_action(32, index, "", ""),
         "settings-set-theme" => handle_settings_action(62, index, "", ""),
+        "settings-set-accent" => handle_settings_action(78, index, "", ""),
         "settings-toggle-auto-update" => handle_settings_action(33, 0, "", ""),
         "settings-check-updates" => handle_settings_action(34, 0, "", ""),
         "settings-open-releases" => handle_settings_action(35, 0, "", ""),
@@ -1514,6 +1515,7 @@ fn snapshot() -> Value {
         let completion = crate::ui::buddybar_completion();
         json!({
             "theme_mode": runtime.settings.theme().as_str(),
+            "accent": runtime.settings.accent().as_str(),
             "theme_dark": crate::ui::theme_is_dark(),
             "monitor": monitor,
             "capture_enabled": runtime.capture_enabled,

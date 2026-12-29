@@ -825,7 +825,7 @@ fn windows_accent_color() -> [u8; 3] {
 fn theme_palette(settings: &Settings) -> (bool, [u8; 3]) {
     (
         settings.theme().resolves_dark(system_uses_dark_theme()),
-        windows_accent_color(),
+        settings.accent().rgb().unwrap_or_else(windows_accent_color),
     )
 }
 

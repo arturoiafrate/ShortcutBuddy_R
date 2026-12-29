@@ -962,8 +962,8 @@ msgstr "Click the application window to exclude for “{0}”. Esc or right-clic
 msgid "Tema"
 msgstr "Theme"
 
-msgid "Colore dell’interfaccia e accento di Windows, applicati subito a tutte le finestre."
-msgstr "Interface color and Windows accent, applied immediately to all windows."
+msgid "Aspetto chiaro, scuro o automatico in base a Windows."
+msgstr "Light, dark or automatic appearance based on Windows."
 
 msgid "Chiaro"
 msgstr "Light"
@@ -1236,3 +1236,42 @@ msgstr "With “Keep Buddybar open after a command” enabled the bar stays open
 
 msgid "Il token è salvato cifrato e usato solo per Home Assistant. Con un URL http:// viaggia in chiaro nella rete locale. Stati e comandi non vengono salvati né registrati."
 msgstr "The token is stored encrypted and used only for Home Assistant. Over an http:// URL it travels unencrypted on the local network. States and commands are not saved or logged."
+
+msgid "Colore accento"
+msgstr "Accent color"
+
+msgid "Scegli un colore predefinito oppure segui l’accento di Windows. Si applica subito a tutte le finestre."
+msgstr "Choose a preset color or follow the Windows accent. It applies immediately to all windows."
+
+msgid "Azzurro"
+msgstr "Blue"
+
+msgid "Indaco"
+msgstr "Indigo"
+
+msgid "Viola"
+msgstr "Violet"
+
+msgid "Verde"
+msgstr "Green"
+
+msgid "Arancio"
+msgstr "Orange"
+
+msgid "Rosa"
+msgstr "Pink"
+
+msgid "Ingrandisci editor codice"
+msgstr "Expand code editor"
+
+msgid "Codice JavaScript"
+msgstr "JavaScript code"
+
+msgid "Codice PowerShell 7"
+msgstr "PowerShell 7 code"
+
+msgid "Editor esteso. Le modifiche restano nella finestra di modifica fino al salvataggio."
+msgstr "Expanded editor. Changes stay in the edit window until you save."
+
+msgid "Fine"
+msgstr "Done"

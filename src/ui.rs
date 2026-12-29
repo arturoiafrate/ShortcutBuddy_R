@@ -166,6 +166,7 @@ pub(crate) struct SettingsView {
     pub(crate) overlay_scale_text: String,
     pub(crate) animations_mode: i32,
     pub(crate) theme_mode: i32,
+    pub(crate) accent_mode: i32,
     pub(crate) language_mode: i32,
     pub(crate) capture_enabled: bool,
     pub(crate) capture_images: bool,
@@ -1086,6 +1087,7 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_overlay_scale_text(view.overlay_scale_text.into());
             component.set_animations_mode(view.animations_mode);
             component.set_theme_mode(view.theme_mode);
+            component.set_accent_mode(view.accent_mode);
             component.set_language_mode(view.language_mode);
             component.set_capture_enabled(view.capture_enabled);
             component.set_capture_images(view.capture_images);
@@ -2298,6 +2300,7 @@ pub(crate) fn debug_snapshot_settings() -> serde_json::Value {
             "overlay_scale_text": component.get_overlay_scale_text().to_string(),
             "animations_mode": component.get_animations_mode(),
             "theme_mode": component.get_theme_mode(),
+            "accent_mode": component.get_accent_mode(),
             "language_mode": component.get_language_mode(),
             "capture_enabled": component.get_capture_enabled(),
             "capture_images": component.get_capture_images(),

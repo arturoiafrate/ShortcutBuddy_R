@@ -2705,6 +2705,11 @@ function Test-EnglishUi {
         $s = Get-State $app
         Assert-True ($s.settings.language_mode -eq 0) 'the language setting starts at Follow Windows'
         Assert-True ($s.settings.theme_mode -eq 0 -and $s.runtime.theme_mode -eq 'system') 'the theme setting starts at Follow Windows'
+        Assert-True ($s.settings.accent_mode -eq 0 -and $s.runtime.accent -eq 'system') 'the accent setting starts at Follow Windows'
+        Invoke-Action $app 'settings-set-accent' @{ index = 5 } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.settings.accent_mode -eq 5 -and $s.runtime.accent -eq 'orange') 'a preset accent applies immediately'
+        Invoke-Action $app 'settings-set-accent' @{ index = 0 } | Out-Null
         Invoke-Action $app 'settings-set-theme' @{ index = 1 } | Out-Null
         $s = Get-State $app
         Assert-True ($s.runtime.theme_mode -eq 'light' -and $s.runtime.theme_dark -eq $false) 'light theme applies immediately'
