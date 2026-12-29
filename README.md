@@ -46,6 +46,13 @@ results come from Start Menu shortcuts and registered Windows apps; selecting
 one launches it. Windows shell icons are shown when available. The UI design
 reference is `prototypes/ui-prototype.html` (Barra comandi).
 
+Typing `.` lists the enabled module prefixes (`.exec`, `.ask`, `.search`, `?`,
+`.find`, `.kill`, `.ha`, `.shell`, `>`) together with saved script aliases.
+Keep typing to filter, use the arrows to choose, Tab to complete or Enter to
+insert the prefix and a space. Plain search also offers ghost completion from
+the first prefix-matching result title, even when the selected row only
+matched in its detail.
+
 **Text expansion:** Type `:` to list `:date`, `:time`, `:datetime`,
 `:weekday`, and your saved expansions. Keep typing to filter by command name
 (for example, `:fi` finds `:firma`); ghost completion shows the rest of the

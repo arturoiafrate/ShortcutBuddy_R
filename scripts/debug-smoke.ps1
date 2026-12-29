@@ -1699,6 +1699,15 @@ function Test-BuddybarMode {
         $s = Get-State $app
         Assert-True (!$s.runtime.buddybar_scripts_enabled -and $s.runtime.buddybar_result_count -eq 0 -and $s.debug.script_runs.Count -eq 0) 'disabled Script cannot run'
         Invoke-Action $app 'settings-toggle-buddybar-scripts' | Out-Null
+        Invoke-Action $app 'buddybar-query' @{ text = '.' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 2 -and $s.runtime.buddybar_completion -eq 'exec') 'bare dot lists enabled module prefixes and offers the first ghost suffix'
+        Invoke-Action $app 'buddybar-query' @{ text = '.f' } | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_result_count -eq 1 -and $s.runtime.buddybar_completion -eq 'ind') 'typing a module prefix filters actions and offers ghost completion'
+        Tap-Key $app 'Tab'
+        $s = Get-State $app
+        Assert-True ($s.runtime.buddybar_query -eq '.find ' -and $s.runtime.buddybar_completion -eq '') 'Tab completes the module prefix'
         Invoke-Action $app 'buddybar-query' @{ text = '.exec sam' } | Out-Null
         $s = Get-State $app
         Assert-True ($s.runtime.buddybar_result_count -eq 1) '.exec filters saved script names while typing'

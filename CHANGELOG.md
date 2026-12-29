@@ -9,11 +9,15 @@
 - Fix the tray menu **Impostazioni** and **Modifica catalogo** actions after
   the clipboard manager was opened and closed: the menu now closes before the
   window opens so the new window receives foreground focus reliably.
-- Add ghost completion across Buddybar for script aliases without `.exec`,
-  text expansions, and the selected plain search result; arrow keys update the
-  hint and Tab completes it. Clipboard and shortcut search fields also show
-  ghost completion with Tab acceptance, and the **CTRL F** hint chip was
-  removed. Rename the Settings clipboard section to **Buddyclip**.
+- Add ghost completion across Buddybar for enabled module prefixes and script
+  aliases without `.exec`, text expansions, and plain search results: typing
+  the first prefix-matching row title completes even when the selected row
+  matched only in its detail/description. Typing `.` lists enabled module
+  actions (`.exec`, `.search`, `.find` and the others) alongside saved aliases;
+  arrow keys update the hint and Tab completes it. Clipboard and shortcut
+  search fields also show ghost completion with Tab acceptance, and the
+  **CTRL F** hint chip was removed. Rename the Settings clipboard section to
+  **Buddyclip**.
 
 - Add persistent, encrypted per-script key-value storage with
   `buddy.storage.get(key)`, `buddy.storage.set(key, value)` and

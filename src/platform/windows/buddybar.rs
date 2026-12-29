@@ -235,6 +235,83 @@ fn alias_matches<'a>(
         .collect()
 }
 
+fn completion_from_rows(query: &str, rows: &[BuddybarRowView], selected: usize) -> String {
+    let query = query.trim();
+    if query.is_empty() {
+        return String::new();
+    }
+    rows.get(selected)
+        .and_then(|row| crate::command::completion_suffix(query, &row.title))
+        .or_else(|| {
+            rows.iter()
+                .find_map(|row| crate::command::completion_suffix(query, &row.title))
+        })
+        .unwrap_or_default()
+}
+
+fn command_suggestions(settings: &settings::Settings, query: &str) -> Vec<(String, String)> {
+    if query.is_empty() || query.chars().any(char::is_whitespace) {
+        return Vec::new();
+    }
+    let lower_query = query.to_lowercase();
+    let mut suggestions = Vec::new();
+    let mut push = |prefix: &str, detail: String| {
+        if prefix.to_lowercase().starts_with(&lower_query) {
+            suggestions.push((prefix.to_owned(), detail));
+        }
+    };
+    if settings.buddybar_scripts_enabled {
+        push(
+            &settings.buddybar_script_prefix,
+            crate::lang::t("Esegui uno script").to_owned(),
+        );
+    }
+    if settings.buddybar_ai_enabled {
+        push(
+            &settings.buddybar_ai_prefix,
+            crate::lang::t("Chiedi all'AI").to_owned(),
+        );
+    }
+    if settings.buddybar_web_search_enabled {
+        let detail = crate::lang::t("Cerca sul web").to_owned();
+        push(&settings.buddybar_web_search_prefix, detail.clone());
+        push(&settings.buddybar_web_search_quick_prefix, detail);
+    }
+    if settings.buddybar_file_search_enabled {
+        push(
+            &settings.buddybar_file_search_prefix,
+            crate::lang::t("Cerca file e cartelle").to_owned(),
+        );
+    }
+    if settings.buddybar_kill_enabled {
+        push(
+            &settings.buddybar_kill_prefix,
+            crate::lang::t("Termina un processo").to_owned(),
+        );
+    }
+    if settings.buddybar_ha_enabled {
+        push(
+            &settings.buddybar_ha_prefix,
+            crate::lang::t("Controlla Home Assistant").to_owned(),
+        );
+    }
+    if settings.buddybar_shell_enabled {
+        push(
+            settings
+                .buddybar_shell_prefixes
+                .get(settings::ShellRoute::Inline),
+            crate::lang::t("Shell nella Buddybar").to_owned(),
+        );
+        push(
+            settings
+                .buddybar_shell_prefixes
+                .get(settings::ShellRoute::Terminal),
+            crate::lang::t("Shell nel terminale").to_owned(),
+        );
+    }
+    suggestions
+}
+
 pub(super) fn ha_row_kind(tone: crate::home_assistant::GlyphTone) -> i32 {
     match tone {
         crate::home_assistant::GlyphTone::Active => 8,
@@ -1252,29 +1329,50 @@ pub(super) fn refresh_buddybar_view() {
                 }
             }
         }
-        if runtime.settings.buddybar_scripts_enabled
-            && let Some(scripts) = runtime.metadata.scripts.as_deref()
-        {
-            let matches = alias_matches(&query, scripts);
-            if !matches.is_empty() {
-                for (index, (script, _)) in matches.iter().enumerate() {
-                    let target = targets.len() as i32;
-                    targets.push(BuddybarTarget::Script(script.id, Vec::new()));
-                    rows.push(buddybar_script_row(script, target, index == 0));
-                }
-                let selected = runtime.buddybar_selected.min(rows.len().saturating_sub(1));
-                runtime.buddybar_targets = targets;
-                runtime.buddybar_selected = selected;
-                let mut view = buddybar_shell_view(runtime, "");
-                view.completion = matches
-                    .get(selected)
-                    .map(|(_, suffix)| suffix.clone())
-                    .unwrap_or_default();
-                view.request = true;
-                view.inline = true;
-                view.listing = true;
-                return (query, selected, compact, rows, view);
+        let suggestions = command_suggestions(&runtime.settings, &query);
+        let aliases = if runtime.settings.buddybar_scripts_enabled {
+            runtime
+                .metadata
+                .scripts
+                .as_deref()
+                .map(|scripts| alias_matches(&query, scripts))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        if !suggestions.is_empty() || !aliases.is_empty() {
+            let mut completions = Vec::with_capacity(suggestions.len() + aliases.len());
+            for (index, (prefix, detail)) in suggestions.into_iter().enumerate() {
+                let target = targets.len() as i32;
+                targets.push(BuddybarTarget::CompleteReference(format!("{prefix} ")));
+                completions
+                    .push(crate::command::completion_suffix(&query, &prefix).unwrap_or_default());
+                rows.push(BuddybarRowView {
+                    title: prefix,
+                    detail,
+                    target,
+                    kind: 4,
+                    section: crate::lang::t("AZIONI").into(),
+                    section_start: index == 0,
+                    icon: None,
+                    glyph: ">_".into(),
+                });
             }
+            for (index, (script, suffix)) in aliases.iter().enumerate() {
+                let target = targets.len() as i32;
+                targets.push(BuddybarTarget::Script(script.id, Vec::new()));
+                rows.push(buddybar_script_row(script, target, index == 0));
+                completions.push(suffix.clone());
+            }
+            let selected = runtime.buddybar_selected.min(rows.len().saturating_sub(1));
+            runtime.buddybar_targets = targets;
+            runtime.buddybar_selected = selected;
+            let mut view = buddybar_shell_view(runtime, "");
+            view.completion = completions.get(selected).cloned().unwrap_or_default();
+            view.request = true;
+            view.inline = true;
+            view.listing = true;
+            return (query, selected, compact, rows, view);
         }
         let search = query.trim().to_lowercase();
         if runtime.settings.buddybar_shell_enabled
@@ -1416,10 +1514,7 @@ pub(super) fn refresh_buddybar_view() {
         runtime.buddybar_selected = runtime.buddybar_selected.min(rows.len().saturating_sub(1));
         let selected = runtime.buddybar_selected;
         let mut view = buddybar_shell_view(runtime, "");
-        view.completion = rows
-            .get(selected)
-            .and_then(|row| crate::command::completion_suffix(query.trim(), &row.title))
-            .unwrap_or_default();
+        view.completion = completion_from_rows(&query, &rows, selected);
         (query, selected, compact, rows, view)
     });
     ui::set_buddybar(&query, &rows, selected, compact, shell_view);
@@ -2855,6 +2950,57 @@ mod tests {
         assert_eq!(narrower[0].1, "d");
         assert!(alias_matches(".b ", &scripts).is_empty());
         assert!(alias_matches("", &scripts).is_empty());
+    }
+
+    fn row(title: &str) -> BuddybarRowView {
+        BuddybarRowView {
+            title: title.into(),
+            detail: String::new(),
+            target: 0,
+            kind: 0,
+            section: String::new(),
+            section_start: false,
+            icon: None,
+            glyph: String::new(),
+        }
+    }
+
+    #[test]
+    fn plain_ghost_completion_uses_a_prefix_match_across_rows() {
+        let rows = [row("Cerca snippet"), row("Command Prompt")];
+        assert_eq!(completion_from_rows("co", &rows, 0), "mmand Prompt");
+        assert_eq!(completion_from_rows("ce", &rows, 0), "rca snippet");
+        assert_eq!(completion_from_rows("zz", &rows, 0), "");
+    }
+
+    #[test]
+    fn command_suggestions_list_only_enabled_module_prefixes() {
+        let mut settings = settings::Settings::default();
+        assert_eq!(
+            command_suggestions(&settings, ".")
+                .into_iter()
+                .map(|(prefix, _)| prefix)
+                .collect::<Vec<_>>(),
+            [".find"]
+        );
+        settings.buddybar_scripts_enabled = true;
+        settings.buddybar_ai_enabled = true;
+        settings.buddybar_web_search_enabled = true;
+        settings.buddybar_shell_enabled = true;
+        let prefixes = command_suggestions(&settings, ".")
+            .into_iter()
+            .map(|(prefix, _)| prefix)
+            .collect::<Vec<_>>();
+        assert_eq!(prefixes, [".exec", ".ask", ".search", ".find", ".shell"]);
+        assert_eq!(
+            command_suggestions(&settings, ".se")
+                .into_iter()
+                .map(|(prefix, _)| prefix)
+                .collect::<Vec<_>>(),
+            [".search"]
+        );
+        assert!(command_suggestions(&settings, ".zz").is_empty());
+        assert!(command_suggestions(&settings, ".exec ").is_empty());
     }
 
     #[test]
