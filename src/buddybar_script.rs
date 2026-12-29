@@ -285,6 +285,7 @@ pub(crate) fn invoke_worker_with_options(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW.0)
         .spawn()?;
     // Closing this handle (including on host exit) terminates the worker process.
     let _job = unsafe { CreateJobObjectW(None, PCWSTR::null()) }
