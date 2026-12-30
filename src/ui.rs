@@ -11,6 +11,8 @@ use raw_window_handle::HasWindowHandle;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 static HEADLESS: AtomicBool = AtomicBool::new(false);
+static TUTORIAL_PREV_MAXIMIZED: AtomicBool = AtomicBool::new(false);
+static TUTORIAL_MAXIMIZED_SAVED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(debug_assertions)]
 pub(crate) fn set_headless(enabled: bool) {
@@ -1216,7 +1218,23 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_update_checking(view.update_checking);
             component.set_transfer_status(view.transfer_status.into());
             component.set_transfer_status_error(view.transfer_status_error);
+            let tutorial_was_open = component.get_tutorial_open();
             component.set_tutorial_open(view.tutorial_open);
+            if !is_headless() && tutorial_was_open != view.tutorial_open {
+                if view.tutorial_open {
+                    let was_maximized = component.window().is_maximized();
+                    TUTORIAL_PREV_MAXIMIZED.store(was_maximized, Ordering::Relaxed);
+                    TUTORIAL_MAXIMIZED_SAVED.store(true, Ordering::Relaxed);
+                    if !was_maximized {
+                        component.window().set_maximized(true);
+                    }
+                } else if TUTORIAL_MAXIMIZED_SAVED.swap(false, Ordering::Relaxed) {
+                    let previous = TUTORIAL_PREV_MAXIMIZED.load(Ordering::Relaxed);
+                    if component.window().is_maximized() != previous {
+                        component.window().set_maximized(previous);
+                    }
+                }
+            }
         }
     });
 }
