@@ -1237,6 +1237,90 @@ msgstr "With “Keep Buddybar open after a command” enabled the bar stays open
 msgid "Il token è salvato cifrato e usato solo per Home Assistant. Con un URL http:// viaggia in chiaro nella rete locale. Stati e comandi non vengono salvati né registrati."
 msgstr "The token is stored encrypted and used only for Home Assistant. Over an http:// URL it travels unencrypted on the local network. States and commands are not saved or logged."
 
+msgid "TUTORIAL"
+msgstr "TUTORIAL"
+
+msgid "Scopri o rivedi le funzioni principali"
+msgstr "Discover or revisit the main features"
+
+msgid "Shortcut reminder, Buddyclip e Buddybar in quattro passi."
+msgstr "Shortcut reminder, Buddyclip and Buddybar in four steps."
+
+msgid "Rivedi il tutorial"
+msgstr "Revisit tutorial"
+
+msgid "Salta per ora"
+msgstr "Skip for now"
+
+msgid "Indietro"
+msgstr "Back"
+
+msgid "Avanti"
+msgstr "Next"
+
+msgid "Inizia"
+msgstr "Get started"
+
+msgid "Le scorciatoie, sempre sotto mano"
+msgstr "Shortcuts, always at hand"
+
+msgid "ShortcutBuddy vive nell'area di notifica. Tieni premuto Ctrl mentre lavori: compare l'overlay con le scorciatoie dell'app in primo piano."
+msgstr "ShortcutBuddy lives in the notification area. Hold Ctrl while you work: the overlay shows the shortcuts for the foreground app."
+
+msgid "Rilascia Ctrl per annullare, oppure usa le frecce e Invio per eseguire."
+msgstr "Release Ctrl to cancel, or use the arrows and Enter to run a shortcut."
+
+msgid "Con Ctrl + Shift + F12 metti in pausa il monitoraggio."
+msgstr "Press Ctrl + Shift + F12 to pause monitoring."
+
+msgid "Le combinazioni si cambiano in Tasti globali; il ritardo in Generale."
+msgstr "Change combinations in Global keys and the delay in General."
+
+msgid "Buddyclip: quello che copi, resta a portata"
+msgstr "Buddyclip: what you copy stays close"
+
+msgid "La cronologia degli appunti è opzionale e resta sul tuo PC, cifrata. Apri Buddyclip con Ctrl + Shift + V."
+msgstr "Clipboard history is optional and stays on your PC, encrypted. Open Buddyclip with Ctrl + Shift + V."
+
+msgid "Cerca, premi Invio per incollare, F2 per modificare."
+msgstr "Search, press Enter to paste, F2 to edit."
+
+msgid "Fissa le voci importanti, imposta scadenza e limiti; le immagini si catturano solo senza testo."
+msgstr "Pin important items, set expiration and limits; images are captured only when there is no text."
+
+msgid "Snippet, espansioni di testo e backup completo sono nella scheda Snippet."
+msgstr "Snippets, text expansions and full backup are in the Snippets tab."
+
+msgid "Buddybar: una barra, tanti comandi"
+msgstr "Buddybar: one bar, many commands"
+
+msgid "Premi Ctrl + \\ e scrivi. Buddybar cerca app e file, esegue script e comandi, interroga l'AI e Home Assistant."
+msgstr "Press Ctrl + \\ and type. Buddybar searches apps and files, runs scripts and commands, and queries AI and Home Assistant."
+
+msgid "I prefissi distinguono i comandi: .find, .exec, >, .ask, .ha, :."
+msgstr "Prefixes tell commands apart: .find, .exec, >, .ask, .ha, :."
+
+msgid "Ogni modulo si accende in Impostazioni > Buddybar; i prefissi si personalizzano."
+msgstr "Enable each module in Settings > Buddybar; prefixes can be customized."
+
+msgid "La ricerca file funziona subito; per intere unità puoi collegare Everything."
+msgstr "File search works right away; connect Everything for whole drives."
+
+msgid "Fatto: ora ShortcutBuddy è casa tua"
+msgstr "Done: ShortcutBuddy is now your home"
+
+msgid "Hai tutto quello che serve per iniziare. Personalizza l'aspetto e i tasti, poi usa l'app come preferisci."
+msgstr "You have everything you need to start. Customize the look and keys, then use the app your way."
+
+msgid "Nelle Impostazioni trovi tema, colore accento, lingua, limiti e backup."
+msgstr "Settings has theme, accent color, language, limits and backup."
+
+msgid "Il backup completo esporta profili, script, snippet e impostazioni senza chiavi API né token."
+msgstr "Full backup exports profiles, scripts, snippets and settings without API keys or tokens."
+
+msgid "Puoi rivedere questo tutorial quando vuoi da Informazioni > Rivedi il tutorial."
+msgstr "You can revisit this tutorial anytime from Information > Revisit tutorial."
+
 msgid "Colore accento"
 msgstr "Accent color"
 

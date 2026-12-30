@@ -1395,6 +1395,8 @@ fn run_action(request: &Value) -> Result<Value, String> {
         "settings-set-language" => handle_settings_action(32, index, "", ""),
         "settings-set-theme" => handle_settings_action(62, index, "", ""),
         "settings-set-accent" => handle_settings_action(78, index, "", ""),
+        "settings-open-tutorial" => handle_settings_action(81, 0, "", ""),
+        "settings-close-tutorial" => handle_settings_action(82, 0, "", ""),
         "settings-toggle-auto-update" => handle_settings_action(33, 0, "", ""),
         "settings-check-updates" => handle_settings_action(34, 0, "", ""),
         "settings-open-releases" => handle_settings_action(35, 0, "", ""),

@@ -58,6 +58,7 @@ fn backup_before_migration(
 impl History {
     pub(crate) fn open(path: impl AsRef<Path>, cipher: Cipher) -> rusqlite::Result<Self> {
         let path = path.as_ref().to_path_buf();
+        let new_database = !path.exists();
         let connection = Connection::open(&path)?;
         connection.busy_timeout(Duration::from_millis(2_000))?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
@@ -273,6 +274,13 @@ impl History {
         }
         seed_default_catalog(&connection)?;
         Self::merge_duplicate_history(&connection, &cipher)?;
+        connection.execute(
+            "INSERT OR IGNORE INTO preferences (key, value) VALUES (?1, ?2)",
+            params![
+                preferences::ONBOARDING_KEY,
+                if new_database { "pending" } else { "done" }
+            ],
+        )?;
         if schema_version < ENCRYPTED_SCHEMA_VERSION
             && let Some(backup) = migration_backup
             && backup.exists()
@@ -699,6 +707,7 @@ mod tests {
         let history = open(&db.0);
         assert_eq!(history.entries().unwrap()[0].text, "keep this");
         assert!(history.capture_enabled().unwrap());
+        assert!(!history.onboarding_pending().unwrap());
         let backups: Vec<_> = std::fs::read_dir(db.0.with_extension("backups"))
             .into_iter()
             .flatten()
@@ -732,6 +741,18 @@ mod tests {
             )
             .unwrap();
         assert_eq!(pinned, 0);
+    }
+
+    #[test]
+    fn first_open_marks_onboarding_pending_until_finished() {
+        let db = TempDb::new();
+        let history = open(&db.0);
+        assert!(history.onboarding_pending().unwrap());
+        history.finish_onboarding().unwrap();
+        assert!(!history.onboarding_pending().unwrap());
+        drop(history);
+        let reopened = open(&db.0);
+        assert!(!reopened.onboarding_pending().unwrap());
     }
 
     #[test]

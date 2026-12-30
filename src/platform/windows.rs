@@ -272,6 +272,7 @@ struct Runtime {
     settings_picker: Option<SettingsExclusionKind>,
     settings_transfer_status: String,
     settings_transfer_status_error: bool,
+    settings_tutorial_open: bool,
     settings_script_edit_id: Option<i64>,
     settings_script_draft: Option<(String, String, String, ScriptLanguage, String)>,
     settings_script_delete_id: Option<i64>,
@@ -1045,6 +1046,7 @@ pub(crate) fn animations_enabled() -> bool {
 
 const TRAY_CALLBACK: u32 = WM_APP + 1;
 const PICKER_CALLBACK: u32 = WM_APP + 2;
+static ONBOARDING_PENDING: AtomicBool = AtomicBool::new(false);
 
 fn acquire_single_instance()
 -> Result<Option<windows::Win32::Foundation::HANDLE>, Box<dyn std::error::Error>> {
@@ -1179,6 +1181,10 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
         .preferences()
         .map_err(|_| "could not read ShortcutBuddy settings")?;
     let settings = Settings::load(&preferences);
+    ONBOARDING_PENDING.store(
+        history.onboarding_pending().unwrap_or(false) && !debug_active && !crate::perf::enabled(),
+        Ordering::Release,
+    );
     let (theme_dark, theme_accent) = theme_palette(&settings);
     ui::set_theme_palette(theme_dark, theme_accent);
     #[cfg(debug_assertions)]
@@ -1359,6 +1365,7 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             settings_picker: None,
             settings_transfer_status: String::new(),
             settings_transfer_status_error: false,
+            settings_tutorial_open: false,
             settings_script_edit_id: None,
             settings_script_draft: None,
             settings_script_delete_id: None,
@@ -1643,6 +1650,9 @@ fn initialize() {
         update_tray();
         ui::hide_splash();
         crate::perf::startup_ready();
+        if ONBOARDING_PENDING.swap(false, Ordering::AcqRel) {
+            settings_actions::show_tutorial();
+        }
     }
 }
 

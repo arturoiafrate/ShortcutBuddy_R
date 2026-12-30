@@ -4347,6 +4347,76 @@
         }
     }
 
+    component TutorialSlide inherits Rectangle {
+        in property<image> light-image;
+        in property<image> dark-image;
+        in property<string> title;
+        in property<string> body;
+        in property<[string]> points;
+
+        height: 100%;
+        HorizontalLayout {
+            padding-left: 22px;
+            padding-right: 22px;
+            spacing: 22px;
+            alignment: center;
+            Rectangle {
+                width: 300px;
+                height: 220px;
+                background: Theme.field;
+                border-width: 1px;
+                border-color: Theme.border;
+                border-radius: 14px;
+                Image {
+                    x: 10px;
+                    y: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height - 20px;
+                    source: Theme.dark ? root.dark-image : root.light-image;
+                    image-fit: contain;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 12px;
+                Text {
+                    width: 100%;
+                    text: root.title;
+                    color: Theme.text-strong;
+                    font-size: 20px;
+                    font-weight: 650;
+                    wrap: word-wrap;
+                }
+                Text {
+                    width: 100%;
+                    text: root.body;
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                for point in root.points: HorizontalLayout {
+                    width: 100%;
+                    spacing: 7px;
+                    alignment: start;
+                    Text {
+                        text: "•";
+                        color: Theme.accent-solid;
+                        font-size: 11.5px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: point;
+                        color: Theme.text;
+                        font-size: 11.5px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+
     export component SettingsWindow inherits Window {
         title: @tr("ShortcutBuddy - Impostazioni");
         default-font-family: "Segoe UI";
@@ -4501,6 +4571,8 @@
         in property<bool> update-checking;
         in property<string> transfer-status;
         in property<bool> transfer-status-error;
+        in-out property<bool> tutorial-open;
+        property<int> tutorial-page: 0;
 
         callback action(int, int, string, string);
 
@@ -4544,7 +4616,7 @@
             : root.tab == 4 ? root.exclusions-height
             : root.tab == 5 ? (360px + (root.transfer-status != "" ? 52px : 0px))
             : root.tab == 6 ? 359px + root.available-actions-height
-            : root.tab == 3 ? 470px
+            : root.tab == 3 ? 592px
             : 315px;
 
         changed recording => {
@@ -4556,6 +4628,14 @@
         changed limit-open => {
             if (root.limit-open) {
                 settings-limit-scope.focus();
+            } else {
+                settings-key-scope.focus();
+            }
+        }
+        changed tutorial-open => {
+            if (root.tutorial-open) {
+                root.tutorial-page = 0;
+                tutorial-scope.focus();
             } else {
                 settings-key-scope.focus();
             }
@@ -4641,6 +4721,10 @@
         }
 
         public function request-close() -> bool {
+            if (root.tutorial-open) {
+                root.action(82, 0, "", "");
+                return false;
+            }
             if (root.script-expanded-open) {
                 root.script-expanded-open = false;
                 return false;
@@ -7982,6 +8066,42 @@
                         }
                         Rectangle {
                             width: 100%;
+                            height: 112px;
+                            background: Theme.fill-subtle;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            border-radius: 12px;
+                            VerticalLayout {
+                                padding: 13px;
+                                spacing: 5px;
+                                alignment: start;
+                                Text {
+                                    text: @tr("TUTORIAL");
+                                    color: Theme.text-faint;
+                                    font-size: 9px;
+                                    font-weight: 750;
+                                }
+                                Text {
+                                    text: @tr("Scopri o rivedi le funzioni principali");
+                                    color: Theme.text-label;
+                                    font-size: 13px;
+                                    font-weight: 650;
+                                }
+                                Text {
+                                    text: @tr("Shortcut reminder, Buddyclip e Buddybar in quattro passi.");
+                                    color: Theme.text-muted;
+                                    font-size: 10.5px;
+                                }
+                                ManagerButton {
+                                    width: 146px;
+                                    height: 30px;
+                                    label: @tr("Rivedi il tutorial");
+                                    clicked => { root.action(81, 0, "", ""); }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: 100%;
                             height: 154px;
                             background: Theme.fill-subtle;
                             border-width: 1px;
@@ -8936,6 +9056,168 @@
                                 label: root.limit-confirm-label;
                                 danger: true;
                                 clicked => { root.action(9, 0, "", ""); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            visible: root.tutorial-open;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: Theme.backdrop-strong;
+            TouchArea { width: 100%; height: 100%; }
+            tutorial-scope := FocusScope {
+                width: 100%;
+                height: 100%;
+                key-pressed(event) => {
+                    if (event.text == Key.Escape) {
+                        root.action(82, 0, "", "");
+                        accept
+                    } else if (event.text == Key.RightArrow) {
+                        if (root.tutorial-page < 3) { root.tutorial-page += 1; }
+                        accept
+                    } else if (event.text == Key.LeftArrow) {
+                        if (root.tutorial-page > 0) { root.tutorial-page -= 1; }
+                        accept
+                    } else if (event.text == Key.Return) {
+                        if (root.tutorial-page == 3) {
+                            root.action(82, 0, "", "");
+                        } else {
+                            root.tutorial-page += 1;
+                        }
+                        accept
+                    } else {
+                        reject
+                    }
+                }
+                Rectangle {
+                    x: (root.width - self.width) / 2;
+                    y: (root.height - self.height) / 2;
+                    width: min(780px, root.width - 28px);
+                    height: min(540px, root.height - 24px);
+                    background: Theme.surface;
+                    border-width: 1px;
+                    border-color: Theme.border-raised;
+                    border-radius: 16px;
+                    drop-shadow-color: Theme.shadow;
+                    drop-shadow-blur: 30px;
+                    drop-shadow-offset-y: 12px;
+                    VerticalLayout {
+                        height: 100%;
+                        padding: 16px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            width: 100%;
+                            alignment: space-between;
+                            Text {
+                                text: "Tutorial · " + (root.tutorial-page + 1) + " / 4";
+                                color: Theme.accent-text;
+                                font-size: 10px;
+                                font-weight: 750;
+                                vertical-alignment: center;
+                            }
+                            ManagerButton {
+                                width: 102px;
+                                height: 28px;
+                                quiet: true;
+                                label: root.tutorial-page == 3 ? @tr("Chiudi") : @tr("Salta per ora");
+                                clicked => { root.action(82, 0, "", ""); }
+                            }
+                        }
+                        Rectangle {
+                            height: min(430px, root.height - 170px);
+                            clip: true;
+                            if root.tutorial-page == 0: TutorialSlide {
+                                light-image: @image-url("../resources/assets/tutorial/reminder-light.png");
+                                dark-image: @image-url("../resources/assets/tutorial/reminder-dark.png");
+                                title: @tr("Le scorciatoie, sempre sotto mano");
+                                body: @tr("ShortcutBuddy vive nell'area di notifica. Tieni premuto Ctrl mentre lavori: compare l'overlay con le scorciatoie dell'app in primo piano.");
+                                points: [
+                                    @tr("Rilascia Ctrl per annullare, oppure usa le frecce e Invio per eseguire."),
+                                    @tr("Con Ctrl + Shift + F12 metti in pausa il monitoraggio."),
+                                    @tr("Le combinazioni si cambiano in Tasti globali; il ritardo in Generale.")
+                                ];
+                            }
+                            if root.tutorial-page == 1: TutorialSlide {
+                                light-image: @image-url("../resources/assets/tutorial/buddyclip-light.png");
+                                dark-image: @image-url("../resources/assets/tutorial/buddyclip-dark.png");
+                                title: @tr("Buddyclip: quello che copi, resta a portata");
+                                body: @tr("La cronologia degli appunti è opzionale e resta sul tuo PC, cifrata. Apri Buddyclip con Ctrl + Shift + V.");
+                                points: [
+                                    @tr("Cerca, premi Invio per incollare, F2 per modificare."),
+                                    @tr("Fissa le voci importanti, imposta scadenza e limiti; le immagini si catturano solo senza testo."),
+                                    @tr("Snippet, espansioni di testo e backup completo sono nella scheda Snippet.")
+                                ];
+                            }
+                            if root.tutorial-page == 2: TutorialSlide {
+                                light-image: @image-url("../resources/assets/tutorial/buddybar-light.png");
+                                dark-image: @image-url("../resources/assets/tutorial/buddybar-dark.png");
+                                title: @tr("Buddybar: una barra, tanti comandi");
+                                body: @tr("Premi Ctrl + \\ e scrivi. Buddybar cerca app e file, esegue script e comandi, interroga l'AI e Home Assistant.");
+                                points: [
+                                    @tr("I prefissi distinguono i comandi: .find, .exec, >, .ask, .ha, :."),
+                                    @tr("Ogni modulo si accende in Impostazioni > Buddybar; i prefissi si personalizzano."),
+                                    @tr("La ricerca file funziona subito; per intere unità puoi collegare Everything.")
+                                ];
+                            }
+                            if root.tutorial-page == 3: TutorialSlide {
+                                light-image: @image-url("../resources/assets/tutorial/information-light.png");
+                                dark-image: @image-url("../resources/assets/tutorial/information-dark.png");
+                                title: @tr("Fatto: ora ShortcutBuddy è casa tua");
+                                body: @tr("Hai tutto quello che serve per iniziare. Personalizza l'aspetto e i tasti, poi usa l'app come preferisci.");
+                                points: [
+                                    @tr("Nelle Impostazioni trovi tema, colore accento, lingua, limiti e backup."),
+                                    @tr("Il backup completo esporta profili, script, snippet e impostazioni senza chiavi API né token."),
+                                    @tr("Puoi rivedere questo tutorial quando vuoi da Informazioni > Rivedi il tutorial.")
+                                ];
+                            }
+                        }
+                        HorizontalLayout {
+                            width: 100%;
+                            alignment: space-between;
+                            spacing: 10px;
+                            HorizontalLayout {
+                                alignment: start;
+                                spacing: 6px;
+                                for index in 4: Rectangle {
+                                    width: index == root.tutorial-page ? 22px : 7px;
+                                    height: 7px;
+                                    background: index == root.tutorial-page ? Theme.accent-solid : Theme.border-strong;
+                                    border-radius: 4px;
+                                    animate width { duration: Motion.fast; easing: ease-out; }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.tutorial-page = index; }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: end;
+                                spacing: 8px;
+                                ManagerButton {
+                                    width: 88px;
+                                    height: 32px;
+                                    label: @tr("Indietro");
+                                    enabled: root.tutorial-page > 0;
+                                    clicked => { root.tutorial-page -= 1; }
+                                }
+                                ManagerButton {
+                                    width: 96px;
+                                    height: 32px;
+                                    primary: true;
+                                    label: root.tutorial-page == 3 ? @tr("Inizia") : @tr("Avanti");
+                                    clicked => {
+                                        if (root.tutorial-page == 3) {
+                                            root.action(82, 0, "", "");
+                                        } else {
+                                            root.tutorial-page += 1;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

@@ -1,6 +1,24 @@
 use super::*;
 
+pub(super) const ONBOARDING_KEY: &str = "onboarding";
+
 impl History {
+    pub(crate) fn onboarding_pending(&self) -> rusqlite::Result<bool> {
+        let value: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT value FROM preferences WHERE key = ?1",
+                [ONBOARDING_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(value.as_deref() == Some("pending"))
+    }
+
+    pub(crate) fn finish_onboarding(&self) -> rusqlite::Result<()> {
+        self.set_preference(ONBOARDING_KEY, "done")
+    }
+
     pub(crate) fn preferences(&self) -> rusqlite::Result<HashMap<String, String>> {
         let mut statement = self
             .connection

@@ -266,6 +266,7 @@ pub(crate) struct SettingsView {
     pub(crate) update_checking: bool,
     pub(crate) transfer_status: String,
     pub(crate) transfer_status_error: bool,
+    pub(crate) tutorial_open: bool,
 }
 
 pub(crate) struct BuddybarRowView {
@@ -1215,6 +1216,7 @@ pub(crate) fn set_settings(view: SettingsView) {
             component.set_update_checking(view.update_checking);
             component.set_transfer_status(view.transfer_status.into());
             component.set_transfer_status_error(view.transfer_status_error);
+            component.set_tutorial_open(view.tutorial_open);
         }
     });
 }
@@ -2295,6 +2297,7 @@ pub(crate) fn debug_snapshot_settings() -> serde_json::Value {
         serde_json::json!({
             "tab": component.get_tab(),
             "error_text": component.get_error_text().to_string(),
+            "tutorial_open": component.get_tutorial_open(),
             "script_editor_open": component.get_script_editor_open(),
             "script_source_draft": component.invoke_script_source().to_string(),
             "script_alias_draft": component.invoke_script_alias().to_string(),

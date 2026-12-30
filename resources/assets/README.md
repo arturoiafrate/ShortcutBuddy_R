@@ -8,3 +8,7 @@ These images are copied from
 `logo.ico` is generated from the original `logo_128.png`. The ICO is used for
 the Windows executable and desktop icons. `splashscreen_16_9.jpg` is displayed
 while the application starts.
+
+`tutorial/` contains real ShortcutBuddy screenshots used by the first-run
+tutorial: overlay, Buddyclip, Buddybar and Settings > Informazioni in light and
+dark themes. They were captured from a temporary profile with synthetic data.

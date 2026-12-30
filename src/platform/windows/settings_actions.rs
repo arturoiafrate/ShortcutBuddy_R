@@ -23,6 +23,7 @@ pub(super) fn open_settings() {
         runtime.settings_feedback_error = false;
         runtime.settings_transfer_status.clear();
         runtime.settings_transfer_status_error = false;
+        runtime.settings_tutorial_open = false;
         runtime.settings_script_edit_id = None;
         runtime.settings_script_draft = None;
         runtime.settings_script_delete_id = None;
@@ -507,6 +508,7 @@ pub(super) fn settings_view(runtime: &Runtime) -> SettingsView {
         data_dir: runtime.data_dir.clone(),
         transfer_status: runtime.settings_transfer_status.clone(),
         transfer_status_error: runtime.settings_transfer_status_error,
+        tutorial_open: runtime.settings_tutorial_open,
         auto_update_check: runtime.settings.auto_update_check(),
         update_status: if runtime.update_checking {
             crate::lang::t("Controllo aggiornamenti in corso…").into()
@@ -1361,6 +1363,8 @@ pub(super) fn handle_settings_action(action: i32, index: i32, first: &str, secon
         31 => export_snippet_transfer(SnippetExport::Zip),
         79 => export_full_backup(),
         80 => import_full_backup(),
+        81 => show_tutorial(),
+        82 => close_tutorial(),
         32 => {
             let Some(mode) = LanguageMode::from_index(index) else {
                 return;
@@ -2458,6 +2462,22 @@ pub(super) fn save_expansion(name: &str, content: &str) -> Result<(), &'static s
 pub(super) enum SnippetExport {
     Backup,
     Zip,
+}
+
+pub(super) fn show_tutorial() {
+    open_settings();
+    with_runtime(|runtime| runtime.settings_tutorial_open = true);
+    refresh_settings_view();
+    ui::focus_settings_scope();
+}
+
+pub(super) fn close_tutorial() {
+    with_runtime(|runtime| {
+        runtime.settings_tutorial_open = false;
+        let _ = runtime.history.finish_onboarding();
+    });
+    refresh_settings_view();
+    ui::focus_settings_scope();
 }
 
 pub(super) fn export_full_backup() {

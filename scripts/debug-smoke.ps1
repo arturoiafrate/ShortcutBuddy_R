@@ -2706,6 +2706,13 @@ function Test-EnglishUi {
         Assert-True ($s.settings.language_mode -eq 0) 'the language setting starts at Follow Windows'
         Assert-True ($s.settings.theme_mode -eq 0 -and $s.runtime.theme_mode -eq 'system') 'the theme setting starts at Follow Windows'
         Assert-True ($s.settings.accent_mode -eq 0 -and $s.runtime.accent -eq 'system') 'the accent setting starts at Follow Windows'
+        Assert-True ($s.settings.tutorial_open -eq $false) 'the tutorial does not auto-open in debug mode'
+        Invoke-Action $app 'settings-open-tutorial' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.settings.tutorial_open -eq $true) 'the tutorial can be reopened from Information'
+        Invoke-Action $app 'settings-close-tutorial' | Out-Null
+        $s = Get-State $app
+        Assert-True ($s.settings.tutorial_open -eq $false) 'closing the tutorial returns to Settings'
         Invoke-Action $app 'settings-set-accent' @{ index = 5 } | Out-Null
         $s = Get-State $app
         Assert-True ($s.settings.accent_mode -eq 5 -and $s.runtime.accent -eq 'orange') 'a preset accent applies immediately'

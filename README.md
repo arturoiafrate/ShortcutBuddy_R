@@ -43,6 +43,8 @@ cargo build --release --locked
 
 Application data is stored in `%LOCALAPPDATA%\ShortcutBuddy`. Debug builds use `%TEMP%\ShortcutBuddyDebug` or the directory passed with `--data-dir`.
 
+On a new database the first launch opens a four-step tutorial over Settings: shortcut reminder, Buddyclip, Buddybar and a summary. Closing it marks it as seen; existing databases and `--debug` / performance runs do not show it automatically. Reopen it anytime from **Informazioni > Rivedi il tutorial**. Screenshots follow the light or dark theme.
+
 ## Shortcut reminder overlay
 
 ShortcutBuddy detects the foreground application and shows a shortcut profile for it:
