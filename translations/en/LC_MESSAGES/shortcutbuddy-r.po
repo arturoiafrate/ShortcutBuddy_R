@@ -1285,11 +1285,11 @@ msgstr "FULL BACKUP"
 msgid "Profili, scorciatoie, script, snippet e impostazioni in un unico file JSON. Chiavi API, token e dati degli script non vengono esportati. L'import aggiunge gli elementi mancanti e applica le impostazioni; riavvia ShortcutBuddy per usarli."
 msgstr "Profiles, shortcuts, scripts, snippets and settings in one JSON file. API keys, tokens and script storage are not exported. Import adds missing items and applies settings; restart ShortcutBuddy to use them."
 
-msgid "Esporta tutto."
-msgstr "Export all."
+msgid "Esporta tutto"
+msgstr "Export all"
 
-msgid "Importa tutto."
-msgstr "Import all."
+msgid "Importa tutto"
+msgstr "Import all"
 
 msgid "Esporta backup completo"
 msgstr "Export full backup"
