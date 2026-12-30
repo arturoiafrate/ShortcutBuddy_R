@@ -1372,6 +1372,248 @@
       font-size: 10px;
       overflow-wrap: anywhere;
     }
+    /* First-run tutorial prototype */
+    .tutorial-overlay {
+      position: absolute;
+      z-index: 20;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 22px;
+      background: #05070bd9;
+      backdrop-filter: blur(10px);
+    }
+    .tutorial-overlay[hidden] { display: none; }
+    .tutorial-card {
+      display: flex;
+      width: min(720px, 100%);
+      max-height: 100%;
+      flex-direction: column;
+      overflow: hidden;
+      border: 1px solid #ffffff24;
+      border-radius: 18px;
+      background: linear-gradient(145deg, #1b2030 0%, #141720 64%);
+      box-shadow: 0 24px 70px #000a, 0 0 0 1px #0007;
+    }
+    .tutorial-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 20px 0;
+    }
+    .tutorial-step {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--accent);
+      font-size: 10px;
+      font-weight: 750;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+    .tutorial-step::before {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 4px #84d9b21f;
+      content: "";
+    }
+    .tutorial-skip {
+      padding: 5px 9px;
+      border: 0;
+      border-radius: 7px;
+      color: var(--muted);
+      background: transparent;
+      cursor: pointer;
+      font-size: 11px;
+    }
+    .tutorial-skip:hover { color: var(--text); background: #ffffff0b; }
+    .tutorial-slides { min-height: 350px; padding: 10px 22px 0; }
+    .tutorial-slide {
+      display: none;
+      min-height: 340px;
+      grid-template-columns: 238px minmax(0, 1fr);
+      gap: 24px;
+      align-items: center;
+    }
+    .tutorial-slide.active { display: grid; animation: appear .2s ease-out; }
+    .tutorial-visual {
+      display: grid;
+      min-height: 238px;
+      place-items: center;
+      padding: 16px;
+      border: 1px solid #ffffff18;
+      border-radius: 14px;
+      background:
+        radial-gradient(circle at 28% 18%, #778afa24, transparent 62%),
+        #0d1018;
+      box-shadow: inset 0 1px 0 #ffffff08;
+    }
+    .tutorial-copy h3 {
+      margin: 0 0 8px;
+      color: #f0f2f8;
+      font-size: 22px;
+      letter-spacing: -.03em;
+      line-height: 1.15;
+    }
+    .tutorial-copy p {
+      margin: 0 0 13px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+    .tutorial-copy ul {
+      display: grid;
+      gap: 8px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .tutorial-copy li {
+      position: relative;
+      padding-left: 17px;
+      color: #c2c8da;
+      font-size: 11.5px;
+      line-height: 1.45;
+    }
+    .tutorial-copy li::before {
+      position: absolute;
+      top: .48em;
+      left: 2px;
+      width: 6px;
+      height: 6px;
+      border-radius: 2px;
+      background: var(--accent-strong);
+      content: "";
+    }
+    .tutorial-copy kbd, .tutorial-key {
+      display: inline-grid;
+      min-width: 24px;
+      height: 24px;
+      place-items: center;
+      padding: 0 7px;
+      border: 1px solid #4b546c;
+      border-bottom-width: 2px;
+      border-radius: 6px;
+      color: #eef1fb;
+      background: linear-gradient(#2b3244, #202536);
+      box-shadow: 0 2px 0 #11141d;
+      font: 650 10px/1 "Segoe UI", sans-serif;
+    }
+    .tutorial-mock { display: grid; width: 100%; gap: 8px; }
+    .tutorial-keys { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 5px; }
+    .tutorial-keys small { margin: 0 2px; color: var(--faint); font-size: 9px; }
+    .tutorial-mini {
+      display: grid;
+      gap: 6px;
+      padding: 10px;
+      border: 1px solid #ffffff1c;
+      border-radius: 10px;
+      background: #151a26f5;
+      box-shadow: 0 10px 24px #0007;
+    }
+    .tutorial-mini.active { border-color: #9eafff66; box-shadow: 0 0 0 3px #778afa16, 0 10px 24px #0007; }
+    .tutorial-mini-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      color: #c2c8da;
+      font-size: 9.5px;
+    }
+    .tutorial-mini-row b { color: #f0f2f8; font-size: 10px; font-weight: 650; }
+    .tutorial-mini-row span:last-child { flex: 0 0 auto; }
+    .tutorial-path {
+      display: grid;
+      gap: 2px;
+      padding: 9px 10px;
+      border-radius: 8px;
+      background: #0b0e15;
+      font: 10px/1.5 "Cascadia Mono", Consolas, monospace;
+    }
+    .tutorial-path .cmd { color: #c4b5fd; font-weight: 650; }
+    .tutorial-path .arg { color: #86efac; }
+    .tutorial-path .dim { color: #7f8aa3; }
+    .tutorial-pill {
+      padding: 2px 6px;
+      border: 1px solid #ffffff1c;
+      border-radius: 999px;
+      color: #9da8c8;
+      background: #ffffff08;
+      font-size: 8.5px;
+    }
+    .tutorial-checklist { display: grid; width: 100%; gap: 7px; }
+    .tutorial-check {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 9px 10px;
+      border: 1px solid #ffffff14;
+      border-radius: 9px;
+      color: #c2c8da;
+      background: #151a26d9;
+      font-size: 10px;
+    }
+    .tutorial-check i {
+      display: grid;
+      width: 20px;
+      height: 20px;
+      flex: 0 0 auto;
+      place-items: center;
+      border-radius: 6px;
+      color: #84d9b2;
+      background: #84d9b218;
+      font-size: 11px;
+      font-style: normal;
+    }
+    .tutorial-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 14px 22px 18px;
+      border-top: 1px solid #ffffff0b;
+    }
+    .tutorial-dots { display: flex; align-items: center; gap: 6px; }
+    .tutorial-dot {
+      width: 7px;
+      height: 7px;
+      padding: 0;
+      border: 0;
+      border-radius: 999px;
+      background: #3a4257;
+      cursor: pointer;
+      transition: width .15s ease, background .15s ease;
+    }
+    .tutorial-dot.active { width: 22px; background: var(--accent-strong); }
+    .tutorial-actions { display: flex; gap: 8px; }
+    .tutorial-button {
+      height: 34px;
+      padding: 0 15px;
+      border: 1px solid #3d465c;
+      border-radius: 9px;
+      color: #dce2ff;
+      background: #ffffff08;
+      cursor: pointer;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .tutorial-button:hover { border-color: #596480; background: #ffffff0f; }
+    .tutorial-button.primary { border-color: #9eafff88; color: #10131c; background: #9eafff; }
+    .tutorial-button.primary:hover { background: #b8c5ff; }
+    .tutorial-button:disabled { opacity: .35; cursor: default; }
+    .tutorial-button:focus-visible, .tutorial-skip:focus-visible, .tutorial-dot:focus-visible {
+      outline: 2px solid #8296ffaa;
+      outline-offset: 2px;
+    }
+    .tutorial-about-card { align-items: flex-start; }
+    .tutorial-about-card p { max-width: 62ch; }
+    @media (max-width: 760px) {
+      .tutorial-slide.active { grid-template-columns: 1fr; gap: 14px; padding: 8px 0; }
+      .tutorial-visual { min-height: 150px; }
+      .tutorial-copy h3 { font-size: 18px; }
+    }
     .settings-demo-toggle {
       position: absolute;
       z-index: 3;
@@ -2714,7 +2956,13 @@ ORDER BY created_at DESC;'>
                       <div class="about-card wide">
                         <span class="about-label">Cifratura dei dati</span>
                         <strong>Cronologia e snippet cifrati con AES-256-GCM</strong>
-                        <p>La chiave è in <code>history.key</code>, protetta da Windows per l’utente corrente. Se perdi la chiave o il profilo Windows, i dati non sono recuperabili. La cifratura è sempre attiva.</p>
+                        <p>La chiave è in <code>history.key</code>, protetta da Windows per l'utente corrente. Se perdi la chiave o il profilo Windows, i dati non sono recuperabili. La cifratura è sempre attiva.</p>
+                      </div>
+                      <div class="about-card wide tutorial-about-card">
+                        <span class="about-label">Tutorial</span>
+                        <strong>Scopri o rivedi le funzioni principali</strong>
+                        <p>Una guida di quattro passi su shortcut reminder, Buddyclip e Buddybar. Puoi riaprirla quando vuoi da qui.</p>
+                        <button class="editor-button" type="button" id="settings-open-tutorial">Rivedi il tutorial</button>
                       </div>
                     </div>
                   </section>
@@ -2725,6 +2973,118 @@ ORDER BY created_at DESC;'>
                 <span>Le modifiche vengono applicate subito</span>
                 <span>Nessun pulsante Salva</span>
               </footer>
+
+              <div class="tutorial-overlay" id="tutorial-overlay" role="dialog" aria-modal="true" aria-labelledby="tutorial-title-1" hidden>
+                <div class="tutorial-card">
+                  <div class="tutorial-head">
+                    <span class="tutorial-step" id="tutorial-step-label">Tutorial · 1 di 4</span>
+                    <button class="tutorial-skip" type="button" data-tutorial-close>Salta per ora</button>
+                  </div>
+                  <div class="tutorial-slides">
+                    <article class="tutorial-slide active" data-tutorial-slide="0">
+                      <div class="tutorial-visual">
+                        <div class="tutorial-mock">
+                          <div class="tutorial-keys"><span class="tutorial-key">Ctrl</span><small>tieni premuto</small><span class="tutorial-pill">rilascia per annullare</span></div>
+                          <div class="tutorial-mini active">
+                            <div class="tutorial-mini-row"><b>Chrome</b><span class="tutorial-pill">3 scorciatoie</span></div>
+                            <div class="tutorial-mini-row"><span>Nuova scheda</span><span><span class="tutorial-key">Ctrl</span> <span class="tutorial-key">T</span></span></div>
+                            <div class="tutorial-mini-row"><span>Riapri scheda</span><span><span class="tutorial-key">Ctrl</span> <span class="tutorial-key">Shift</span> <span class="tutorial-key">T</span></span></div>
+                          </div>
+                          <div class="tutorial-keys"><span class="tutorial-key">↑</span><span class="tutorial-key">↓</span><small>scegli</small><span class="tutorial-key">Invio</span><small>esegui</small></div>
+                        </div>
+                      </div>
+                      <div class="tutorial-copy">
+                        <h3 id="tutorial-title-1">Le scorciatoie, sempre sotto mano</h3>
+                        <p>ShortcutBuddy vive nell’area di notifica. Tieni premuto <kbd>Ctrl</kbd> mentre lavori: compare l’overlay con le scorciatoie dell’app in primo piano.</p>
+                        <ul>
+                          <li>Rilascia <kbd>Ctrl</kbd> per annullare, oppure usa le frecce e <kbd>Invio</kbd> per eseguire.</li>
+                          <li>Con <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F12</kbd> metti in pausa il monitoraggio.</li>
+                          <li>Le combinazioni si cambiano in <strong>Tasti globali</strong>; il ritardo in <strong>Generale</strong>.</li>
+                        </ul>
+                      </div>
+                    </article>
+
+                    <article class="tutorial-slide" data-tutorial-slide="1">
+                      <div class="tutorial-visual">
+                        <div class="tutorial-mock">
+                          <div class="tutorial-keys"><span class="tutorial-key">Ctrl</span><span class="tutorial-key">Shift</span><span class="tutorial-key">V</span><small>apri Buddyclip</small></div>
+                          <div class="tutorial-mini active">
+                            <div class="tutorial-mini-row"><b>Testo copiato</b><span class="tutorial-pill">fissato</span></div>
+                            <div class="tutorial-mini-row"><span>Immagine · 1280 × 720</span><span class="tutorial-pill">oggi</span></div>
+                            <div class="tutorial-mini-row"><span>Snippet “Firma email”</span><span class="tutorial-pill">snippet</span></div>
+                          </div>
+                          <div class="tutorial-keys"><span class="tutorial-key">Invio</span><small>copia e incolla</small><span class="tutorial-key">F2</span><small>modifica</small></div>
+                        </div>
+                      </div>
+                      <div class="tutorial-copy">
+                        <h3>Buddyclip: quello che copi, resta a portata</h3>
+                        <p>La cronologia degli appunti è opzionale e resta sul tuo PC, cifrata. Apri Buddyclip con <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd>.</p>
+                        <ul>
+                          <li>Cerca, premi <kbd>Invio</kbd> per incollare, <kbd>F2</kbd> per modificare.</li>
+                          <li>Fissa le voci importanti, imposta scadenza e limiti; le immagini si catturano solo senza testo.</li>
+                          <li>Snippet, espansioni di testo e backup completo sono nella scheda <strong>Snippet</strong>.</li>
+                        </ul>
+                      </div>
+                    </article>
+
+                    <article class="tutorial-slide" data-tutorial-slide="2">
+                      <div class="tutorial-visual">
+                        <div class="tutorial-mock">
+                          <div class="tutorial-keys"><span class="tutorial-key">Ctrl</span><span class="tutorial-key">\</span><small>apri Buddybar</small></div>
+                          <div class="tutorial-path">
+                            <div><span class="cmd">.find</span> <span class="arg">report</span> <span class="dim">→ cerca file</span></div>
+                            <div><span class="cmd">.exec</span> <span class="arg">enigma</span> <span class="dim">→ esegui script</span></div>
+                            <div><span class="cmd">&gt;</span> <span class="arg">ipconfig</span> <span class="dim">→ Shell</span></div>
+                            <div><span class="cmd">.ask</span> <span class="arg">riassumi</span> <span class="dim">→ AI</span></div>
+                          </div>
+                          <div class="tutorial-keys"><span class="tutorial-pill">app</span><span class="tutorial-pill">file</span><span class="tutorial-pill">script</span><span class="tutorial-pill">AI</span><span class="tutorial-pill">Home Assistant</span></div>
+                        </div>
+                      </div>
+                      <div class="tutorial-copy">
+                        <h3>Buddybar: una barra, tanti comandi</h3>
+                        <p>Premi <kbd>Ctrl</kbd> + <kbd>\</kbd> e scrivi. Buddybar cerca app e file, esegue script e comandi, interroga l’AI e Home Assistant.</p>
+                        <ul>
+                          <li>I prefissi distinguono i comandi: <code>.find</code>, <code>.exec</code>, <code>&gt;</code>, <code>.ask</code>, <code>.ha</code>, <code>:</code>.</li>
+                          <li>Ogni modulo si accende in <strong>Impostazioni &gt; Buddybar</strong>; i prefissi si personalizzano.</li>
+                          <li>La ricerca file funziona subito; per intere unità puoi collegare Everything.</li>
+                        </ul>
+                      </div>
+                    </article>
+
+                    <article class="tutorial-slide" data-tutorial-slide="3">
+                      <div class="tutorial-visual">
+                        <div class="tutorial-checklist">
+                          <div class="tutorial-check"><i>✓</i><span><strong>Tema e accento</strong> · chiaro, scuro o Come Windows</span></div>
+                          <div class="tutorial-check"><i>✓</i><span><strong>Backup completo</strong> · profili, script, snippet e impostazioni</span></div>
+                          <div class="tutorial-check"><i>✓</i><span><strong>Cifratura AES-256-GCM</strong> · chiave protetta da Windows</span></div>
+                          <div class="tutorial-check"><i>✓</i><span><strong>Nessun dato inviato</strong> · tutto resta sul tuo PC</span></div>
+                        </div>
+                      </div>
+                      <div class="tutorial-copy">
+                        <h3>Fatto: ora Buddybar è casa tua</h3>
+                        <p>Hai tutto quello che serve per iniziare. Personalizza l’aspetto e i tasti, poi usa l’app come preferisci.</p>
+                        <ul>
+                          <li>Nelle <strong>Impostazioni</strong> trovi tema, colore accento, lingua, limiti e backup.</li>
+                          <li>Il backup completo esporta profili, script, snippet e impostazioni senza chiavi API né token.</li>
+                          <li>Puoi rivedere questo tutorial quando vuoi da <strong>Informazioni &gt; Rivedi il tutorial</strong>.</li>
+                        </ul>
+                      </div>
+                    </article>
+                  </div>
+                  <div class="tutorial-footer">
+                    <div class="tutorial-dots" aria-label="Passi del tutorial">
+                      <button class="tutorial-dot active" type="button" data-tutorial-dot="0" aria-label="Passo 1"></button>
+                      <button class="tutorial-dot" type="button" data-tutorial-dot="1" aria-label="Passo 2"></button>
+                      <button class="tutorial-dot" type="button" data-tutorial-dot="2" aria-label="Passo 3"></button>
+                      <button class="tutorial-dot" type="button" data-tutorial-dot="3" aria-label="Passo 4"></button>
+                    </div>
+                    <div class="tutorial-actions">
+                      <button class="tutorial-button" type="button" id="tutorial-prev">Indietro</button>
+                      <button class="tutorial-button primary" type="button" id="tutorial-next">Avanti</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
 
               <dialog class="snippet-dialog settings-dialog" id="settings-limit-dialog" aria-labelledby="settings-limit-title">
                 <h3 id="settings-limit-title">Ridurre il limite?</h3>
@@ -4927,6 +5287,85 @@ ORDER BY created_at DESC;'>
 
     const settingsNavItems = [...document.querySelectorAll(".settings-nav-item")];
     const settingsPanes = [...document.querySelectorAll(".settings-pane")];
+    const tutorialOverlay = document.querySelector("#tutorial-overlay");
+    const tutorialSlides = [...document.querySelectorAll("[data-tutorial-slide]")];
+    const tutorialDots = [...document.querySelectorAll("[data-tutorial-dot]")];
+    const tutorialStepLabel = document.querySelector("#tutorial-step-label");
+    const tutorialPrev = document.querySelector("#tutorial-prev");
+    const tutorialNext = document.querySelector("#tutorial-next");
+    const tutorialOpenButton = document.querySelector("#settings-open-tutorial");
+    let tutorialIndex = 0;
+    const tutorialSlideLabels = [
+      "Tutorial · 1 di 4",
+      "Tutorial · 2 di 4",
+      "Tutorial · 3 di 4",
+      "Tutorial · 4 di 4"
+    ];
+    function renderTutorial() {
+      tutorialSlides.forEach((slide, index) => slide.classList.toggle("active", index === tutorialIndex));
+      tutorialDots.forEach((dot, index) => {
+        dot.classList.toggle("active", index === tutorialIndex);
+        dot.setAttribute("aria-current", index === tutorialIndex ? "step" : "false");
+      });
+      tutorialStepLabel.textContent = tutorialSlideLabels[tutorialIndex];
+      tutorialPrev.disabled = tutorialIndex === 0;
+      tutorialNext.textContent = tutorialIndex === tutorialSlides.length - 1 ? "Inizia" : "Avanti";
+      const skip = tutorialOverlay.querySelector("[data-tutorial-close]");
+      skip.textContent = tutorialIndex === tutorialSlides.length - 1 ? "Chiudi" : "Salta per ora";
+    }
+    function openTutorial(index = 0) {
+      tutorialIndex = Math.max(0, Math.min(index, tutorialSlides.length - 1));
+      renderTutorial();
+      tutorialOverlay.hidden = false;
+      tutorialOverlay.querySelector("[data-tutorial-close]").focus();
+    }
+    function closeTutorial() {
+      tutorialOverlay.hidden = true;
+      tutorialOpenButton.focus();
+    }
+    tutorialOpenButton.addEventListener("click", () => openTutorial(0));
+    tutorialPrev.addEventListener("click", () => {
+      tutorialIndex = Math.max(0, tutorialIndex - 1);
+      renderTutorial();
+    });
+    tutorialNext.addEventListener("click", () => {
+      if (tutorialIndex === tutorialSlides.length - 1) {
+        closeTutorial();
+      } else {
+        tutorialIndex += 1;
+        renderTutorial();
+        tutorialNext.focus();
+      }
+    });
+    tutorialDots.forEach((dot, index) => dot.addEventListener("click", () => {
+      tutorialIndex = index;
+      renderTutorial();
+    }));
+    tutorialOverlay.querySelectorAll("[data-tutorial-close]").forEach((button) => {
+      button.addEventListener("click", closeTutorial);
+    });
+    window.addEventListener("keydown", (event) => {
+      if (tutorialOverlay.hidden) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeTutorial();
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (tutorialIndex < tutorialSlides.length - 1) {
+          tutorialIndex += 1;
+          renderTutorial();
+        }
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (tutorialIndex > 0) {
+          tutorialIndex -= 1;
+          renderTutorial();
+        }
+      }
+    }, true);
     const settingsLimitDialog = document.querySelector("#settings-limit-dialog");
     const settingsDelayInput = document.querySelector("#setting-delay");
     const settingsScaleInput = document.querySelector("#setting-scale");
