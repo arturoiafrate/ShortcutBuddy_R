@@ -241,8 +241,11 @@ In the shortcut list, holding Ctrl in an excluded application does not start the
 
 ShortcutBuddy keeps its data in `%LOCALAPPDATA%\ShortcutBuddy`:
 
-- `history.sqlite` — clipboard history, snippets, text expansions, script sources, settings and metadata in SQLite with WAL and `synchronous=NORMAL`.
-- `history.key` — random data key protected for the current Windows user with Windows DPAPI.
+- `history.sqlite` - clipboard history, snippets, text expansions, script sources, settings and metadata in SQLite with WAL and `synchronous=NORMAL`.
+- `history.key` - random data key protected for the current Windows user with Windows DPAPI.
+- `history.backups\history-v<schema>-<unix time>.sqlite` - automatic backup made before a schema migration, keeping the latest five encrypted backups. Backups of pre-encryption schemas are deleted after a successful migration.
+
+To restore a backup, exit ShortcutBuddy from the tray, copy the chosen backup file over `history.sqlite`, delete `history.sqlite-wal` and `history.sqlite-shm` if present, then start ShortcutBuddy again.
 
 Clipboard text, image snapshots, snippet titles/contents/tags, text expansions and script sources are encrypted at rest with AES-256-GCM. Timestamps, pin state, content kind, image dimensions, entry count and byte sizes remain in plaintext. Script API keys, Home Assistant tokens and script storage are also encrypted. Encrypted script storage survives restarts and alias edits and is deleted with the script.
 

@@ -1,4 +1,59 @@
 use super::*;
+use std::path::PathBuf;
+
+const BACKUP_RETENTION: usize = 5;
+
+fn sqlite_error(message: impl Into<String>) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+        Some(message.into()),
+    )
+}
+
+fn backup_before_migration(
+    connection: &Connection,
+    database_path: &Path,
+    schema_version: i64,
+) -> rusqlite::Result<PathBuf> {
+    let directory = database_path.with_extension("backups");
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| sqlite_error(format!("could not create backup directory: {error}")))?;
+    let timestamp = unix_time_seconds()?;
+    let mut backup = directory.join(format!("history-v{schema_version}-{timestamp}.sqlite"));
+    let mut suffix = 1;
+    while backup.exists() {
+        backup = directory.join(format!(
+            "history-v{schema_version}-{timestamp}-{suffix}.sqlite"
+        ));
+        suffix += 1;
+    }
+    let destination = backup.to_string_lossy().into_owned();
+    connection
+        .execute("VACUUM INTO ?1", [destination.as_str()])
+        .map_err(|error| {
+            sqlite_error(format!(
+                "could not back up database before migration: {error}"
+            ))
+        })?;
+    let mut backups: Vec<PathBuf> = std::fs::read_dir(&directory)
+        .map_err(|error| sqlite_error(format!("could not list backups: {error}")))?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "sqlite")
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("history-v"))
+        })
+        .collect();
+    backups.sort();
+    let excess = backups.len().saturating_sub(BACKUP_RETENTION);
+    for old in backups.into_iter().take(excess) {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(backup)
+}
 
 impl History {
     pub(crate) fn open(path: impl AsRef<Path>, cipher: Cipher) -> rusqlite::Result<Self> {
@@ -12,6 +67,11 @@ impl History {
         if schema_version > SCHEMA_VERSION {
             return Err(rusqlite::Error::InvalidQuery);
         }
+        let migration_backup = if schema_version > 0 && schema_version < SCHEMA_VERSION {
+            Some(backup_before_migration(&connection, &path, schema_version)?)
+        } else {
+            None
+        };
         connection.execute_batch(
             "BEGIN IMMEDIATE;
              CREATE TABLE IF NOT EXISTS clipboard_history (
@@ -213,6 +273,16 @@ impl History {
         }
         seed_default_catalog(&connection)?;
         Self::merge_duplicate_history(&connection, &cipher)?;
+        if schema_version < ENCRYPTED_SCHEMA_VERSION
+            && let Some(backup) = migration_backup
+            && backup.exists()
+        {
+            std::fs::remove_file(&backup).map_err(|error| {
+                sqlite_error(format!(
+                    "could not remove plaintext migration backup: {error}"
+                ))
+            })?;
+        }
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         let _: String = connection.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
         Ok(Self {
@@ -629,6 +699,12 @@ mod tests {
         let history = open(&db.0);
         assert_eq!(history.entries().unwrap()[0].text, "keep this");
         assert!(history.capture_enabled().unwrap());
+        let backups: Vec<_> = std::fs::read_dir(db.0.with_extension("backups"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
+        assert!(backups.is_empty());
         assert_eq!(
             history
                 .connection
@@ -656,6 +732,49 @@ mod tests {
             )
             .unwrap();
         assert_eq!(pinned, 0);
+    }
+
+    #[test]
+    fn migration_keeps_an_encrypted_backup_of_the_previous_schema() {
+        let db = TempDb::new();
+        let cipher = test_cipher();
+        drop(History::open(&db.0, cipher.duplicate()).unwrap());
+        Connection::open(&db.0)
+            .unwrap()
+            .execute_batch("DROP TABLE script_storage; PRAGMA user_version = 15;")
+            .unwrap();
+
+        let migrated = History::open(&db.0, cipher).unwrap();
+        let backups: Vec<_> = std::fs::read_dir(db.0.with_extension("backups"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert!(
+            backups[0]
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("history-v15-")
+        );
+        let backup = Connection::open(&backups[0]).unwrap();
+        let version: i64 = backup
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 15);
+        let backed_up_tables: i64 = backup
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name = 'script_storage'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(backed_up_tables, 0);
+        let current: i64 = migrated
+            .connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(current, SCHEMA_VERSION);
     }
 
     #[test]

@@ -13,6 +13,8 @@ All notable changes to ShortcutBuddy_R are listed here. Versions follow Semantic
   every window and to notifications.
 - Script editors color JavaScript and PowerShell 7 keywords, strings, comments
   and numbers, and use Cascadia Mono when installed (Consolas otherwise).
+- Automatic database backup before schema migrations, keeping the latest five
+  encrypted backups in `history.backups`.
 
 ### Fixed
 
