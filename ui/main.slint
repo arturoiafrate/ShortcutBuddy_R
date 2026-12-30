@@ -71,6 +71,11 @@
         out property<color> accent-gradient-end: accent.with-alpha(dark ? 0.043 : 0.05);
         out property<color> accent-panel: dark ? accent.mix(#141720, 0.62).with-alpha(0.9) : accent.with-alpha(0.18);
 
+        out property<color> syntax-keyword: dark ? #c4b5fd : #7c3aed;
+        out property<color> syntax-string: dark ? #86efac : #047857;
+        out property<color> syntax-comment: dark ? #7f8aa3 : #64748b;
+        out property<color> syntax-number: dark ? #fbbf24 : #b45309;
+
         out property<color> danger-text: dark ? #fda4af : #be123c;
         out property<color> danger-soft: dark ? rgba(244, 63, 94, 0.102) : rgba(220, 38, 38, 0.09);
         out property<color> danger-border: dark ? rgba(244, 63, 94, 0.333) : rgba(220, 38, 38, 0.30);
@@ -177,6 +182,16 @@
         text: string,
         anchor: int,
         cursor: int,
+    }
+    export struct ScriptHighlight {
+        keyword-layer: string,
+        string-layer: string,
+        comment-layer: string,
+        number-layer: string,
+    }
+    export struct ScriptCaret {
+        line: int,
+        column: int,
     }
 
     component ManagerButton inherits Rectangle {
@@ -4085,14 +4100,41 @@
     component ScriptCodeEditor inherits Rectangle {
         in-out property<string> text;
         in property<string> line-numbers;
+        in property<int> language;
+        in property<string> code-font: "Consolas";
         in property<bool> expandable: true;
         callback indent(string, int, int, bool, bool) -> ScriptEdit;
         callback undo(string) -> ScriptEdit;
+        pure callback highlight(string, int) -> ScriptHighlight;
+        pure callback caret(string, int) -> ScriptCaret;
         callback expand();
         callback cancel();
+        property<ScriptHighlight> syntax: root.highlight(root.text, root.language);
+        property<int> cursor-offset: code-field.cursor-position-byte-offset;
+        property<bool> code-focused: code-field.has-focus;
+        property<ScriptCaret> caret-position: root.caret(root.text, root.cursor-offset);
+        property<bool> caret-on: true;
 
         public function focus-editor() {
             code-field.focus();
+        }
+
+        Timer {
+            interval: 530ms;
+            running: root.code-focused;
+            triggered => { root.caret-on = !root.caret-on; }
+        }
+        changed cursor-offset => { root.caret-on = true; }
+        changed code-focused => { root.caret-on = true; }
+
+        code-metrics := Text {
+            x: -1000px;
+            y: -1000px;
+            opacity: 0;
+            text: "0000000000";
+            font-family: root.code-font;
+            font-size: 12px;
+            line-height-factor: 1.2;
         }
 
         background: Theme.field;
@@ -4111,7 +4153,7 @@
                 width: parent.width;
                 text: root.line-numbers;
                 color: Theme.text-faint;
-                font-family: "Consolas";
+                font-family: root.code-font;
                 font-size: 12px;
                 line-height-factor: 1.2;
                 horizontal-alignment: left;
@@ -4131,46 +4173,112 @@
             height: parent.height - 16px;
             content-width: max(self.visible-width, code-field.preferred-width);
             content-height: max(self.visible-height, code-field.preferred-height);
-            code-field := TextInput {
-                single-line: false;
-                wrap: no-wrap;
-                page-height: code-scroll.visible-height;
-                text <=> root.text;
-                color: Theme.text-strong;
-                font-family: "Consolas";
-                font-size: 12px;
-                line-height-factor: 1.2;
-                selection-background-color: Theme.selection-bg;
-                selection-foreground-color: Theme.selection-text;
-                key-pressed(event) => {
-                    if (!event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
-                        && event.text == Key.Escape) {
-                        if (!event.repeat) {
-                            root.cancel();
-                        }
-                        accept
-                    } else if (event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
-                        && (event.text == "z" || event.text == "Z")) {
-                        let change = root.undo(self.text);
-                        if (change.text != self.text) {
+            code-content := Rectangle {
+                width: max(code-scroll.visible-width, code-field.preferred-width);
+                height: max(code-scroll.visible-height, code-field.preferred-height);
+                Text {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    text: root.text;
+                    color: Theme.text-strong;
+                    font-family: root.code-font;
+                    font-size: 12px;
+                    line-height-factor: 1.2;
+                }
+                Text {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    text: root.syntax.keyword-layer;
+                    color: Theme.syntax-keyword;
+                    font-family: root.code-font;
+                    font-size: 12px;
+                    line-height-factor: 1.2;
+                }
+                Text {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    text: root.syntax.string-layer;
+                    color: Theme.syntax-string;
+                    font-family: root.code-font;
+                    font-size: 12px;
+                    line-height-factor: 1.2;
+                }
+                Text {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    text: root.syntax.comment-layer;
+                    color: Theme.syntax-comment;
+                    font-family: root.code-font;
+                    font-size: 12px;
+                    line-height-factor: 1.2;
+                }
+                Text {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    text: root.syntax.number-layer;
+                    color: Theme.syntax-number;
+                    font-family: root.code-font;
+                    font-size: 12px;
+                    line-height-factor: 1.2;
+                }
+                code-field := TextInput {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    single-line: false;
+                    wrap: no-wrap;
+                    page-height: code-scroll.visible-height;
+                    text <=> root.text;
+                    color: transparent;
+                    font-family: root.code-font;
+                    font-size: 12px;
+                    line-height-factor: 1.2;
+                    selection-background-color: Theme.selection-bg;
+                    selection-foreground-color: transparent;
+                    key-pressed(event) => {
+                        if (!event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
+                            && event.text == Key.Escape) {
+                            if (!event.repeat) {
+                                root.cancel();
+                            }
+                            accept
+                        } else if (event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
+                            && (event.text == "z" || event.text == "Z")) {
+                            let change = root.undo(self.text);
+                            if (change.text != self.text) {
+                                self.text = change.text;
+                                self.set-selection-offsets(change.anchor, change.cursor);
+                                accept
+                            } else {
+                                reject
+                            }
+                        } else if (!event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
+                            && (event.text == Key.Tab || event.text == Key.Return)) {
+                            let change = root.indent(
+                                self.text, self.anchor-position-byte-offset,
+                                self.cursor-position-byte-offset, event.modifiers.shift,
+                                event.text == Key.Return);
                             self.text = change.text;
                             self.set-selection-offsets(change.anchor, change.cursor);
                             accept
                         } else {
                             reject
                         }
-                    } else if (!event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
-                        && (event.text == Key.Tab || event.text == Key.Return)) {
-                        let change = root.indent(
-                            self.text, self.anchor-position-byte-offset,
-                            self.cursor-position-byte-offset, event.modifiers.shift,
-                            event.text == Key.Return);
-                        self.text = change.text;
-                        self.set-selection-offsets(change.anchor, change.cursor);
-                        accept
-                    } else {
-                        reject
                     }
+                }
+                Rectangle {
+                    visible: code-field.has-focus && root.caret-on;
+                    x: root.caret-position.column * (code-metrics.preferred-width / 10);
+                    y: root.caret-position.line * code-metrics.preferred-height;
+                    width: 1px;
+                    height: code-metrics.preferred-height;
+                    background: Theme.text-strong;
                 }
             }
         }
@@ -4242,6 +4350,7 @@
     export component SettingsWindow inherits Window {
         title: @tr("ShortcutBuddy - Impostazioni");
         default-font-family: "Segoe UI";
+        in property<string> code-font: "Consolas";
         no-frame: true;
         preferred-width: 960px;
         preferred-height: 680px;
@@ -4359,6 +4468,8 @@
         callback text-action(string, string) -> string;
         callback save-script(string, string, string, int, string) -> string;
         pure callback script-line-numbers(string) -> string;
+        pure callback script-highlight(string, int) -> ScriptHighlight;
+        pure callback script-caret(string, int) -> ScriptCaret;
         callback script-indent(string, int, int, bool, bool) -> ScriptEdit;
         callback script-undo(string) -> ScriptEdit;
         property<bool> shell-prefixes-open;
@@ -8090,11 +8201,17 @@
                     inline-script-editor := ScriptCodeEditor {
                         vertical-stretch: 1;
                         text <=> root.script-source-draft;
+                        language: root.script-language-draft;
+                        code-font: root.code-font;
                         line-numbers: root.script-line-numbers(root.script-source-draft);
                         indent(source, anchor, cursor, shift, newline) => {
                             return root.script-indent(source, anchor, cursor, shift, newline);
                         }
                         undo(source) => { return root.script-undo(source); }
+                        highlight(source, language) => {
+                            return root.script-highlight(source, language);
+                        }
+                        caret(source, offset) => { return root.script-caret(source, offset); }
                         expand => { root.script-expanded-open = true; }
                         cancel => { root.cancel-script-editor(); }
                     }
@@ -8168,11 +8285,17 @@
                         vertical-stretch: 1;
                         expandable: false;
                         text <=> root.script-source-draft;
+                        language: root.script-language-draft;
+                        code-font: root.code-font;
                         line-numbers: root.script-line-numbers(root.script-source-draft);
                         indent(source, anchor, cursor, shift, newline) => {
                             return root.script-indent(source, anchor, cursor, shift, newline);
                         }
                         undo(source) => { return root.script-undo(source); }
+                        highlight(source, language) => {
+                            return root.script-highlight(source, language);
+                        }
+                        caret(source, offset) => { return root.script-caret(source, offset); }
                         expand => {}
                         cancel => { root.script-expanded-open = false; }
                     }

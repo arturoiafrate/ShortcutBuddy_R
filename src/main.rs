@@ -34,6 +34,7 @@ mod script_dialogs;
 mod script_editor;
 #[cfg(windows)]
 mod script_files;
+mod script_highlight;
 #[cfg(any(windows, test))]
 mod script_storage;
 #[cfg(any(windows, test))]

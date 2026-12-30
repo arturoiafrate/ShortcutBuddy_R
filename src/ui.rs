@@ -794,6 +794,7 @@ pub(crate) fn init_settings(
     let component = SettingsWindow::new()?;
     apply_motion_preferences!(component);
     apply_theme!(component);
+    component.set_code_font(crate::platform::windows::code_font_family().into());
     let history = Rc::new(RefCell::new(
         Vec::<(String, crate::script_editor::Edit)>::new(),
     ));
@@ -810,6 +811,19 @@ pub(crate) fn init_settings(
     component.on_save_script(on_save_script);
     component.on_save_expansion(on_save_expansion);
     component.on_script_line_numbers(|source| crate::script_editor::line_numbers(&source).into());
+    component.on_script_highlight(|source, language| {
+        let layers = crate::script_highlight::highlight(&source, language);
+        ScriptHighlight {
+            keyword_layer: layers.keyword.into(),
+            string_layer: layers.string.into(),
+            comment_layer: layers.comment.into(),
+            number_layer: layers.number.into(),
+        }
+    });
+    component.on_script_caret(|source, offset| {
+        let (line, column) = crate::script_highlight::caret_position(&source, offset);
+        ScriptCaret { line, column }
+    });
     let indent_history = history.clone();
     component.on_script_indent(move |source, anchor, cursor, shift, newline| {
         let edit = crate::script_editor::indent(&source, anchor, cursor, shift, newline);

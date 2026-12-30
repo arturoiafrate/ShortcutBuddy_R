@@ -793,6 +793,30 @@ fn system_uses_dark_theme() -> bool {
 
 const FALLBACK_ACCENT: [u8; 3] = [0x77, 0x8a, 0xfa];
 
+pub(crate) fn code_font_family() -> &'static str {
+    let user_fonts = std::env::var_os("LOCALAPPDATA").map(|dir| {
+        std::path::PathBuf::from(dir)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Fonts")
+            .join("CascadiaMono.ttf")
+    });
+    let system_fonts = std::env::var_os("WINDIR").map(|dir| {
+        std::path::PathBuf::from(dir)
+            .join("Fonts")
+            .join("CascadiaMono.ttf")
+    });
+    if [user_fonts, system_fonts]
+        .into_iter()
+        .flatten()
+        .any(|path| path.is_file())
+    {
+        "Cascadia Mono"
+    } else {
+        "Consolas"
+    }
+}
+
 fn windows_accent_color() -> [u8; 3] {
     type DwmGetColorizationColorFn = unsafe extern "system" fn(*mut u32, *mut i32) -> i32;
     let Ok(module) = (unsafe { GetModuleHandleW(windows::core::w!("dwmapi.dll")) }) else {

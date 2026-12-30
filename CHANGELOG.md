@@ -11,6 +11,8 @@ All notable changes to ShortcutBuddy_R are listed here. Versions follow Semantic
 - Settings > Generale: accent color with six presets (blue, indigo, violet,
   green, orange, pink) or Follow Windows. The choice applies immediately to
   every window and to notifications.
+- Script editors color JavaScript and PowerShell 7 keywords, strings, comments
+  and numbers, and use Cascadia Mono when installed (Consolas otherwise).
 
 ### Fixed
 
