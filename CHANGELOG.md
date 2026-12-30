@@ -2,7 +2,7 @@
 
 All notable changes to ShortcutBuddy_R are listed here. Versions follow Semantic Versioning and dates use ISO format (YYYY-MM-DD).
 
-## Unreleased
+## 1.3.0 - 2026-12-30
 
 ### Added
 
@@ -22,6 +22,11 @@ All notable changes to ShortcutBuddy_R are listed here. Versions follow Semantic
 - Full JSON backup in Settings > Generale: exports and imports catalog profiles,
   shortcuts, scripts, snippets and portable settings. API keys, tokens and
   script storage are excluded; import is additive and applies after a restart.
+
+### Changed
+
+- Updated the Linux-only transitive dependencies `zbus` to 5.19.2 and
+  `zvariant` to 5.15.2 to address RUSTSEC-2026-0740 and RUSTSEC-2026-0741.
 
 ### Fixed
 
