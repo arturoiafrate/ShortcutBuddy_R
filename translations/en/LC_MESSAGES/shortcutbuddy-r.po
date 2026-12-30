@@ -1276,8 +1276,8 @@ msgstr "Press Ctrl + Shift + F12 to pause monitoring."
 msgid "Le combinazioni si cambiano in Tasti globali; il ritardo in Generale."
 msgstr "Change combinations in Global keys and the delay in General."
 
-msgid "Buddyclip: quello che copi, resta a portata"
-msgstr "Buddyclip: what you copy stays close"
+msgid "Buddyclip: copia, ritrova, incolla"
+msgstr "Buddyclip: copy, find, paste"
 
 msgid "La cronologia degli appunti è opzionale e resta sul tuo PC, cifrata. Apri Buddyclip con Ctrl + Shift + V."
 msgstr "Clipboard history is optional and stays on your PC, encrypted. Open Buddyclip with Ctrl + Shift + V."

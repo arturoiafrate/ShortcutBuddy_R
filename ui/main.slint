@@ -4356,35 +4356,35 @@
 
         height: 100%;
         HorizontalLayout {
-            padding-left: 22px;
-            padding-right: 22px;
+            padding-left: 20px;
+            padding-right: 20px;
             spacing: 22px;
             alignment: center;
             Rectangle {
-                width: 300px;
-                height: 220px;
+                width: (parent.width - 62px) * 0.63;
+                height: parent.height - 10px;
                 background: Theme.field;
                 border-width: 1px;
                 border-color: Theme.border;
                 border-radius: 14px;
                 Image {
-                    x: 10px;
-                    y: 10px;
-                    width: parent.width - 20px;
-                    height: parent.height - 20px;
+                    x: 12px;
+                    y: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height - 24px;
                     source: Theme.dark ? root.dark-image : root.light-image;
                     image-fit: contain;
                 }
             }
             VerticalLayout {
-                horizontal-stretch: 1;
+                width: (parent.width - 62px) * 0.37 - 22px;
                 alignment: center;
                 spacing: 12px;
                 Text {
                     width: 100%;
                     text: root.title;
                     color: Theme.text-strong;
-                    font-size: 20px;
+                    font-size: 21px;
                     font-weight: 650;
                     wrap: word-wrap;
                 }
@@ -9094,11 +9094,11 @@
                         reject
                     }
                 }
-                Rectangle {
+                tutorial-card := Rectangle {
                     x: (root.width - self.width) / 2;
                     y: (root.height - self.height) / 2;
-                    width: min(780px, root.width - 28px);
-                    height: min(540px, root.height - 24px);
+                    width: min(1120px, root.width - 48px);
+                    height: min(720px, root.height - 40px);
                     background: Theme.surface;
                     border-width: 1px;
                     border-color: Theme.border-raised;
@@ -9129,7 +9129,7 @@
                             }
                         }
                         Rectangle {
-                            height: min(430px, root.height - 170px);
+                            height: max(240px, tutorial-card.height - 132px);
                             clip: true;
                             if root.tutorial-page == 0: TutorialSlide {
                                 light-image: @image-url("../resources/assets/tutorial/reminder-light.png");
@@ -9145,7 +9145,7 @@
                             if root.tutorial-page == 1: TutorialSlide {
                                 light-image: @image-url("../resources/assets/tutorial/buddyclip-light.png");
                                 dark-image: @image-url("../resources/assets/tutorial/buddyclip-dark.png");
-                                title: @tr("Buddyclip: quello che copi, resta a portata");
+                                title: @tr("Buddyclip: copia, ritrova, incolla");
                                 body: @tr("La cronologia degli appunti è opzionale e resta sul tuo PC, cifrata. Apri Buddyclip con Ctrl + Shift + V.");
                                 points: [
                                     @tr("Cerca, premi Invio per incollare, F2 per modificare."),
