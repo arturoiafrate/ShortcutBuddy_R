@@ -4084,7 +4084,7 @@
 
     component ScriptCodeEditor inherits Rectangle {
         in-out property<string> text;
-        in property<[string]> line-numbers;
+        in property<string> line-numbers;
         in property<bool> expandable: true;
         callback indent(string, int, int, bool, bool) -> ScriptEdit;
         callback undo(string) -> ScriptEdit;
@@ -4105,19 +4105,16 @@
             width: 48px;
             height: parent.height - 16px;
             clip: true;
-            VerticalLayout {
+            Text {
                 x: 0px;
                 y: -code-scroll.content-y;
-                width: parent.width - 5px;
-                spacing: 0px;
-                for number in root.line-numbers: Text {
-                    text: number;
-                    color: Theme.text-faint;
-                    font-family: "Consolas";
-                    font-size: 12px;
-                    line-height-factor: 1.2;
-                    horizontal-alignment: right;
-                }
+                width: parent.width;
+                text: root.line-numbers;
+                color: Theme.text-faint;
+                font-family: "Consolas";
+                font-size: 12px;
+                line-height-factor: 1.2;
+                horizontal-alignment: left;
             }
         }
         Rectangle {
@@ -4361,7 +4358,7 @@
         callback save-script-prefix(string) -> string;
         callback text-action(string, string) -> string;
         callback save-script(string, string, string, int, string) -> string;
-        pure callback script-line-numbers(string) -> [string];
+        pure callback script-line-numbers(string) -> string;
         callback script-indent(string, int, int, bool, bool) -> ScriptEdit;
         callback script-undo(string) -> ScriptEdit;
         property<bool> shell-prefixes-open;
@@ -4430,7 +4427,7 @@
             : 0px;
         property<length> available-actions-base-height: root.fixed-action-rows * 70px + (root.fixed-action-rows - 1) * 1px;
         property<length> available-actions-height: root.available-actions-base-height + root.shell-options-height + root.search-options-height + root.file-search-options-height + root.kill-options-height + root.ha-options-height + root.script-options-height + root.ai-options-height + root.expansion-options-height;
-        property<length> pane-height: root.tab == 0 ? 471px
+        property<length> pane-height: root.tab == 0 ? 585px
             : root.tab == 1 ? 503px
             : root.tab == 2 ? 515px
             : root.tab == 4 ? root.exclusions-height

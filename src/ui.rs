@@ -809,13 +809,7 @@ pub(crate) fn init_settings(
     component.on_text_action(on_text_action);
     component.on_save_script(on_save_script);
     component.on_save_expansion(on_save_expansion);
-    component.on_script_line_numbers(|source| {
-        let numbers: Vec<slint::SharedString> = crate::script_editor::line_numbers(&source)
-            .into_iter()
-            .map(Into::into)
-            .collect();
-        ModelRc::from(Rc::new(VecModel::from(numbers)))
-    });
+    component.on_script_line_numbers(|source| crate::script_editor::line_numbers(&source).into());
     let indent_history = history.clone();
     component.on_script_indent(move |source, anchor, cursor, shift, newline| {
         let edit = crate::script_editor::indent(&source, anchor, cursor, shift, newline);

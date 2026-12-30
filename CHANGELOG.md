@@ -15,7 +15,8 @@ All notable changes to ShortcutBuddy_R are listed here. Versions follow Semantic
 ### Fixed
 
 - Line numbers are visible again in the script code editor with both light and
-  dark themes.
+  dark themes, stay aligned while scrolling and scroll smoothly.
+- Settings > Generale scrolls so the accent color row stays reachable.
 
 ## 1.2.1 - 2026-12-29
 

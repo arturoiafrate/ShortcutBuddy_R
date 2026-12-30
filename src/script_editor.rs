@@ -4,10 +4,19 @@ pub(crate) struct Edit {
     pub(crate) cursor: i32,
 }
 
-pub(crate) fn line_numbers(source: &str) -> Vec<String> {
+pub(crate) fn line_numbers(source: &str) -> String {
+    use std::fmt::Write as _;
     // shortcut: number the first 10,000 lines; virtualize the gutter for very large scripts.
     let lines = (source.bytes().filter(|byte| *byte == b'\n').count() + 1).min(10_000);
-    (1..=lines).map(|line| line.to_string()).collect()
+    let width = lines.to_string().len();
+    let mut numbers = String::new();
+    for line in 1..=lines {
+        if line > 1 {
+            numbers.push('\n');
+        }
+        write!(numbers, "{line:>width$}").expect("writing to a String");
+    }
+    numbers
 }
 
 pub(crate) fn indent(source: &str, anchor: i32, cursor: i32, shift: bool, newline: bool) -> Edit {
@@ -105,8 +114,10 @@ mod tests {
 
     #[test]
     fn line_numbers_include_empty_and_trailing_lines() {
-        assert_eq!(line_numbers(""), ["1"]);
-        assert_eq!(line_numbers("first\n\nlast\n"), ["1", "2", "3", "4"]);
+        assert_eq!(line_numbers(""), "1");
+        assert_eq!(line_numbers("first\n\nlast\n"), "1\n2\n3\n4");
+        let ten = line_numbers("x\n".repeat(9).as_str());
+        assert_eq!(ten, " 1\n 2\n 3\n 4\n 5\n 6\n 7\n 8\n 9\n10");
     }
 
     #[test]
