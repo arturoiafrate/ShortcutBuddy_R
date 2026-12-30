@@ -4354,6 +4354,7 @@
         in property<string> body;
         in property<[string]> points;
 
+        width: 100%;
         height: 100%;
         HorizontalLayout {
             padding-left: 20px;
@@ -9099,6 +9100,8 @@
                     y: (root.height - self.height) / 2;
                     width: min(1400px, root.width - 48px);
                     height: min(860px, root.height - 40px);
+                    opacity: root.tutorial-open ? 1 : 0;
+                    animate opacity { duration: Motion.enter; easing: ease-out; }
                     background: Theme.surface;
                     border-width: 1px;
                     border-color: Theme.border-raised;
@@ -9132,7 +9135,12 @@
                         Rectangle {
                             height: max(240px, tutorial-card.height - 132px);
                             clip: true;
-                            if root.tutorial-page == 0: TutorialSlide {
+                            TutorialSlide {
+                                visible: root.tutorial-page == 0;
+                                opacity: root.tutorial-page == 0 ? 1 : 0;
+                                x: root.tutorial-page == 0 ? 0px : 18px;
+                                animate opacity { duration: Motion.enter; easing: ease-out; }
+                                animate x { duration: Motion.enter; easing: ease-out; }
                                 light-image: @image-url("../resources/assets/tutorial/reminder-light.png");
                                 dark-image: @image-url("../resources/assets/tutorial/reminder-dark.png");
                                 title: @tr("Le scorciatoie, sempre sotto mano");
@@ -9143,7 +9151,12 @@
                                     @tr("Le combinazioni si cambiano in Tasti globali; il ritardo in Generale.")
                                 ];
                             }
-                            if root.tutorial-page == 1: TutorialSlide {
+                            TutorialSlide {
+                                visible: root.tutorial-page == 1;
+                                opacity: root.tutorial-page == 1 ? 1 : 0;
+                                x: root.tutorial-page == 1 ? 0px : 18px;
+                                animate opacity { duration: Motion.enter; easing: ease-out; }
+                                animate x { duration: Motion.enter; easing: ease-out; }
                                 light-image: @image-url("../resources/assets/tutorial/buddyclip-light.png");
                                 dark-image: @image-url("../resources/assets/tutorial/buddyclip-dark.png");
                                 title: @tr("Buddyclip: copia, ritrova, incolla");
@@ -9154,7 +9167,12 @@
                                     @tr("Snippet, espansioni di testo e backup completo sono nella scheda Snippet.")
                                 ];
                             }
-                            if root.tutorial-page == 2: TutorialSlide {
+                            TutorialSlide {
+                                visible: root.tutorial-page == 2;
+                                opacity: root.tutorial-page == 2 ? 1 : 0;
+                                x: root.tutorial-page == 2 ? 0px : 18px;
+                                animate opacity { duration: Motion.enter; easing: ease-out; }
+                                animate x { duration: Motion.enter; easing: ease-out; }
                                 light-image: @image-url("../resources/assets/tutorial/buddybar-light.png");
                                 dark-image: @image-url("../resources/assets/tutorial/buddybar-dark.png");
                                 title: @tr("Buddybar: una barra, tanti comandi");
@@ -9165,7 +9183,12 @@
                                     @tr("La ricerca file funziona subito; per intere unità puoi collegare Everything.")
                                 ];
                             }
-                            if root.tutorial-page == 3: TutorialSlide {
+                            TutorialSlide {
+                                visible: root.tutorial-page == 3;
+                                opacity: root.tutorial-page == 3 ? 1 : 0;
+                                x: root.tutorial-page == 3 ? 0px : 18px;
+                                animate opacity { duration: Motion.enter; easing: ease-out; }
+                                animate x { duration: Motion.enter; easing: ease-out; }
                                 light-image: @image-url("../resources/assets/tutorial/information-light.png");
                                 dark-image: @image-url("../resources/assets/tutorial/information-dark.png");
                                 title: @tr("Fatto: ora ShortcutBuddy è casa tua");
