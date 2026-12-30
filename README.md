@@ -206,9 +206,9 @@ The overlay header and catalog editor show the application's icon when available
 
 Choose **Impostazioni.** from the tray menu. Settings has six sections:
 
-1. **Generale**: Ctrl hold delay (200-1000 ms), overlay scale (75-125%), animations (**Attive**, **Disattive**, **Segui Windows**), theme (**Segui Windows**, **Chiaro**, **Scuro**), accent color (blue, indigo, violet, green, orange, pink or **Segui Windows**), and language (**Segui Windows**, **Italiano**, **Inglese**).
+1. **Generale**: Ctrl hold delay (200-1000 ms), overlay scale (75-125%), animations (**Attive**, **Disattive**, **Segui Windows**), theme (**Segui Windows**, **Chiaro**, **Scuro**), accent color (blue, indigo, violet, green, orange, pink or **Segui Windows**), language (**Segui Windows**, **Italiano**, **Inglese**) and full backup export/import.
 2. **Buddyclip**: capture switch, image capture switch, retention days, maximum entries, maximum history size, and the current history summary.
-3. **Snippet**: full backup export/import, snippet backup JSON export/import and ZIP export.
+3. **Snippet**: snippet backup JSON export/import and ZIP export.
 4. **Esclusioni**: **Scorciatoie escluse** and **Esclusi da Buddyclip**, two independent lists.
 5. **Tasti globali**: the four configurable global shortcuts.
 6. **Informazioni**: installed version, data folder, encryption note, automatic update checks and manual checks.
@@ -221,7 +221,7 @@ Automatic update checks are off by default; when enabled they run at startup and
 
 ### Full backup
 
-**Esporta tutto.** writes one JSON file with catalog profiles and shortcuts, scripts, snippets and portable settings (theme, accent, language, hotkeys, module toggles, prefixes, limits and exclusions). API keys, Home Assistant tokens, AI session data, script storage, script approvals and profile icons are not exported. The file is not encrypted.
+The full backup card is at the bottom of **Generale**. **Esporta tutto.** writes one JSON file with catalog profiles and shortcuts, scripts, snippets and portable settings (theme, accent, language, hotkeys, module toggles, prefixes, limits and exclusions). API keys, Home Assistant tokens, AI session data, script storage, script approvals and profile icons are not exported. The file is not encrypted.
 
 **Importa tutto.** validates the format and version, adds missing profiles, scripts and snippets, skips existing ones, and writes the settings from the backup. Existing data is not deleted or overwritten. Imported scripts need approval before their first run. Restart ShortcutBuddy after importing to load the new data and settings.
 

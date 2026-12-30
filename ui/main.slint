@@ -4538,11 +4538,11 @@
             : 0px;
         property<length> available-actions-base-height: root.fixed-action-rows * 70px + (root.fixed-action-rows - 1) * 1px;
         property<length> available-actions-height: root.available-actions-base-height + root.shell-options-height + root.search-options-height + root.file-search-options-height + root.kill-options-height + root.ha-options-height + root.script-options-height + root.ai-options-height + root.expansion-options-height;
-        property<length> pane-height: root.tab == 0 ? 585px
+        property<length> pane-height: root.tab == 0 ? (737px + (root.transfer-status != "" ? 52px : 0px))
             : root.tab == 1 ? 503px
             : root.tab == 2 ? 515px
             : root.tab == 4 ? root.exclusions-height
-            : root.tab == 5 ? (512px + (root.transfer-status != "" ? 52px : 0px))
+            : root.tab == 5 ? (360px + (root.transfer-status != "" ? 52px : 0px))
             : root.tab == 6 ? 359px + root.available-actions-height
             : root.tab == 3 ? 470px
             : 315px;
@@ -5395,6 +5395,72 @@
                                 }
                             }
                         }
+                        Rectangle {
+                            width: 100%;
+                            height: 142px;
+                            background: Theme.fill-subtle;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            border-radius: 12px;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 6px;
+                                alignment: start;
+                                Text {
+                                    text: @tr("BACKUP COMPLETO");
+                                    color: Theme.text-faint;
+                                    font-size: 9px;
+                                    font-weight: 750;
+                                }
+                                Text {
+                                    text: @tr("Profili, scorciatoie, script, snippet e impostazioni in un unico file JSON. Chiavi API, token e dati degli script non vengono esportati. L'import aggiunge gli elementi mancanti e applica le impostazioni; riavvia ShortcutBuddy per usarli.");
+                                    color: Theme.text-muted;
+                                    font-size: 10.5px;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    width: 100%;
+                                    spacing: 8px;
+                                    alignment: start;
+                                    ManagerButton {
+                                        width: 156px;
+                                        height: 32px;
+                                        label: @tr("Esporta tutto.");
+                                        primary: true;
+                                        clicked => { root.action(79, 0, "", ""); }
+                                    }
+                                    ManagerButton {
+                                        width: 156px;
+                                        height: 32px;
+                                        label: @tr("Importa tutto.");
+                                        clicked => { root.action(80, 0, "", ""); }
+                                    }
+                                }
+                            }
+                        }
+                        if root.transfer-status != "": Rectangle {
+                            width: 100%;
+                            height: 42px;
+                            background: root.transfer-status-error
+                                ? Theme.danger-bg-faint
+                                : Theme.success-soft;
+                            border-width: 1px;
+                            border-color: root.transfer-status-error
+                                ? Theme.danger-border
+                                : Theme.success-border;
+                            border-radius: 9px;
+                            Text {
+                                x: 11px;
+                                y: 0px;
+                                width: parent.width - 22px;
+                                height: 100%;
+                                text: root.transfer-status;
+                                color: root.transfer-status-error ? Theme.danger-text : Theme.success-text;
+                                font-size: 10.5px;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
                     }
 
                     if root.tab == 1: VerticalLayout {
@@ -5995,52 +6061,9 @@
                             font-weight: 650;
                         }
                         Text {
-                            text: @tr("Esporta e importa gli snippet oppure crea un backup completo. I file esportati non sono cifrati: conservali in sicurezza.");
+                            text: @tr("Esporta e importa gli snippet. I file esportati non sono cifrati: conservali in sicurezza.");
                             color: Theme.text-muted;
                             font-size: 11px;
-                        }
-                        Rectangle {
-                            width: 100%;
-                            height: 142px;
-                            background: Theme.fill-subtle;
-                            border-width: 1px;
-                            border-color: Theme.border;
-                            border-radius: 12px;
-                            VerticalLayout {
-                                padding: 14px;
-                                spacing: 6px;
-                                alignment: start;
-                                Text {
-                                    text: @tr("BACKUP COMPLETO");
-                                    color: Theme.text-faint;
-                                    font-size: 9px;
-                                    font-weight: 750;
-                                }
-                                Text {
-                                    text: @tr("Profili, scorciatoie, script, snippet e impostazioni in un unico file JSON. Chiavi API, token e dati degli script non vengono esportati. L'import aggiunge gli elementi mancanti e applica le impostazioni; riavvia ShortcutBuddy per usarli.");
-                                    color: Theme.text-muted;
-                                    font-size: 10.5px;
-                                    wrap: word-wrap;
-                                }
-                                HorizontalLayout {
-                                    width: 100%;
-                                    spacing: 8px;
-                                    alignment: start;
-                                    ManagerButton {
-                                        width: 156px;
-                                        height: 32px;
-                                        label: @tr("Esporta tutto.");
-                                        primary: true;
-                                        clicked => { root.action(79, 0, "", ""); }
-                                    }
-                                    ManagerButton {
-                                        width: 156px;
-                                        height: 32px;
-                                        label: @tr("Importa tutto.");
-                                        clicked => { root.action(80, 0, "", ""); }
-                                    }
-                                }
-                            }
                         }
                         Rectangle {
                             width: 100%;
