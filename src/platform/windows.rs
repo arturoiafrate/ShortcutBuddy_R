@@ -1137,6 +1137,7 @@ fn focus_running_instance() {
 }
 
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
+    crate::perf::init();
     #[cfg(debug_assertions)]
     let debug_config = debug::Config::from_args()?;
     #[cfg(not(debug_assertions))]
@@ -1473,6 +1474,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
             listen_for_show_settings(event);
         }
     }
+    crate::perf::on_trigger(|| {
+        let _ = slint::invoke_from_event_loop(perf_trigger_overlay);
+    });
     let event_loop = slint::run_event_loop_until_quit();
     #[cfg(debug_assertions)]
     if debug_active {
@@ -1638,6 +1642,7 @@ fn initialize() {
         }
         update_tray();
         ui::hide_splash();
+        crate::perf::startup_ready();
     }
 }
 
@@ -3243,6 +3248,23 @@ fn stop_preview_timer() {
     PREVIEW_TIMER.with(|timer| timer.borrow().stop());
 }
 
+fn perf_trigger_overlay() {
+    let destination = app_foreground().unwrap_or(WindowId(0));
+    let hwnd = with_runtime(|runtime| runtime.overlay_hwnd);
+    dispatch(
+        Some(Action::Show {
+            destination,
+            profile: shortcuts::ProfileId::Generic,
+        }),
+        hwnd,
+    );
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(600));
+        let hwnd = with_runtime(|runtime| runtime.overlay_hwnd);
+        let _ = slint::invoke_from_event_loop(move || dispatch(Some(Action::Hide), hwnd));
+    });
+}
+
 fn dispatch(action: Option<Action>, hwnd: isize) {
     let Some(action) = action else { return };
     match action {
@@ -3250,6 +3272,7 @@ fn dispatch(action: Option<Action>, hwnd: isize) {
             destination,
             profile,
         } => {
+            crate::perf::overlay_requested();
             let selected_profile = shortcuts::profile(profile);
             let executable_path = app_window_executable(destination);
             let catalog = executable_path
@@ -3671,6 +3694,7 @@ fn show_overlay(hwnd: isize, destination: WindowId) {
         }
         ui::set_overlay_open(true);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        crate::perf::overlay_shown();
     }
 }
 

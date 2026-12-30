@@ -394,6 +394,10 @@ powershell -ExecutionPolicy Bypass -File scripts\debug-smoke.ps1
 
 It drives simulated mode end to end (overlay, search, catalog favorites/reset, clipboard text and image capture, editing and paste, snippets, settings and persistence, hotkeys, pause/resume, text expansion, file search, Kill processes, Home Assistant, scripts, exclusions and English UI across restarts) and then the opt-in `--real-io` checks (real foreground activation, `SendInput`, system clipboard and paste into the debug target window). Pass `-SkipRealIo` to avoid the temporary focus change, or `-SkipSimulated` to run only real-I/O checks.
 
+### Performance measurements
+
+`scripts\perf-measure.ps1` runs the release executable on a temporary data directory with `SHORTCUTBUDDY_PERF_LOG` pointing to a temporary log. It reports startup time until tray and hooks are ready, idle CPU and working-set/private memory over 60 seconds, and ten overlay triggers measured from the Show action to the moment the overlay window is told to show. At 60 Hz, add one frame (about 16.7 ms) for the first displayed frame; Slint's renderer does not expose a rendering notifier here, so that last step is not timed. Without the environment variable the perf hooks do nothing.
+
 ## Manual checks and project scope
 
 The debug driver verifies application logic and view models, but it does not replace manual checks on a real Windows desktop for:

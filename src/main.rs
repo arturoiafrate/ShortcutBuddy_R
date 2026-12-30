@@ -25,6 +25,7 @@ mod icons;
 mod images;
 #[cfg(any(windows, test))]
 mod lang;
+mod perf;
 mod platform;
 #[cfg(any(windows, test))]
 mod processes;
