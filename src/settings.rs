@@ -63,6 +63,67 @@ pub(crate) const THEME_KEY: &str = "ui_theme";
 pub(crate) const ACCENT_KEY: &str = "ui_accent";
 pub(crate) const AUTO_UPDATE_CHECK_KEY: &str = "update_check_automatically";
 
+const PORTABLE_PREFERENCE_KEYS: &[&str] = &[
+    HOLD_DELAY_KEY,
+    OVERLAY_SCALE_KEY,
+    RETENTION_DAYS_KEY,
+    MAX_ENTRIES_KEY,
+    MAX_HISTORY_MIB_KEY,
+    PAUSE_HOTKEY_KEY,
+    HISTORY_HOTKEY_KEY,
+    CAPTURE_HOTKEY_KEY,
+    BUDDYBAR_HOTKEY_KEY,
+    BUDDYBAR_ENABLED_KEY,
+    BUDDYBAR_MODE_KEY,
+    BUDDYBAR_SEARCH_CONTENT_KEY,
+    BUDDYBAR_SEARCH_APPS_KEY,
+    BUDDYBAR_CLOSE_AFTER_EXECUTION_KEY,
+    BUDDYBAR_SHELL_ENABLED_KEY,
+    BUDDYBAR_SHELL_TERMINAL_KEY,
+    BUDDYBAR_SHELL_INLINE_PREFIX_KEY,
+    BUDDYBAR_SHELL_TERMINAL_PREFIX_KEY,
+    BUDDYBAR_SCRIPTS_ENABLED_KEY,
+    BUDDYBAR_SCRIPT_PREFIX_KEY,
+    BUDDYBAR_AI_ENABLED_KEY,
+    BUDDYBAR_AI_PREFIX_KEY,
+    BUDDYBAR_WEB_SEARCH_ENABLED_KEY,
+    BUDDYBAR_WEB_SEARCH_ENGINE_KEY,
+    BUDDYBAR_WEB_SEARCH_PREFIX_KEY,
+    BUDDYBAR_WEB_SEARCH_QUICK_PREFIX_KEY,
+    BUDDYBAR_FILE_SEARCH_ENABLED_KEY,
+    BUDDYBAR_FILE_SEARCH_BACKEND_KEY,
+    BUDDYBAR_FILE_SEARCH_PREFIX_KEY,
+    FILE_SEARCH_ROOTS_KEY,
+    BUDDYBAR_KILL_ENABLED_KEY,
+    BUDDYBAR_KILL_PREFIX_KEY,
+    BUDDYBAR_HA_ENABLED_KEY,
+    BUDDYBAR_HA_PREFIX_KEY,
+    BUDDYBAR_HA_URL_INTERNAL_KEY,
+    BUDDYBAR_HA_URL_EXTERNAL_KEY,
+    BUDDYBAR_HA_RECENT_KEY,
+    BUDDYBAR_HA_KEEP_OPEN_KEY,
+    BUDDYBAR_AI_MODEL_KEY,
+    AI_PROVIDER_KEY,
+    AI_OPENCODE_MODEL_KEY,
+    AI_CLAUDE_MODEL_KEY,
+    AI_GEMINI_MODEL_KEY,
+    EXPANSION_DATE_FORMAT_KEY,
+    EXPANSION_TIME_FORMAT_KEY,
+    EXPANSION_ENABLED_KEY,
+    SHORTCUT_EXCLUSIONS_KEY,
+    CLIPBOARD_EXCLUSIONS_KEY,
+    ANIMATIONS_KEY,
+    CAPTURE_IMAGES_KEY,
+    LANGUAGE_KEY,
+    THEME_KEY,
+    ACCENT_KEY,
+    AUTO_UPDATE_CHECK_KEY,
+];
+
+pub(crate) fn is_portable_preference(key: &str) -> bool {
+    PORTABLE_PREFERENCE_KEYS.contains(&key)
+}
+
 pub(crate) const HOLD_DELAY_MIN_MS: u32 = 200;
 pub(crate) const HOLD_DELAY_MAX_MS: u32 = 1000;
 pub(crate) const HOLD_DELAY_STEP_MS: u32 = 50;
@@ -2134,6 +2195,15 @@ mod tests {
         assert!(ThemeMode::System.resolves_dark(true));
         assert!(!ThemeMode::Light.resolves_dark(true));
         assert!(ThemeMode::Dark.resolves_dark(false));
+    }
+
+    #[test]
+    fn portable_preferences_exclude_secrets_and_include_ui_and_hotkeys() {
+        assert!(is_portable_preference(ACCENT_KEY));
+        assert!(is_portable_preference(PAUSE_HOTKEY_KEY));
+        assert!(!is_portable_preference(HA_TOKEN_KEY));
+        assert!(!is_portable_preference(AI_OPENAI_API_KEY_KEY));
+        assert!(!is_portable_preference(AI_OPENCODE_SESSION_KEY));
     }
 
     #[test]

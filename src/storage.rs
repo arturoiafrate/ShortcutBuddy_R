@@ -12,6 +12,7 @@ use crate::clipboard::{
     validate_edit_text,
 };
 use crate::crypto::{self, Cipher};
+use crate::full_backup::{ProfileRecord, ShortcutRecord};
 use crate::snippets::{Draft, Tag};
 
 mod catalog;

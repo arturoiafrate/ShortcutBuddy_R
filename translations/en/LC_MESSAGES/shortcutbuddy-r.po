@@ -1275,3 +1275,63 @@ msgstr "Expanded editor. Changes stay in the edit window until you save."
 
 msgid "Fine"
 msgstr "Done"
+
+msgid "Esporta e importa gli snippet oppure crea un backup completo. I file esportati non sono cifrati: conservali in sicurezza."
+msgstr "Export and import snippets or create a full backup. Exported files are not encrypted: keep them safe."
+
+msgid "BACKUP COMPLETO"
+msgstr "FULL BACKUP"
+
+msgid "Profili, scorciatoie, script, snippet e impostazioni in un unico file JSON. Chiavi API, token e dati degli script non vengono esportati. L'import aggiunge gli elementi mancanti e applica le impostazioni; riavvia ShortcutBuddy per usarli."
+msgstr "Profiles, shortcuts, scripts, snippets and settings in one JSON file. API keys, tokens and script storage are not exported. Import adds missing items and applies settings; restart ShortcutBuddy to use them."
+
+msgid "Esporta tutto."
+msgstr "Export all."
+
+msgid "Importa tutto."
+msgstr "Import all."
+
+msgid "Esporta backup completo"
+msgstr "Export full backup"
+
+msgid "Importa backup completo"
+msgstr "Import full backup"
+
+msgid "Impossibile leggere i dati da esportare."
+msgstr "Could not read the data to export."
+
+msgid "Backup completo creato: {} profili, {} script, {} snippet. Non contiene chiavi API né token."
+msgstr "Full backup created: {} profiles, {} scripts, {} snippets. It does not contain API keys or tokens."
+
+msgid "Backup importato: {} elementi aggiunti, {} già presenti saltati. Riavvia ShortcutBuddy per applicare dati e impostazioni."
+msgstr "Backup imported: {} items added, {} already present skipped. Restart ShortcutBuddy to apply data and settings."
+
+msgid "Importazione non riuscita. I dati esistenti non sono stati modificati."
+msgstr "Import failed. Existing data was not changed."
+
+msgid "Il backup supera il limite di 256 MiB."
+msgstr "The backup exceeds the 256 MiB limit."
+
+msgid "Il backup contiene troppi elementi."
+msgstr "The backup contains too many items."
+
+msgid "Il file non è un backup ShortcutBuddy valido."
+msgstr "The file is not a valid ShortcutBuddy backup."
+
+msgid "Il backup è stato creato da una versione non supportata."
+msgstr "The backup was created by an unsupported version."
+
+msgid "Il backup contiene profili non validi."
+msgstr "The backup contains invalid profiles."
+
+msgid "Il backup contiene script non validi."
+msgstr "The backup contains invalid scripts."
+
+msgid "Il backup contiene snippet non validi."
+msgstr "The backup contains invalid snippets."
+
+msgid "Il backup contiene impostazioni non valide o riservate."
+msgstr "The backup contains invalid or reserved settings."
+
+msgid "Impossibile scrivere il file di backup."
+msgstr "Could not write the backup file."

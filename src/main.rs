@@ -14,6 +14,7 @@ mod command;
 mod crypto;
 #[cfg(any(windows, test))]
 mod fs_search;
+mod full_backup;
 #[cfg(any(windows, test))]
 mod history_cache;
 #[cfg(any(windows, test))]

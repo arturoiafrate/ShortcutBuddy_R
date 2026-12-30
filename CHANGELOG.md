@@ -15,6 +15,9 @@ All notable changes to ShortcutBuddy_R are listed here. Versions follow Semantic
   and numbers, and use Cascadia Mono when installed (Consolas otherwise).
 - Automatic database backup before schema migrations, keeping the latest five
   encrypted backups in `history.backups`.
+- Full JSON backup in Settings > Snippet: exports and imports catalog profiles,
+  shortcuts, scripts, snippets and portable settings. API keys, tokens and
+  script storage are excluded; import is additive and applies after a restart.
 
 ### Fixed
 

@@ -1,6 +1,113 @@
 use super::*;
 
 impl History {
+    pub(crate) fn catalog_backup_profiles(&self) -> rusqlite::Result<Vec<ProfileRecord>> {
+        let mut statement = self.connection.prepare(
+            "SELECT applications.app_name, applications.display_name,
+                    COALESCE(applications.usage_count, 0),
+                    shortcuts.keys_storage, shortcuts.description, shortcuts.category,
+                    shortcuts.default_keys, COALESCE(shortcuts.starred, 0),
+                    COALESCE(shortcuts.usage_count, 0)
+             FROM applications
+             LEFT JOIN shortcuts ON shortcuts.app_id = applications.id
+             ORDER BY applications.display_name COLLATE NOCASE, applications.id,
+                      shortcuts.starred DESC, shortcuts.usage_count DESC, shortcuts.id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<i64>>(7)?,
+                row.get::<_, Option<i64>>(8)?,
+            ))
+        })?;
+        let mut profiles: Vec<ProfileRecord> = Vec::new();
+        for row in rows {
+            let (
+                app_name,
+                display_name,
+                usage_count,
+                keys_storage,
+                description,
+                category,
+                default_keys,
+                starred,
+                shortcut_usage,
+            ) = row?;
+            if profiles
+                .last()
+                .is_none_or(|profile| profile.app_name != app_name)
+            {
+                profiles.push(ProfileRecord {
+                    app_name: app_name.clone(),
+                    display_name,
+                    usage_count,
+                    shortcuts: Vec::new(),
+                });
+            }
+            if let Some(keys_storage) = keys_storage {
+                profiles
+                    .last_mut()
+                    .expect("profile was just inserted")
+                    .shortcuts
+                    .push(ShortcutRecord {
+                        keys_storage: keys_storage.clone(),
+                        description: description.unwrap_or_default(),
+                        category,
+                        default_keys: default_keys.unwrap_or(keys_storage),
+                        starred: starred.unwrap_or(0) != 0,
+                        usage_count: shortcut_usage.unwrap_or(0),
+                    });
+            }
+        }
+        Ok(profiles)
+    }
+
+    pub(crate) fn import_catalog_profile(&self, profile: &ProfileRecord) -> rusqlite::Result<bool> {
+        let transaction = self.connection.unchecked_transaction()?;
+        let exists: Option<i64> = transaction
+            .query_row(
+                "SELECT id FROM applications WHERE app_name = ?1 COLLATE NOCASE",
+                [&profile.app_name],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if exists.is_some() {
+            return Ok(false);
+        }
+        transaction.execute(
+            "INSERT INTO applications
+             (app_name, display_name, user_defined, usage_count)
+             VALUES (?1, ?2, 1, ?3)",
+            params![profile.app_name, profile.display_name, profile.usage_count],
+        )?;
+        let app_id = transaction.last_insert_rowid();
+        for shortcut in &profile.shortcuts {
+            transaction.execute(
+                "INSERT INTO shortcuts
+                 (app_id, keys_storage, description, category, user_defined, default_keys,
+                  usage_count, starred)
+                 VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7)",
+                params![
+                    app_id,
+                    shortcut.keys_storage,
+                    shortcut.description,
+                    shortcut.category,
+                    shortcut.default_keys,
+                    shortcut.usage_count,
+                    shortcut.starred
+                ],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(true)
+    }
+
     pub(crate) fn catalog_profile(
         &self,
         executable: &str,
@@ -399,6 +506,41 @@ impl History {
 mod tests {
     use super::*;
     use crate::storage::tests::*;
+
+    #[test]
+    fn backup_profile_import_is_additive_and_round_trips() {
+        let db = TempDb::new();
+        let history = open(&db.0);
+        let profile = ProfileRecord {
+            app_name: "custom.exe".into(),
+            display_name: "Custom".into(),
+            usage_count: 4,
+            shortcuts: vec![ShortcutRecord {
+                keys_storage: "Ctrl+Shift+K".into(),
+                description: "Custom action".into(),
+                category: Some("Custom".into()),
+                default_keys: "Ctrl+K".into(),
+                starred: true,
+                usage_count: 7,
+            }],
+        };
+        assert!(history.import_catalog_profile(&profile).unwrap());
+        assert!(!history.import_catalog_profile(&profile).unwrap());
+        let exported = history
+            .catalog_backup_profiles()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.app_name == "custom.exe")
+            .unwrap();
+        assert_eq!(exported.usage_count, 4);
+        assert_eq!(exported.shortcuts[0].keys_storage, "Ctrl+Shift+K");
+        assert_eq!(exported.shortcuts[0].category.as_deref(), Some("Custom"));
+        assert!(exported.shortcuts[0].starred);
+        assert_eq!(exported.shortcuts[0].usage_count, 7);
+        let loaded = history.catalog_profile("custom.exe").unwrap().unwrap();
+        assert!(loaded.user_defined);
+        assert_eq!(loaded.shortcuts[0].default_keys, "Ctrl+K");
+    }
 
     #[test]
     fn default_catalog_is_seeded_on_first_open_and_not_reset_on_reopen() {

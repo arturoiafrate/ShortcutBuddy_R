@@ -1359,6 +1359,8 @@ pub(super) fn handle_settings_action(action: i32, index: i32, first: &str, secon
         29 => export_snippet_transfer(SnippetExport::Backup),
         30 => import_snippet_backup(),
         31 => export_snippet_transfer(SnippetExport::Zip),
+        79 => export_full_backup(),
+        80 => import_full_backup(),
         32 => {
             let Some(mode) = LanguageMode::from_index(index) else {
                 return;
@@ -2456,6 +2458,226 @@ pub(super) fn save_expansion(name: &str, content: &str) -> Result<(), &'static s
 pub(super) enum SnippetExport {
     Backup,
     Zip,
+}
+
+pub(super) fn export_full_backup() {
+    let Some(path) = pick_settings_save_file(
+        crate::lang::t("Esporta backup completo"),
+        crate::lang::t("Backup ShortcutBuddy\0*.json\0Tutti i file\0*.*\0\0"),
+        "shortcutbuddy-backup.json",
+        "json",
+    ) else {
+        return;
+    };
+    let backup = with_runtime(|runtime| -> Option<crate::full_backup::FullBackup> {
+        let profiles = runtime.history.catalog_backup_profiles().ok()?;
+        let scripts = runtime
+            .history
+            .buddybar_scripts()
+            .ok()?
+            .into_iter()
+            .map(|script| crate::full_backup::ScriptRecord {
+                name: script.name,
+                description: script.description,
+                language: script.language.as_str().into(),
+                alias: script.alias,
+                source: script.source,
+            })
+            .collect();
+        let snippets = runtime
+            .history
+            .snippets()
+            .ok()?
+            .into_iter()
+            .map(|snippet| crate::full_backup::SnippetRecord {
+                title: snippet.title,
+                tags: snippet.tags.into_iter().map(|tag| tag.name).collect(),
+                content: snippet.content,
+            })
+            .collect();
+        let settings = runtime
+            .history
+            .preferences()
+            .ok()?
+            .into_iter()
+            .filter(|(key, _)| settings::is_portable_preference(key))
+            .collect();
+        Some(crate::full_backup::FullBackup::new(
+            profiles, scripts, snippets, settings,
+        ))
+    });
+    let Some(backup) = backup else {
+        set_snippet_transfer_status(
+            crate::lang::t("Impossibile leggere i dati da esportare."),
+            true,
+        );
+        return;
+    };
+    let counts = (
+        backup.profiles.len(),
+        backup.scripts.len(),
+        backup.snippets.len(),
+    );
+    let result = write_file_atomically(&path, |file| {
+        crate::full_backup::encode_backup(file, &backup)
+            .map_err(|_| snippet_transfer::TransferError::WriteFailed)
+    });
+    match result {
+        Ok(()) => set_snippet_transfer_status(
+            crate::lang::tf(
+                "Backup completo creato: {} profili, {} script, {} snippet. Non contiene chiavi API né token.",
+                &[
+                    counts.0.to_string(),
+                    counts.1.to_string(),
+                    counts.2.to_string(),
+                ],
+            ),
+            false,
+        ),
+        Err(error) => set_snippet_transfer_status(transfer_error_message(error), true),
+    }
+}
+
+pub(super) fn import_full_backup() {
+    let Some(path) = pick_settings_open_file(
+        crate::lang::t("Importa backup completo"),
+        crate::lang::t("Backup ShortcutBuddy\0*.json\0Tutti i file\0*.*\0\0"),
+    ) else {
+        return;
+    };
+    let bytes = match read_file_limited(&path, crate::full_backup::MAX_BACKUP_BYTES) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            set_snippet_transfer_status(transfer_error_message(error), true);
+            return;
+        }
+    };
+    let backup = match crate::full_backup::decode_backup(&bytes) {
+        Ok(backup) => backup,
+        Err(error) => {
+            set_snippet_transfer_status(full_backup_error_message(error), true);
+            return;
+        }
+    };
+    let result = with_runtime(|runtime| -> rusqlite::Result<(usize, usize)> {
+        let mut added = 0;
+        let mut skipped = 0;
+        for profile in &backup.profiles {
+            if runtime.history.import_catalog_profile(profile)? {
+                added += 1;
+            } else {
+                skipped += 1;
+            }
+        }
+        let existing_scripts = runtime.history.buddybar_scripts()?;
+        let mut script_names: std::collections::HashSet<String> = existing_scripts
+            .iter()
+            .map(|script| script.name.to_ascii_lowercase())
+            .collect();
+        let mut aliases: std::collections::HashSet<String> = existing_scripts
+            .iter()
+            .filter_map(|script| script.alias.as_ref())
+            .map(|alias| alias.to_ascii_lowercase())
+            .collect();
+        let builtin_prefixes: std::collections::HashSet<String> = settings::PrefixSlot::ALL
+            .iter()
+            .map(|slot| runtime.settings.prefix(*slot).to_ascii_lowercase())
+            .collect();
+        for script in &backup.scripts {
+            let name_key = script.name.to_ascii_lowercase();
+            if !script_names.insert(name_key) {
+                skipped += 1;
+                continue;
+            }
+            let alias = script
+                .alias
+                .as_deref()
+                .filter(|alias| {
+                    let key = alias.to_ascii_lowercase();
+                    !aliases.contains(&key) && !builtin_prefixes.contains(&key)
+                })
+                .map(str::to_owned);
+            if let Some(alias) = alias.as_deref() {
+                aliases.insert(alias.to_ascii_lowercase());
+            }
+            let language = if script.language == "ps" {
+                crate::storage::ScriptLanguage::PowerShell
+            } else {
+                crate::storage::ScriptLanguage::JavaScript
+            };
+            runtime.history.save_typed_script(
+                None,
+                &script.name,
+                &script.description,
+                &script.source,
+                language,
+                alias.as_deref(),
+            )?;
+            added += 1;
+        }
+        let drafts = backup
+            .snippets
+            .iter()
+            .map(|snippet| {
+                snippets::draft(&snippet.title, &snippet.content, &snippet.tags.join(","))
+            })
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default();
+        let existing = runtime
+            .history
+            .snippets()?
+            .into_iter()
+            .map(|snippet| Identity::new(&snippet.title, &snippet.content, &snippet.tags));
+        let (pending, skipped_snippets) = snippets::new_for_import(existing, drafts);
+        added += pending.len();
+        skipped += skipped_snippets;
+        if !pending.is_empty() {
+            runtime.history.insert_snippets(&pending)?;
+            if runtime.cache_loaded || runtime.cache_loading {
+                mark_history_cache_stale(runtime);
+            }
+        }
+        for (key, value) in &backup.settings {
+            runtime.history.set_preference(key, value)?;
+        }
+        Ok((added, skipped))
+    });
+    match result {
+        Ok((added, skipped)) => set_snippet_transfer_status(
+            crate::lang::tf(
+                "Backup importato: {} elementi aggiunti, {} già presenti saltati. Riavvia ShortcutBuddy per applicare dati e impostazioni.",
+                &[added.to_string(), skipped.to_string()],
+            ),
+            false,
+        ),
+        Err(_) => set_snippet_transfer_status(
+            crate::lang::t(
+                "Importazione non riuscita. I dati esistenti non sono stati modificati.",
+            ),
+            true,
+        ),
+    }
+}
+
+fn full_backup_error_message(error: crate::full_backup::BackupError) -> &'static str {
+    use crate::full_backup::BackupError;
+    match error {
+        BackupError::TooLarge => crate::lang::t("Il backup supera il limite di 256 MiB."),
+        BackupError::TooMany => crate::lang::t("Il backup contiene troppi elementi."),
+        BackupError::InvalidBackup => {
+            crate::lang::t("Il file non è un backup ShortcutBuddy valido.")
+        }
+        BackupError::UnsupportedVersion => {
+            crate::lang::t("Il backup è stato creato da una versione non supportata.")
+        }
+        BackupError::InvalidProfile => crate::lang::t("Il backup contiene profili non validi."),
+        BackupError::InvalidScript => crate::lang::t("Il backup contiene script non validi."),
+        BackupError::InvalidSnippet => crate::lang::t("Il backup contiene snippet non validi."),
+        BackupError::InvalidSettings => {
+            crate::lang::t("Il backup contiene impostazioni non valide o riservate.")
+        }
+        BackupError::WriteFailed => crate::lang::t("Impossibile scrivere il file di backup."),
+    }
 }
 
 pub(super) fn export_snippet_transfer(kind: SnippetExport) {
