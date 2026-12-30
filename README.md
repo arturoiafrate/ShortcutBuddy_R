@@ -291,7 +291,7 @@ Default global hotkeys (all configurable in **Settings > Tasti globali**):
 | Toggle clipboard capture | Ctrl+Shift+F11 |
 | Pause/resume shortcut reminder | Ctrl+Shift+F12 |
 
-The tray menu contains **Modifica catalogo**, **Abilita/Disabilita cattura**, **Impostazioni.** and **Esci**. Right-click the tray icon to open it; it follows the selected theme and accent color and supports mouse, Up/Down, Enter/Space and Escape. It closes on an outside click or focus loss. The reminder monitor starts active; Ctrl itself is not swallowed; clipboard contents are not read while capture is disabled or paused.
+ShortcutBuddy runs as a single instance: launching it again opens **Impostazioni** in the running process. The tray menu contains **Modifica catalogo**, **Abilita/Disabilita cattura**, **Impostazioni.** and **Esci**. Right-click the tray icon to open it; it follows the selected theme and accent color and supports mouse, Up/Down, Enter/Space and Escape. It closes on an outside click or focus loss. The reminder monitor starts active; Ctrl itself is not swallowed; clipboard contents are not read while capture is disabled or paused.
 
 ## Build, checks and release
 

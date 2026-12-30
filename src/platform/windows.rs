@@ -44,8 +44,9 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::Win32::Foundation::{
-    COLORREF, CloseHandle, ERROR_CLASS_ALREADY_EXISTS, GetLastError, GlobalFree, HINSTANCE, HLOCAL,
-    HWND, LPARAM, LRESULT, LocalFree, POINT, RECT, SetLastError, WIN32_ERROR, WPARAM,
+    COLORREF, CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CLASS_ALREADY_EXISTS, GetLastError,
+    GlobalFree, HINSTANCE, HLOCAL, HWND, LPARAM, LRESULT, LocalFree, POINT, RECT, SetLastError,
+    WAIT_OBJECT_0, WIN32_ERROR, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CLEARTYPE_QUALITY,
@@ -76,8 +77,9 @@ use windows::Win32::System::Memory::{
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
-    AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_FORMAT,
-    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    AttachThreadInput, CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, GetCurrentThreadId,
+    INFINITE, OpenEventW, OpenProcess, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW, SetEvent, WaitForSingleObject,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Controls::Dialogs::{
@@ -105,19 +107,20 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow, GetIconInfo,
     GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HC_ACTION, HHOOK,
     HICON, HWND_MESSAGE, HWND_TOPMOST, ICON_BIG, ICON_SMALL, ICONINFO, IMAGE_ICON, IsWindow,
-    IsZoomed, KBDLLHOOKSTRUCT, LR_DEFAULTCOLOR, LR_SHARED, LoadImageW, MA_NOACTIVATE, MSG,
-    MSLLHOOKSTRUCT, NCCALCSIZE_PARAMS, OBJID_WINDOW, PM_REMOVE, PeekMessageW, PostMessageW,
-    SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SPI_GETCLIENTAREAANIMATION, STYLESTRUCT,
-    SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SYSTEM_METRICS_INDEX,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW, TranslateMessage,
-    UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_COPYDATA, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY,
-    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_STYLECHANGED, WM_STYLECHANGING,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER, WNDCLASSW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
+    IsZoomed, KBDLLHOOKSTRUCT, LR_DEFAULTCOLOR, LR_SHARED, LoadImageW, MA_NOACTIVATE,
+    MB_ICONINFORMATION, MB_OK, MSG, MSLLHOOKSTRUCT, MessageBoxW, NCCALCSIZE_PARAMS, OBJID_WINDOW,
+    PM_REMOVE, PeekMessageW, PostMessageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
+    SPI_GETCLIENTAREAANIMATION, STYLESTRUCT, SW_HIDE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE,
+    SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SYSTEM_METRICS_INDEX, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
+    SystemParametersInfoW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
+    WM_COPYDATA, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETICON,
+    WM_SIZE, WM_STYLECHANGED, WM_STYLECHANGING, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER, WNDCLASSW,
+    WS_CAPTION, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP, WindowFromPoint,
 };
 
 mod buddybar;
@@ -1042,6 +1045,97 @@ pub(crate) fn animations_enabled() -> bool {
 
 const TRAY_CALLBACK: u32 = WM_APP + 1;
 const PICKER_CALLBACK: u32 = WM_APP + 2;
+
+fn acquire_single_instance()
+-> Result<Option<windows::Win32::Foundation::HANDLE>, Box<dyn std::error::Error>> {
+    let handle = unsafe {
+        CreateMutexW(
+            None,
+            false,
+            windows::core::w!("Local\\ShortcutBuddy_R_SingleInstance"),
+        )?
+    };
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        return Ok(None);
+    }
+    Ok(Some(handle))
+}
+
+fn create_show_settings_event()
+-> Result<windows::Win32::Foundation::HANDLE, Box<dyn std::error::Error>> {
+    let event = unsafe {
+        CreateEventW(
+            None,
+            false,
+            false,
+            windows::core::w!("Local\\ShortcutBuddy_R_ShowSettings"),
+        )?
+    };
+    Ok(event)
+}
+
+fn listen_for_show_settings(event: windows::Win32::Foundation::HANDLE) {
+    let raw = event.0 as usize;
+    std::thread::spawn(move || {
+        loop {
+            let event = windows::Win32::Foundation::HANDLE(raw as *mut c_void);
+            if unsafe { WaitForSingleObject(event, INFINITE) } != WAIT_OBJECT_0 {
+                return;
+            }
+            let _ = slint::invoke_from_event_loop(open_settings);
+        }
+    });
+}
+
+fn focus_running_instance() {
+    let event_name = windows::core::w!("Local\\ShortcutBuddy_R_ShowSettings");
+    if let Ok(event) = unsafe { OpenEventW(EVENT_MODIFY_STATE, false, event_name) } {
+        let signaled = unsafe { SetEvent(event) }.is_ok();
+        unsafe {
+            let _ = CloseHandle(event);
+        }
+        if signaled {
+            return;
+        }
+    }
+    for title in ["ShortcutBuddy - Impostazioni", "ShortcutBuddy - Settings"] {
+        let title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        let hwnd =
+            unsafe { FindWindowW(None, windows::core::PCWSTR(title.as_ptr())).unwrap_or_default() };
+        if !hwnd.0.is_null() {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+                let _ = SetForegroundWindow(hwnd);
+            }
+            return;
+        }
+    }
+    let (message, caption) = if system_ui_is_english() {
+        (
+            "ShortcutBuddy is already running. Use its icon in the notification area.",
+            "ShortcutBuddy",
+        )
+    } else {
+        (
+            "ShortcutBuddy è già in esecuzione. Usa la sua icona nell'area di notifica.",
+            "ShortcutBuddy",
+        )
+    };
+    let message: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+    let caption: Vec<u16> = caption.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        MessageBoxW(
+            None,
+            windows::core::PCWSTR(message.as_ptr()),
+            windows::core::PCWSTR(caption.as_ptr()),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
+
 pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(debug_assertions)]
     let debug_config = debug::Config::from_args()?;
@@ -1049,6 +1143,22 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
     let debug_active = false;
     #[cfg(debug_assertions)]
     let debug_active = debug_config.is_some();
+    let _instance_guard = if debug_active {
+        None
+    } else {
+        match acquire_single_instance()? {
+            Some(handle) => Some(handle),
+            None => {
+                focus_running_instance();
+                return Ok(());
+            }
+        }
+    };
+    let show_settings_event = if debug_active {
+        None
+    } else {
+        Some(create_show_settings_event()?)
+    };
     #[cfg(debug_assertions)]
     let database_path = match &debug_config {
         Some(config) => config.prepare_database_path()?,
@@ -1359,6 +1469,9 @@ pub(crate) fn run() -> Result<(), Box<dyn std::error::Error>> {
                 initialize,
             );
         });
+        if let Some(event) = show_settings_event {
+            listen_for_show_settings(event);
+        }
     }
     let event_loop = slint::run_event_loop_until_quit();
     #[cfg(debug_assertions)]
